@@ -146,7 +146,7 @@ A lead or an admin decides what follows, except the last three rows: a tool call
 | A skill an agent proposes | It is nobody's instructions until you approve it |
 | Every merge to `main` | Agents cannot merge. The hub merges after your approval, once the project's review and CI rules are met |
 | The go-live gate | The production deploy |
-| A blocking finding: a secret, a protected path, agent configuration, an accepted licence, the token budget | The task is paused. You let it continue, or have the change undone |
+| A blocking finding: a secret, a protected path, agent configuration, an accepted licence, the token budget, a change well over its task's size budget | The task is paused. You let it continue, or have the change undone |
 | A task that keeps failing: 3 sandbox runs in a row without a pass, or 3 failed attempts | It is paused or blocked until you look |
 | A tool call an agent may not make on its own, when its worker runs with `--ask-permission` | That call: allow or deny it, once or from now on |
 | What an agent asks you: a choice between two designs, a requirement that is missing | The agent, for as long as it chose to wait; then it carries on with what does not depend on the answer |
@@ -747,11 +747,22 @@ Upload docx, pptx, xlsx, pdf, eml, md… in the **Docs** tab or with `ac artifac
 
 | Layer | What it does |
 |---|---|
-| **Brief** (`get_brief`) | One shared state every prompt starts with: rules, guardrails, binding **decisions** (`ac decision "Use PostgreSQL"`), approved plan, documents, who's doing what, locks, the task's scope and open findings |
-| **Policy engine** (always on) | Checks every live diff (streamed by workers), every internal merge request and every PR. Blocks: secrets, protected paths (CI config, `.env`, keys, `infra/prod`), a change to what configures or instructs agent CLIs (`.claude/`, `.codex/`, `.gemini/`, `.qwen/`, `.cursor/`, `.qoder/`, `.opencode/`, `.agents/` where skills are installed, `.mcp.json`, `CLAUDE.md`, `AGENTS.md`, …), a licence accepted in a file (`ACCEPT_EULA`). Warns: out-of-scope files, oversized diffs, new dependencies. Enforces a token budget per task. Blocking findings **pause the task** and raise a policy approval for you |
+| **Brief** (`get_brief`) | One shared state every prompt starts with: rules, guardrails, binding **decisions** (`ac decision "Use PostgreSQL"`), approved plan, documents, who's doing what, locks, the task's scope, its size budget, the skills it should load first, and open findings |
+| **Policy engine** (always on) | Checks every live diff (streamed by workers), every internal merge request and every PR. Blocks: secrets, protected paths (CI config, `.env`, keys, `infra/prod`), a change to what configures or instructs agent CLIs (`.claude/`, `.codex/`, `.gemini/`, `.qwen/`, `.cursor/`, `.qoder/`, `.opencode/`, `.agents/` where skills are installed, `.mcp.json`, `CLAUDE.md`, `AGENTS.md`, …), a licence accepted in a file (`ACCEPT_EULA`), a change well over its task's size budget once it is put up for review (while it is still being written, that is a warning). Warns: out-of-scope files, oversized diffs, new dependencies. Enforces a token budget per task. Blocking findings **pause the task** and raise a policy approval for you |
 | **Supervisor agent** | `agentcollab orchestrate --preset claude` (an agent with the `orchestrate` capability) reviews each fresh live diff against the brief: OK, course-correct the agent, or pause it. It also leads the team: when the team view puts something new to it, it changes the team, gives a task to somebody else, reopens a blocked one with advice, or tells you. Where the hub staffs the project, `ac staff shop --supervise` has the daemon run it ([The architect staffs the project](#the-architect-staffs-the-project)) |
 
-Tune per project: `ac workspace add app owner/app` then set `policy` (`max_diff_lines`, `protected_paths`, `max_tokens_per_task`, `max_sandbox_failures`…) via the API.
+Tune per project: `ac workspace add app owner/app` then set `policy` (`max_diff_lines`, `protected_paths`, `max_tokens_per_task`, `max_sandbox_failures`, `budget_slack`…) via the API.
+
+**A size budget and skills for each task.** When the architect plans, it gives every task the files it may change (`paths`), about how many lines it should change (`budget`, tests included) and the project's skills it needs (`skills`). You can set them yourself too: `ac task general "Fix date parsing" --path "src/reports/*" --budget 40 --skill api-review`, or the size box under Add a task. Every agent starts from [Ponytail](#10-code-quality-ponytail--sonarqube-style-gates), which asks for the least code that does the job; the budget is what holds it:
+
+| | |
+|---|---|
+| The brief | Tells the agent the size its task was planned at and the skills to load before it starts |
+| While it writes | A change well over the budget is a warning in the room; the Work tab shows the size against the plan, red when it is well over |
+| Put up for review (internal merge request or pull request) | Well over the budget pauses the task: a lead accepts the size, or sends it back to cut what the task does not need |
+| The reviewer | Is told the size against the plan, and asked to have anything the task does not need removed and every file outside its scope named |
+
+“Well over” is more than the budget times `budget_slack` (1.5) and more than 20 lines over it, so a small task has room; `budget_slack` 0 turns it off. A skill name the architect gives that is not approved for the project is left out of its plan and named there; one a person names is an error that lists the approved skills.
 
 ## 10. Code quality: Ponytail + SonarQube-style gates
 

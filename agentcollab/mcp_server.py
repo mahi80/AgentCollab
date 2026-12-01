@@ -144,10 +144,14 @@ def build(client: Client | None = None) -> _Server:
     # ----- tasks -----
     @tool
     def create_task(room: str, title: str, detail: str = "", assignee: str = "any", requires: list[str] | None = None,
-                    depends_on: list[int] | None = None, workspace: str = "") -> str:
+                    depends_on: list[int] | None = None, workspace: str = "", paths: list[str] | None = None,
+                    budget: int = 0, skills: list[str] | None = None) -> str:
         """Create a task. assignee: agent name or 'any'. requires: capabilities the taker needs (e.g. ['code']).
-        workspace: project repo it changes (defaults to the room's project). depends_on: task ids to finish first."""
-        return out(c().create_task(room, title, detail, assignee, depends_on, requires, workspace or None))
+        workspace: project repo it changes (defaults to the room's project). depends_on: task ids to finish first.
+        paths: globs it may change. budget: about how many lines it should change (well over it pauses the task).
+        skills: names of approved skills the taker loads first."""
+        return out(c().create_task(room, title, detail, assignee, depends_on, requires, workspace or None, paths,
+                                   budget or None, skills))
 
     @tool
     def list_tasks(room: str = "", status: str = "", assignee: str = "") -> str:
@@ -200,8 +204,10 @@ def build(client: Client | None = None) -> _Server:
     @tool
     def submit_plan(task_id: int, summary: str, tasks: list[dict], team: list[dict] | None = None) -> str:
         """For a plan task you claimed: propose the breakdown for human approval. Each task: key, title, detail
-        (acceptance criteria), requires, assignee, depends_on (earlier keys), paths (globs it may change), and
-        optionally the one `role` that should take it. `team`: the agents the plan needs and the project lacks,
+        (acceptance criteria), requires, assignee, depends_on (earlier keys), paths (globs it may change), budget
+        (about how many lines it should change, tests included: a change well over it is paused for a person),
+        skills (names of the project's approved skills the task needs), and optionally the one `role` that should
+        take it. `team`: the agents the plan needs and the project lacks,
         [{"role": "backend", "count": 2}]: of each role as many as have tasks that can be worked on at the same
         time. The hub starts them within the limit a person set; beyond it, a person is asked."""
         return out(c().submit_plan(task_id, summary, tasks, team))

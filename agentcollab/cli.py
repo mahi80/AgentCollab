@@ -176,7 +176,7 @@ def cmd_say(args) -> None:
 
 def cmd_task(args) -> None:
     t = _client(args).create_task(args.room, args.title, args.detail, args.assignee, args.depends_on or [],
-                                  args.requires or [], args.workspace)
+                                  args.requires or [], args.workspace, args.path or [], args.budget, args.skill or [])
     print(f"task #{t['id']} created for {t['assignee']}")
 
 
@@ -1012,6 +1012,9 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--depends-on", type=int, action="append")
     s.add_argument("--requires", action="append", help="capability needed, repeatable")
     s.add_argument("--workspace", help="project the task changes (default: the room's project)")
+    s.add_argument("--path", action="append", help="a file or glob the task may change, repeatable")
+    s.add_argument("--budget", type=int, help="planned size in changed lines; well over it pauses the task")
+    s.add_argument("--skill", action="append", help="a skill the taker loads first, repeatable")
     s.set_defaults(fn=cmd_task)
 
     s = sub.add_parser("split", help="split an in-progress task into parallel subtasks")

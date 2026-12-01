@@ -12,12 +12,14 @@
   <form class="stack" hx-post="/ui/tasks?room={{ room|urlencode }}&back=work" hx-target="#panel" hx-swap="outerHTML">
     <input name="title" placeholder="What needs doing?" aria-label="What needs doing" required><textarea name="detail" rows="2" placeholder="Details, acceptance criteria"></textarea>
     <select name="assignee" aria-label="Who"><option value="any">Anyone who fits</option>{% for a in agents if a.kind == 'agent' %}<option>{{ a.name }}</option>{% endfor %}</select>
-    <input name="requires" placeholder="Needs, e.g. role:backend"><input name="paths" placeholder="May change, e.g. src/api/*">
+    <input name="requires" placeholder="Needs, e.g. role:backend"><input name="paths" placeholder="May change, e.g. src/api/*"><input name="budget" type="number" min="1" inputmode="numeric" placeholder="Size in lines, e.g. 120" aria-label="Planned size in changed lines">
     <select name="how" aria-label="How"><option value="task">As one task</option><option value="plan">Plan it first: tasks you approve</option></select>
     <button class="primary">Add to #{{ room }}</button></form></details>{% endif %}</div>{% endfor %}</section>
 <section class="pair"><div><h3>Agents at work</h3>
   {% for t in working %}<article class="card atwork"><header>{{ t.claimed_by|face }}<b>{{ t.claimed_by }}</b><span class="pulse" title="Working now"></span><span class="sub">{{ t.updated_at|since }}</span></header>
     <p class="doing">#{{ t.id }} {{ t.title }}{% if t.kind != 'work' %} <span class="pill">{{ t.kind }}</span>{% endif %}</p>
+    {% if t.budget or t.size %}<p class="size{{ ' over' if t.over else '' }}">{{ t.size }} line{{ '' if t.size == 1 else 's' }} changed{% if t.budget %} of about {{ t.budget }} planned{% endif %}{% if t.over %}: well over the plan{% endif %}</p>{% endif %}
+    {% if t.skills %}<p class="sub">Skills: {{ t.skills|join(', ') }}</p>{% endif %}
     {% if t.steps %}<ul class="steps">{% for line in t.steps %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
     {% if t.branch or t.live_diff_at %}<div class="acts"><button hx-get="/ui/diff/task/{{ t.id }}" hx-target="#modal-body">🔍 View changes</button></div>{% endif %}</article>
   {% else %}<p class="sub">Nobody is working in #{{ room }} right now.</p>{% endfor %}</div>
@@ -27,5 +29,5 @@
     {% elif stage.next %}<div class="acts"><button class="primary" hx-post="/ui/workspace/{{ ws|urlencode }}/advance?room={{ room|urlencode }}&back=work" hx-target="#panel" hx-swap="outerHTML">Request the gate to {{ stage.next }}</button></div>{% endif %}</article>{% endif %}
   {% if plan %}<article class="card"><header><b>{{ plan.title }}</b><span class="pill {{ 'done' if plan.status == 'done' else 'pending' }}">{{ '✅ approved' if plan.status == 'done' else '🔔 waiting for you' if plan.status == 'review' else 'being drafted' if plan.status == 'claimed' else 'not started' if plan.status == 'open' else plan.status|replace('_', ' ') }}</span></header>
     {% if plan.plan.summary %}<p class="sub">{{ plan.plan.summary }}</p>{% endif %}
-    {% if plan.plan.tasks %}<ol class="plan">{% for p in plan.plan.tasks %}<li><span>{{ p.title }}</span> <span class="sub">{{ p.assignee if p.assignee and p.assignee != 'any' else (p.requires|join(' ') or 'anyone') }}</span></li>{% endfor %}</ol>{% endif %}</article>
+    {% if plan.plan.tasks %}<ol class="plan">{% for p in plan.plan.tasks %}<li><span>{{ p.title }}</span> <span class="sub">{{ p.assignee if p.assignee and p.assignee != 'any' else (p.requires|join(' ') or 'anyone') }}{% if p.budget %} · about {{ p.budget }} lines{% endif %}{% if p.skills %} · {{ p.skills|join(', ') }}{% endif %}</span></li>{% endfor %}</ol>{% endif %}</article>
   {% elif not (stage and stage.stage) %}<p class="sub">No plan yet. Add work as “Plan it first” and an agent that can plan drafts the tasks; nothing starts until you approve them.</p>{% endif %}</div></section>

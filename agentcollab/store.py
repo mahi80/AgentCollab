@@ -41,6 +41,7 @@ RUNTIMES: dict[str, tuple[str, str]] = {
 
 # Statuses a task can be in. Agents set the first four; the hub sets the PR-pipeline ones.
 AGENT_STATUSES = ("done", "failed", "blocked", "open")
+MAX_BUDGET = 100_000   # changed lines one task may plan for
 TASK_STATUSES = ("open", "claimed", "mr_review", "review", "changes_requested", "approved", "merged", "done", "failed",
                  "blocked")
 FINISHED = ("done", "merged")
@@ -164,6 +165,8 @@ create table if not exists tasks(
     plan text not null default '',                -- plan tasks: proposed breakdown (JSON) awaiting a human
     live_diff text not null default '',           -- uncommitted changes streamed by the worker (in progress)
     paths text not null default '[]',             -- scope: globs this task may change (drift outside = violation)
+    budget integer,                               -- planned size in changed lines; well over it pauses the task
+    skills text not null default '[]',            -- the skills this task should load first (names)
     violations text not null default '[]',        -- current orchestrator policy findings
     policy_override integer not null default 0,   -- a human accepted the blocking findings
     mr_approved integer not null default 0,       -- internal (pre-push) MR approved by a reviewer agent
@@ -413,7 +416,7 @@ def _row(r: dict | None) -> dict[str, Any] | None:
         return None
     d = dict(r)
     for k in ("capabilities", "mentions", "depends_on", "requires", "workspaces", "required_checks", "paths",
-              "violations", "roles", "options", "report", "clis", "accept_in", "read_by"):
+              "violations", "roles", "options", "report", "clis", "accept_in", "read_by", "skills"):
         if k in d and isinstance(d[k], str):
             d[k] = json.loads(d[k])
     if d.get("plan"):
@@ -935,7 +938,7 @@ class Store:
         requires: list[str] | None = None, workspace: str | None = None, kind: str = "work",
         parent_id: int | None = None, exclude_agent: str | None = None, branch: str | None = None,
         base: str | None = None, paths: list[str] | None = None, stage: str | None = None,
-        deliverable: str | None = None,
+        deliverable: str | None = None, budget: int | None = None, skills: list[str] | None = None,
     ) -> dict:
         self.require_room(room)
         if not title.strip():
@@ -957,11 +960,11 @@ class Store:
         t = _now()
         tid = self._insert(
             "insert into tasks(room, title, detail, kind, parent_id, assignee, requires, exclude_agent, created_by,"
-            " depends_on, workspace, branch, base, paths, stage, deliverable, created_at, updated_at)"
-            " values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " depends_on, workspace, branch, base, paths, budget, skills, stage, deliverable, created_at, updated_at)"
+            " values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (room, title, detail, kind, parent_id, assignee or "any", json.dumps(sorted(set(requires or []))),
-             exclude_agent, by, json.dumps(deps), workspace, branch, base, json.dumps(paths or []), stage,
-             deliverable, t, t),
+             exclude_agent, by, json.dumps(deps), workspace, branch, base, json.dumps(paths or []), budget,
+             json.dumps(list(dict.fromkeys(skills or []))), stage, deliverable, t, t),
         )
         return self.get_task(tid)
 
@@ -1375,9 +1378,14 @@ class Store:
             requires = [str(r) for r in t.get("requires") or []]
             if t.get("role") and f"role:{t['role']}" not in requires:
                 requires.append(f"role:{t['role']}")
+            budget = t.get("budget")
+            if budget is not None and (isinstance(budget, bool) or not isinstance(budget, int)
+                                       or not 1 <= budget <= MAX_BUDGET):
+                raise StoreError(f"plan task {key}: budget is a whole number of changed lines, 1 to {MAX_BUDGET}")
             out.append({"key": key, "title": title, "detail": str(t.get("detail") or ""), "assignee": assignee,
                         "requires": requires, "depends_on": deps,
-                        "paths": [str(x) for x in t.get("paths") or []]})
+                        "paths": [str(x) for x in t.get("paths") or []], "budget": budget,
+                        "skills": list(dict.fromkeys(str(x) for x in t.get("skills") or []))})
         return out
 
     # ---------- artifacts ----------

@@ -26,7 +26,7 @@ from .people import decides, is_admin, is_person, may_decide, may_run, owns, tru
 from .signin import Google
 from .staffing import MAX_RUNNING, Staffing, check_team, team_for
 from .staffing import words as team_words
-from .store import Store, StoreError, check_name
+from .store import MAX_BUDGET, Store, StoreError, check_name
 from .twin import Twin, check_config
 
 STATIC = Path(__file__).parent / "static"
@@ -114,6 +114,8 @@ class TaskIn(BaseModel):
     requires: list[str] = Field(default_factory=list)
     workspace: str | None = None
     paths: list[str] = Field(default_factory=list)  # scope: what this task may change
+    budget: int | None = Field(default=None, ge=1, le=MAX_BUDGET)   # planned size in changed lines
+    skills: list[str] = Field(default_factory=list, max_length=20)  # skills the taker loads first
 
 
 class DecisionIn(BaseModel):
@@ -1140,6 +1142,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 parts.append(f"## Your role: {ROLES[r]['title']}\n{ROLES[r]['prompt']}\nDone means: {ROLES[r]['done']}")
             parts.append(f"## Your task #{task['id']} ({task['kind']}): {task['title']}\n{task['detail']}\n"
                          + (f"Scope — only change: {', '.join(task['paths'])}\n" if task["paths"] else "")
+                         + (f"Size — planned at about {task['budget']} changed lines. Write the least code that "
+                            "does the task; a change well over that size is paused for a person.\n"
+                            if task.get("budget") else "")
+                         + (f"Skills for this task — load these before you start: {', '.join(task['skills'])}\n"
+                            if task.get("skills") else "")
                          + (f"Branch: {task['branch']} (base {task['base']})\n" if task["branch"] else "")
                          + (f"Jira issue: {task['jira_key']} ({task['jira_url']}) — start commit messages with "
                             f"{task['jira_key']}\n" if task.get("jira_key") else "")
@@ -1164,12 +1171,22 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             await request_merge(t, HUB, live=False)
         return t
 
+    def size_check(t: dict, diff: str = "") -> str:
+        """What a reviewer is asked about the change's size: the plan's budget, and code the task did not need."""
+        from .policy import parse_diff
+        changed = sum(f["changed"] for f in parse_diff(diff).values())
+        size = f"It changes {changed} lines" if changed else "Check its size"
+        plan = f" against a plan of about {t['budget']}" if t.get("budget") else ""
+        return (f"{size}{plan}: ask for anything the task does not need to be removed (unused code, extra layers, "
+                "options nobody asked for), and name every file it changes outside its scope. ")
+
     async def start_review(parent: dict, by: str, reviewer: str | None = None) -> dict:
         reviewer = reviewer or store.pick_reviewer(parent["claimed_by"], parent["workspace"])
         r = store.create_task(
             parent["room"], f"Review PR #{parent['pr_number']}: {parent['title']}",
             f"{parent['pr_url']}\nRead the diff (get_pr_diff), check correctness, tests, security and style. "
-            "Then submit_review with verdict 'approve' or 'changes' and concrete comments.",
+            + size_check(parent)
+            + "Then submit_review with verdict 'approve' or 'changes' and concrete comments.",
             by, assignee=reviewer, requires=["review"], workspace=parent["workspace"], kind="review",
             parent_id=parent["id"], exclude_agent=parent["claimed_by"], branch=parent["branch"])
         await task_changed(r)
@@ -1454,8 +1471,10 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     @app.post("/api/rooms/{room}/tasks")
     async def create_task(room: str, body: TaskIn, me: dict = Depends(principal)):
         fence(me, body.workspace)
+        need_skills(body.workspace or store.require_room(room)["workspace"], body.skills)
         t = store.create_task(room, body.title, body.detail, me["name"], body.assignee, body.depends_on,
-                              body.requires, body.workspace, paths=body.paths)
+                              body.requires, body.workspace, paths=body.paths, budget=body.budget,
+                              skills=body.skills)
         await log(me["name"], "task.create", f"task:{t['id']}", {"title": t["title"], "assignee": t["assignee"]})
         await task_changed(t)
         who = f"@{t['assignee']}" if t["assignee"] != "any" else "anyone"
@@ -1545,7 +1564,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 raise StoreError(f"the change is {len(branch_diff) // 1_000_000} MB, more than the policy check reads "
                                  f"({policy_max // 1_000_000} MB): split it, or a lead accepts it without the check",
                                  413)
-            found = check_diff(branch_diff, policy_for(t), t["paths"])
+            found = check_diff(branch_diff, policy_for(t), t["paths"], t["budget"])
             t = await enforce(t, found, "PR check")
             if any(v["severity"] == "block" for v in found):
                 raise StoreError("orchestrator blocked this PR: " + "; ".join(v["detail"] for v in found
@@ -1605,14 +1624,16 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         digest = json.dumps(blobs, sort_keys=True) if blobs else "lines:" + gitutil.changed_lines(diff)
         t = store.update_task(tid, live_diff=diff[:300000], live_diff_at=_t.time(), mr_approved=0,
                               mr_base=body.base_sha, mr_digest=digest)
-        t = await enforce(t, check_diff(diff, policy_for(t), t["paths"]), "internal MR")   # pauses a claimed task
+        found = check_diff(diff, policy_for(t), t["paths"], t["budget"])
+        t = await enforce(t, found, "internal MR")   # pauses a claimed task
         if t["status"] == "blocked":
             return t
         t = store.update_task(tid, status="mr_review", lease_expires=None)
         reviewer = store.pick_reviewer(t["claimed_by"], t["workspace"])
         r = store.create_task(t["room"], f"Review internal MR #{tid}: {t['title']}",
                               f"Pre-push review (nothing is on GitHub yet). {body.summary}\nRead it with get_pr_diff "
-                              f"/ view_changes({tid}), then submit_review approve|changes.", me["name"],
+                              f"/ view_changes({tid}). {size_check(t, diff)}Then submit_review approve|changes.",
+                              me["name"],
                               assignee=reviewer, requires=["review"], workspace=t["workspace"], kind="review",
                               parent_id=tid, exclude_agent=t["claimed_by"])
         await task_changed(r)
@@ -2017,6 +2038,14 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     def skills_of(ws_name: str | None) -> list[dict]:
         return [row for row in map(skill_row, store.list_skills(ws_name)) if row]
 
+    def need_skills(ws_name: str | None, names: list[str]) -> None:
+        """A person names a task's skills: one that is not approved for the project is a mistake to point out."""
+        have = [x["name"] for x in skills_of(ws_name)] if names else []
+        unknown = sorted(set(names) - set(have))
+        if unknown:
+            raise StoreError(f"no approved skill {', '.join(unknown)} for this project "
+                             f"(approved: {', '.join(have) or 'none yet'})")
+
     @app.get("/api/skills")
     async def skills_(workspace: str | None = None, me: dict = Depends(principal)):
         """The approved skills of a project (and those kept for every project): name, description, files."""
@@ -2263,6 +2292,12 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             raise HTTPException(403, f"claim plan task {tid} first")
         tasks = store.validate_plan(body.tasks)
         plan: dict = {"summary": body.summary, "tasks": tasks}
+        known = {x["name"] for x in skills_of(t["workspace"])}
+        unknown = sorted({n for x in tasks for n in x["skills"] if n not in known})
+        if unknown:     # a model wrote it: a skill name that is not approved is left out and said, as with the team
+            for x in tasks:
+                x["skills"] = [n for n in x["skills"] if n in known]
+            plan["skills_left_out"] = unknown
         if body.team:       # a model wrote it: what is wrong in it is left out and said, the plan is not refused
             plan["team"], left_out = check_team(body.team, strict=False)
             if left_out:
@@ -2280,8 +2315,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             ws_ = store.get_workspace(t["workspace"]) if t["workspace"] else None
             k = store.create_task(t["room"], x["title"], x["detail"], by, x["assignee"],
                                   [ids[d] for d in x["depends_on"]], x["requires"], t["workspace"],
-                                  parent_id=t["id"], paths=x.get("paths"),
-                                  stage=(ws_ or {}).get("stage") or None)
+                                  parent_id=t["id"], paths=x.get("paths"), budget=x.get("budget"),
+                                  skills=x.get("skills"), stage=(ws_ or {}).get("stage") or None)
             ids[x["key"]] = k["id"]
             created.append(await task_changed(k))
         store.update_task(t["id"], status="done", result=f"plan approved: tasks {sorted(ids.values())}",
@@ -2656,7 +2691,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             t = store.update_task(tid, live_diff=body.diff[:300000], live_diff_at=_t.time())
             await events.emit("diff", {"task": tid, "at": t["live_diff_at"]})
             from .policy import check_diff
-            t = await enforce(t, check_diff(body.diff, policy_for(t), t["paths"]), "live diff")
+            t = await enforce(t, check_diff(body.diff, policy_for(t), t["paths"], t["budget"], final=False),
+                              "live diff")
         if body.note:
             await task_changed(t)
         return t
@@ -3063,6 +3099,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if pending and pending["kind"] == "plan" and pending["status"] == "pending" and body.approve:
             pt = store.require_task(pending["task_id"])
             plan_tasks = store.validate_plan(body.plan if body.plan is not None else pt["plan"]["tasks"])
+            need_skills(pt["workspace"], [n for x in plan_tasks for n in x["skills"]])
         if pending and pending["kind"] == "merge" and body.approve and pending["status"] == "pending":
             t = store.require_task(pending["task_id"])
             blockers = merge_blockers(t)

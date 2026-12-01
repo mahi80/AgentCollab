@@ -28,6 +28,7 @@ from jinja2 import Environment, FileSystemLoader, pass_context
 from markupsafe import Markup, escape
 
 from .people import ACCESS, TRUSTED, decides, is_admin, may_run, who_decides
+from .policy import merged_policy, over_budget, parse_diff
 from .signin import CALLBACK, NotListed, SignInError
 
 COOKIE = "ac_token"
@@ -350,8 +351,12 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                 columns.append({"key": key, "title": title, "total": len(found), "tasks": found[:n],
                                 "more": max(0, len(found) - n)})
         working = sorted((t for t in tasks if t["status"] == "claimed"), key=lambda t: -t["updated_at"])
+        pol = merged_policy((store.get_workspace(ws) or {}).get("policy") if ws else None)
         for t in working:
             t["steps"] = steps(t)
+            t["size"] = sum(f["changed"] for f in parse_diff(store.live_diff(t["id"])).values()) \
+                if t.get("has_live_diff") else 0
+            t["over"] = over_budget(t["size"], t["budget"], pol)
         plans = [t for t in tasks if t["kind"] == "plan"]
         return {"waiting": waiting(me, room), "columns": columns, "working": working, "any_tasks": bool(tasks),
                 "plan": plans[-1] if plans else None,
@@ -568,7 +573,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
     async def new_task(request: Request, room: str = "", back: str = "tasks", title: str = Form(...),
                        detail: str = Form(""), assignee: str = Form("any"), requires: str = Form(""),
                        deps: str = Form(""), paths: str = Form(""), in_room: str = Form(""),
-                       how: str = Form("task")):
+                       how: str = Form("task"), budget: str = Form("")):
         me = need(request, mutate=True)
         def split(s: str) -> list[str]:
             return [x for x in re.split(r"[ ,]+", s) if x]
@@ -582,7 +587,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         else:
             status, body = await api(request, "POST", f"/api/rooms/{quote(room, safe='')}/tasks", json={
                 "title": title, "detail": detail, "assignee": assignee, "requires": split(requires),
-                "depends_on": [int(d) for d in split(deps) if d.isdigit()], "paths": split(paths)})
+                "depends_on": [int(d) for d in split(deps) if d.isdigit()], "paths": split(paths),
+                "budget": int(budget) if budget.strip().isdigit() and int(budget) > 0 else None})
         return await back_to(request, me, back, room, err(status, body), "tasks")
 
     @app.get("/ui/task/{tid}", include_in_schema=False)

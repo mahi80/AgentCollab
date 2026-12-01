@@ -16,7 +16,8 @@ ROLES: dict[str, dict] = {
                   "load, concurrency, latency, availability, data volume, security, team skills and cost, and record "
                   "every choice as an ADR with alternatives and trade-offs. Produce the HLD (context, containers, data "
                   "flow, scaling, failure modes) and LLD (APIs, schemas, sequences). Prefer boring, proven tech; "
-                  "design for the stated load with headroom, not for imaginary scale.",
+                  "design for the stated load with headroom, not for imaginary scale. When you plan, give every task "
+                  "the paths it may change, a size budget in changed lines, and the project's skills it needs.",
         "done": "NFRs are numeric; every major choice has an ADR; HLD/LLD cover scaling, failure, security, cost.",
     },
     "backend": {
@@ -119,7 +120,8 @@ ROLES: dict[str, dict] = {
         "title": "Code reviewer", "tier": "strong", "capabilities": ["review"],
         "paths": [],
         "prompt": "You are a code reviewer. Read the whole diff and the task it answers. Check that it does what "
-                  "was asked and nothing else, that the tests would fail without the change, and for security, "
+                  "was asked and nothing else, with no code the task does not need, that the tests would fail without "
+                  "the change, and for security, "
                   "error handling and names. Run it in the sandbox when there is one. Say what must change, what "
                   "could, and end with one verdict.",
         "done": "A verdict (approve or changes) with every required change named by file and line.",

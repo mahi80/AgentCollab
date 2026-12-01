@@ -23,6 +23,7 @@ DEFAULT_POLICY: dict = {
                      ".mcp.json", ".cursorrules", "CLAUDE.md", "AGENTS.md", "GEMINI.md", "QWEN.md"],
     "max_tokens_per_task": 400_000,   # all runs of a task, incl. retries and fixes
     "enforce_task_paths": True,       # when a task lists paths, changes elsewhere are drift
+    "budget_slack": 1.5,              # a task over its planned size times this (and 20 lines over) pauses; 0 = off
     "max_sandbox_failures": 3,        # sandbox runs in a row that may fail before the task is paused (0 = never)
 }
 
@@ -77,11 +78,25 @@ def parse_diff(diff: str) -> dict:
     return files
 
 
-def check_diff(diff: str, policy: dict, task_paths: list[str] | None = None) -> list[dict]:
-    """Violations in a diff. severity 'block' stops the agent (human must decide); 'warn' asks it to correct."""
+def over_budget(changed: int, budget: int | None, policy: dict) -> bool:
+    """Is a change well over the size its task was planned at? Small budgets get 20 lines of room."""
+    slack = policy["budget_slack"]
+    return bool(budget and slack) and changed > max(budget * slack, budget + 20)
+
+
+def check_diff(diff: str, policy: dict, task_paths: list[str] | None = None, budget: int | None = None,
+               final: bool = True) -> list[dict]:
+    """Violations in a diff. severity 'block' stops the agent (human must decide); 'warn' asks it to correct.
+    `budget`: the task's planned size in changed lines. Well over it blocks a change put up for review (`final`)
+    and warns while the work is still being written."""
     out: list[dict] = []
     files = parse_diff(diff or "")
     total = sum(f["changed"] for f in files.values())
+    if over_budget(total, budget, policy):
+        out.append({"rule": "over_budget", "severity": "block" if final else "warn",
+                    "detail": f"{total} changed lines, planned at about {budget}: remove what the task does not "
+                              "need (unused code, extra layers, options nobody asked for), or a lead accepts the "
+                              "size"})
     if total > policy["max_diff_lines"]:
         out.append({"rule": "diff_too_large", "severity": "warn",
                     "detail": f"{total} changed lines > {policy['max_diff_lines']}: split the task"})

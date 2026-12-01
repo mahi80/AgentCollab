@@ -235,6 +235,8 @@ aside .error { margin: 6px 6px; font-size: 12.5px; }
 .atwork header .sub { color: #1f5c3b; font-size: 12.5px; font-weight: 600; }
 .atwork p { margin: 0; }
 .atwork .doing { font-weight: 700; }
+.atwork .size { font-size: 13px; color: var(--muted); font-weight: 600; margin: 2px 0 0; }
+.atwork .size.over { color: #8c1d18; background: var(--red-soft); border-radius: 8px; padding: 2px 8px; display: inline-block; }
 .atwork .acts { margin: 0; }
 .atwork .acts button { border-color: var(--panel); }
 .pulse { width: 9px; height: 9px; border-radius: 50%; background: var(--busy); flex: none; }

@@ -2,6 +2,7 @@
 
 | Version | What it added |
 |---|---|
+| 0.18 | **A size budget for every task**: the architect plans each task's size in changed lines, the brief tells the agent, the Work tab shows the size against the plan, and a change well over it is paused for a person when it is put up for review · **skills per task**: the plan names the skills each task needs, and the brief tells the agent to load those first · the reviewer is asked to have code the task does not need removed · the architect's plan now asks for each task's paths, size and skills · `ac task --path --budget --skill`, a size box under Add a task |
 | 0.17.5 | Three more cases the outside review reproduced on 0.17.4: what one reader saw on a review task no longer counts as another's (the author reading the task overwrote the reviewer's commit) · audit events on the WebSocket gave an agent limited to one project other projects' titles · GitHub's “changes requested” lifted a pause |
 | 0.17.4 | Four cases an outside review reproduced on 0.17.2: an approval is for the commit its reviewer read (a push while it was being read is refused) · the WebSocket gave an agent limited to one project every project's events · a task's body could name another project · a new push lifted a pause. Also: an agent's token no longer opens the web pages |
 | 0.17.3 | The two gaps left open in 0.17.2: a branch pushed after an internal MR is checked against the change that MR approved (anything else gets a review on the PR), and the overview pages and the audit log show an agent limited to some projects only those |

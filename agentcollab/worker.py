@@ -668,13 +668,22 @@ class Worker:
             docs += f"\n### {art['kind'].upper()}: {art['name']} (artifact {art['id']})\n{body}\n"
         if docs:
             roster += "\n\nProject documents:" + docs
+        try:
+            able = self.client.skills(t.get("workspace"))
+        except HubError:
+            able = []
+        skill_note = ("Skills the project has (give a task the ones it needs, by name):\n" + "\n".join(
+            f"- {x['name']}: {x['description']}" for x in able) + "\n\n") if able else ""
         prompt = (self.preamble(t["room"], t) + f"\nPlan this requirement (task #{t['id']}): {t['title']}\n\n"
-                  f"{t['detail']}\n\nAgents available:\n{roster}\n\n{self.team_note(t.get('workspace'))}"
+                  f"{t['detail']}\n\nAgents available:\n{roster}\n\n{skill_note}{self.team_note(t.get('workspace'))}"
                   "Break it into small, independently reviewable tasks (each one PR). Reply with ONLY a JSON object:\n"
                   '{"summary": "...", "tasks": [{"key": "t1", "title": "...", "detail": "acceptance criteria", '
-                  '"requires": ["code"], "assignee": "any", "depends_on": []}], '
+                  '"requires": ["code"], "assignee": "any", "depends_on": [], "paths": ["src/export/**"], '
+                  '"budget": 120, "skills": []}], '
                   '"team": [{"role": "backend", "count": 2}]}\n'
-                  "depends_on lists keys of earlier tasks. Put risks and open questions in summary.")
+                  "depends_on lists keys of earlier tasks. paths: the files the task may change. budget: about how "
+                  "many lines it should change, tests included; plan for the least code that does the job. skills: "
+                  "names from the list above, or none. Put risks and open questions in summary.")
         code, out = self.run_cli(prompt, task_id=t["id"], purpose="plan")
         plan = _extract_json(out) if code == 0 else None
         if not plan or not plan.get("tasks"):

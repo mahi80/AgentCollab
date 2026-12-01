@@ -104,10 +104,12 @@ class Client:
     # tasks
     def create_task(self, room: str, title: str, detail: str = "", assignee: str = "any",
                     depends_on: list[int] | None = None, requires: list[str] | None = None,
-                    workspace: str | None = None, paths: list[str] | None = None) -> dict:
+                    workspace: str | None = None, paths: list[str] | None = None, budget: int | None = None,
+                    skills: list[str] | None = None) -> dict:
         return self._call("POST", f"/api/rooms/{room}/tasks", json={
             "title": title, "detail": detail, "assignee": assignee, "depends_on": depends_on or [],
-            "requires": requires or [], "workspace": workspace, "paths": paths or []})
+            "requires": requires or [], "workspace": workspace, "paths": paths or [], "budget": budget,
+            "skills": skills or []})
 
     def task(self, task_id: int) -> dict:
         return self._call("GET", f"/api/tasks/{task_id}")
