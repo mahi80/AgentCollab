@@ -542,6 +542,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                     await task_changed(store.update_task(t["id"], status="blocked", result="PR closed (synced)"))
                     n += 1
                     continue
+                head = (pr.get("head") or {}).get("sha")
+                if t["review_verdict"] == "approve" and t["reviewed_sha"] and head and head != t["reviewed_sha"]:
+                    await review_outdated(t, head)     # pushed after the review, and no webhook told the hub
+                    n += 1
+                    continue
                 state = gh.ci_status(ws["repo"], t["branch"], ws["required_checks"])
                 if state in ("success", "failure") and state != t["ci_status"]:
                     await handle_ci(t, state, (pr.get("head") or {}).get("sha") or t["branch"], t["pr_url"])
@@ -1235,6 +1240,21 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await say(parent["room"], f"🔍 Task #{r['id']}: {who} please review PR #{parent['pr_number']} "
                                   f"by {parent['claimed_by']} — {parent['pr_url']}")
         return r
+
+    async def review_outdated(t: dict, head: str | None) -> dict:
+        """New commits on a PR after its review: the approval no longer counts, and the new head is reviewed."""
+        t = await task_changed(store.update_task(          # a pause holds until somebody resumes it
+            t["id"], status="blocked" if t["status"] == "blocked" else "review", review_verdict=None,
+            reviewed_sha=None, ci_status="pending"))
+        waiting = store.pending_merge_approval(t["id"])
+        if waiting:
+            await events.emit("approval", store.decide_approval(waiting["id"], HUB, False,
+                                                                "new commits on the PR after the review"))
+        await log(HUB, "review.outdated", f"task:{t['id']}", {"pr": t["pr_number"], "head": head})
+        await say(t["room"], f"🔁 New commits on PR #{t['pr_number']} after its review: the approval no longer "
+                             f"counts, it waits for a review of `{(head or '')[:7]}`")
+        await start_review(t, HUB)
+        return t
 
     async def start_fix(parent: dict, why: str, detail: str) -> dict | None:
         open_fix = [x for x in store.list_tasks(parent_id=parent["id"])
@@ -3144,17 +3164,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             head = (pr.get("head") or {}).get("sha")
             if not t or t["status"] == "merged" or t["review_verdict"] != "approve" or head == t["reviewed_sha"]:
                 return {"ignored": True}
-            t = await task_changed(store.update_task(          # a pause holds until somebody resumes it
-                t["id"], status="blocked" if t["status"] == "blocked" else "review", review_verdict=None,
-                reviewed_sha=None, ci_status="pending"))
-            waiting = store.pending_merge_approval(t["id"])
-            if waiting:
-                await events.emit("approval", store.decide_approval(waiting["id"], HUB, False,
-                                                                    "new commits on the PR after the review"))
-            await log(HUB, "review.outdated", f"task:{t['id']}", {"pr": pr["number"], "head": head})
-            await say(t["room"], f"🔁 New commits on PR #{pr['number']} after its review: the approval no longer "
-                                 f"counts, it waits for a review of `{(head or '')[:7]}`")
-            await start_review(t, HUB)
+            t = await review_outdated(t, head)
             return {"task": t["id"], "status": t["status"]}
 
         if event == "pull_request_review" and p.get("action") == "submitted":

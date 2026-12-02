@@ -120,6 +120,11 @@ def test_a_push_the_hub_did_not_hear_about_still_stops_the_merge(hub, admin, age
         admin.decide(pending["id"], True)
     assert fake_github.merged == [] and admin.task(t["id"])["status"] != "merged"
     assert "commits nobody reviewed" in " ".join(admin.gates(t["id"])["blockers"])
+    # the hub's own sync of GitHub sees the push: the old approval goes, and the new head is reviewed
+    admin.run_recovery()
+    assert not admin.approvals("pending") and admin.task(t["id"])["review_verdict"] is None
+    assert [x for x in admin.tasks() if x["kind"] == "review" and x["status"] == "open"]
+    assert "New commits on PR #1 after its review" in " ".join(m["text"] for m in admin.messages(t["room"]))
 
 
 def test_github_refuses_a_merge_if_the_head_moved_at_the_last_moment(hub, admin, agent, fake_github):
