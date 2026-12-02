@@ -109,8 +109,32 @@ WRAPPERS = (("rtk",), ("uv", "run"), ("poetry", "run"), ("pipenv", "run"), ("npx
             ("python3", "-m"), ("py", "-m"), ("python.exe", "-m"), ("&",))
 
 
+HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][\w.-]*)\2[^\n]*\n")
+HERESTRING = re.compile(r"@(['\"])\n.*?\n\1@", re.S)
+
+
+def strip_heredocs(command: str) -> str:
+    """A here-document (`<<'EOF' … EOF`) or a PowerShell here-string (`@' … '@`) is the text a command is given,
+    not commands: it is replaced by a marker that says how long it was, so its lines are never judged as commands."""
+    out, pos = [], 0
+    for m in HEREDOC.finditer(command):
+        if m.start() < pos:
+            continue
+        indent = r"[ \t]*" if m.group(1) else ""        # <<- lets the closing word be indented
+        end_re = re.compile("^" + indent + re.escape(m.group(3)) + r"[ \t]*$", re.M)
+        end = end_re.search(command, m.end())
+        stop = end.end() if end else len(command)
+        lines = command[m.end():end.start() if end else len(command)].count("\n") + (0 if end else 1)
+        out.append(command[pos:m.start()] + f"<<TEXT[{lines}-lines]")
+        pos = stop
+    command = "".join(out) + command[pos:]
+    return HERESTRING.sub(lambda m: f"@TEXT[{m.group(0).count(chr(10)) - 1}-lines]", command)
+
+
 def split_parts(command: str) -> list[str]:
-    """The commands a shell line runs: split at ; && || | and new lines, but not inside quotes or { } blocks."""
+    """The commands a shell line runs: split at ; && || | and new lines, but not inside quotes or { } blocks, and
+    never inside the text a here-document gives a command."""
+    command = strip_heredocs(command)
     out, cur, quote, depth, i = [], [], "", 0, 0
     while i < len(command):
         ch = command[i]
@@ -161,23 +185,29 @@ def _unwrap(words: list[str]) -> list[str]:
     changed = True
     while changed and words:
         changed = False
+        while len(words) > 1 and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=\S*", words[0]):     # PYTHONPATH=src …
+            words, changed = words[1:], True
         for w in WRAPPERS:
             if [x.lower() for x in words[:len(w)]] == list(w) and len(words) > len(w):
                 words, changed = words[len(w):], True
     return words
 
 
-def _outside(arg: str) -> bool:
-    """A path that leaves the worktree: absolute, the home folder, or up past it."""
+def _outside(arg: str, inside: tuple[str, ...] = ()) -> bool:
+    """A path that leaves the worktree: absolute, the home folder, or up past it. A full path into the agent's own
+    worktree (`…/.cardflow-worktrees/agent__cardflow-frontend__…`) is inside."""
     a = arg.strip("'\"")
     if a.lower() in ("/dev/null", "nul", "$null") or a.startswith("-"):
+        return False
+    norm = a.replace("\\", "/").lower()
+    if any(f and f.lower() in norm for f in inside) and ".." not in norm.split("/"):
         return False
     return (a.startswith(("/", "~")) or bool(re.match(r"^\\\\[A-Za-z0-9][\w.-]*\\", a))
             or bool(re.match(r"^[A-Za-z]:[\\/]", a))
             or any(seg == ".." for seg in re.split(r"[\\/]", a)))
 
 
-def part_tier(part: str, protected: tuple[str, ...] = ()) -> tuple[str, str]:
+def part_tier(part: str, protected: tuple[str, ...] = (), inside: tuple[str, ...] = ()) -> tuple[str, str]:
     """One command of a line: safe (reads, or the project's checks), routine (changes inside the worktree), or
     critical (a person, always), with why."""
     if SECRETS.search(part):
@@ -196,7 +226,9 @@ def part_tier(part: str, protected: tuple[str, ...] = ()) -> tuple[str, str]:
     touches_protected = any(p and p in part.replace("\\", "/") for p in protected)
     filters = {"where-object", "where", "?", "select-object", "select", "sort-object", "sort", "format-table", "ft",
                "format-list", "fl", "measure-object", "measure", "group-object", "out-string", "head", "tail", "wc"}
-    outside = prog not in filters and any(_outside(a) for a in args)      # a filter's words are patterns, not paths
+    outside = prog not in filters and any(_outside(a, inside) for a in args)   # a filter's words are patterns
+    if [a.lower() for a in args] in (["--version"], ["-v"], ["version"], ["-version"]):
+        return SAFE, "it prints a version"
     if prog in NETWORK:
         return CRITICAL, f"{prog} reaches the network"
     if prog in SYSTEM:
@@ -238,7 +270,7 @@ def part_tier(part: str, protected: tuple[str, ...] = ()) -> tuple[str, str]:
     return ROUTINE, "it changes the worktree" if writes else f"{prog} is not a known read-only command"
 
 
-def tier(tool: str, data: dict, protected: tuple[str, ...] = ()) -> tuple[str, str]:
+def tier(tool: str, data: dict, protected: tuple[str, ...] = (), inside: tuple[str, ...] = ()) -> tuple[str, str]:
     """How a permission request is answered: safe (the hub allows it, and says so), routine (the project's
     architect, or its people), critical (a person, every time). A line is as risky as its riskiest part."""
     command = command_of(data)
@@ -258,14 +290,14 @@ def tier(tool: str, data: dict, protected: tuple[str, ...] = ()) -> tuple[str, s
     rank = {SAFE: 0, ROUTINE: 1, CRITICAL: 2}
     reasons = []
     for part in split_parts(command):
-        t, r = part_tier(part, protected)
+        t, r = part_tier(part, protected, inside)
         if rank[t] > rank[worst]:
             worst, why = t, r
         reasons.append(r)
     return worst, why or (reasons[0] if reasons else "nothing to run")
 
 
-def scopes(data: dict, protected: tuple[str, ...] = ()) -> list[str]:
+def scopes(data: dict, protected: tuple[str, ...] = (), inside: tuple[str, ...] = ()) -> list[str]:
     """What "always" reaches for this request: each risky part's kind (its program and subcommand), so the next
     look-around that differs in one flag is covered too. Safe parts need no rule; a command that cannot be read
     stays itself."""
@@ -274,16 +306,16 @@ def scopes(data: dict, protected: tuple[str, ...] = ()) -> list[str]:
         return [scope(data)]
     out = []
     for part in split_parts(command):
-        if part_tier(part, protected)[0] != SAFE:
+        if part_tier(part, protected, inside)[0] != SAFE:
             s = scope({"command": part})
             if s not in out:
                 out.append(s)
     return out or [scope(data)]
 
 
-def covered(patterns: list[str], command: str, protected: tuple[str, ...] = ()) -> bool:
+def covered(patterns: list[str], command: str, protected: tuple[str, ...] = (), inside: tuple[str, ...] = ()) -> bool:
     """Whether standing allows cover every risky part of a line (safe parts need none)."""
-    parts = [p for p in split_parts(command) if part_tier(p, protected)[0] != SAFE]
+    parts = [p for p in split_parts(command) if part_tier(p, protected, inside)[0] != SAFE]
     return bool(parts) and all(any(allows(pat, p) for pat in patterns) for p in parts)
 
 
@@ -295,3 +327,102 @@ def fragments(globs: list[str]) -> tuple[str, ...]:
         if len(f) > 2 and f not in out:
             out.append(f)
     return tuple(out)
+
+
+# ---- what a request does, in words a person reads at a glance ----
+def _files(words: list[str]) -> list[str]:
+    return [w for w in words if not w.startswith(("-", "<<", "@TEXT"))]
+
+
+def _short(path: str) -> str:
+    p = path.strip("'\"").replace("\\", "/")
+    m = re.search(r"-worktrees/agent__[^/]+/?(.*)$", p)
+    p = m.group(1) or "." if m else p
+    return p if len(p) <= 48 else "…" + p[-46:]
+
+
+def _phrase(part: str, inside: tuple[str, ...]) -> tuple[str, str]:
+    """One command as (kind, words). Kinds that repeat (look, write) are told together."""
+    text = re.search(r"TEXT\[(\d+)-lines\]", part)
+    words = [w for w in _unwrap(_words(part)) if not re.match(r"^(<<|@)TEXT\[", w)]
+    if not words:
+        return "", ""
+    prog, args = words[0].lower().removesuffix(".exe"), words[1:]
+    if prog in ("cd", "set-location", "push-location", "pop-location"):
+        dest = _short(args[0]) if args else "home"
+        return ("", "") if dest == "." or prog == "pop-location" else ("go", f"go to {dest}")
+    if prog in ("tail", "head", "wc", "sort", "uniq", "cut", "more", "less", "select", "select-object", "?",
+                "where-object", "where", "measure-object", "measure", "format-table", "ft", "format-list", "fl",
+                "out-string", "out-null", "sort-object") and part_tier(part, (), inside)[0] == SAFE:
+        return "", ""           # a filter behind a pipe: part of the command before it
+    sub = next((a.lower() for a in args if not a.startswith("-")), "")
+    target = next((w[1:] or "" for w in words if re.match(r"^\d?>>?[^&]", w) and not REDIRECT_OK.match(w)), "")
+    if not target:
+        target = next((words[i + 1] for i, w in enumerate(words[:-1]) if re.fullmatch(r"\d?>>?", w)), "")
+    if part_tier(part, (), inside)[0] == SAFE:
+        if prog in CHECKS or (prog == "python" and sub == "-m"):
+            return "check", {"pytest": "run the tests", "ruff": "run the linter", "mypy": "check the types"}.get(
+                prog, f"run {prog}")
+        return "look", ""
+    if target or prog in ("set-content", "out-file", "add-content", "tee"):
+        f = _short(target or (_files(args) or ["a file"])[-1])
+        return "write", f"{f}" + (f" ({text.group(1)} lines)" if text else "")
+    if prog in ("mkdir", "md", "new-item") and _files(args):
+        return "mkdir", ", ".join(_short(a) for a in _files(args)[:3])
+    if prog == "git" and sub in ("rm", "mv", "add", "commit", "checkout", "restore", "reset", "stash", "switch"):
+        rest = [_short(a) for a in _files(args[1:])[:3]]
+        verbs = {"rm": "remove {} from the project", "mv": "rename {}", "add": "stage {}", "commit": "commit",
+                 "checkout": "check out {}", "restore": "restore {}", "reset": "reset {}", "stash": "stash changes",
+                 "switch": "switch to {}"}
+        return "git", verbs[sub].format(" → ".join(rest) if sub == "mv" else ", ".join(rest) or "changes").strip()
+    if prog in ("rm", "del", "rmdir", "rd", "remove-item", "ri", "erase", "unlink"):
+        return "delete", "delete " + ", ".join(_short(a) for a in _files(args)[:3])
+    if prog in INSTALLERS and sub in ("install", "i", "add", "sync", "ci"):
+        names = _files(args[[a.lower() for a in args].index(sub) + 1:])
+        own = not names or all(re.fullmatch(r"\.|\.\[[\w,-]+\]", n) or n.startswith(("requirements", "./"))
+                                for n in names)
+        return "install", "install the project's dependencies" if own else "install " + ", ".join(names[:4])
+    if prog in ("python", "python3", "py", "node", "bash", "sh", "pwsh", "powershell") and _files(args):
+        return "run", f"run {_short(_files(args)[0])}" + (" " + " ".join(a for a in args[1:4]) if args[1:] else "")
+    if prog == "git" and sub == "push":
+        where = _files(args[1:])
+        return "net", f"push {where[1] if len(where) > 1 else 'the branch'} to {where[0] if where else 'GitHub'}"
+    if prog in NETWORK:
+        url = next((a for a in args if "://" in a), "")
+        return "net", f"reach the network ({prog} {url[:60]})".strip()
+    return "other", part if len(part) <= 90 else part[:88] + "…"
+
+
+def describe(tool: str, data: dict, inside: tuple[str, ...] = ()) -> str:
+    """The request in plain words: "create folder src/cardflow/policy, then write 2 files: __init__.py (11
+    lines), rules.py (180 lines)". The exact command stays with it for whoever wants it."""
+    command = command_of(data)
+    if not command:
+        path = next((str(data[k]) for k in ("file_path", "path", "notebook_path", "url") if data.get(k)), "")
+        verb = {"Edit": "edit", "MultiEdit": "edit", "Write": "write", "NotebookEdit": "edit", "Read": "read",
+                "WebFetch": "open", "WebSearch": "search the web for", "Grep": "search", "Glob": "list"}.get(tool, tool)
+        return f"{verb} {_short(path) if path and '://' not in path else path or str(data.get('query', ''))}".strip()
+    steps: list[tuple[str, list[str]]] = []
+    for part in split_parts(command):
+        kind, words = _phrase(part, inside)
+        if not kind:
+            continue
+        if steps and steps[-1][0] == kind and kind in ("look", "write", "mkdir", "check"):
+            steps[-1][1].append(words)
+        else:
+            steps.append((kind, [words]))
+    said = []
+    for kind, items in steps:
+        items = [i for i in items if i]
+        if kind == "look":
+            said.append("look at the code")
+        elif kind == "write":
+            said.append(f"write {items[0]}" if len(items) == 1 else f"write {len(items)} files: {', '.join(items)}")
+        elif kind == "mkdir":
+            said.append(f"create folder{'s' if len(items) > 1 or ',' in items[0] else ''} {', '.join(items)}")
+        elif kind == "check":
+            said.append(" and ".join(dict.fromkeys(items)))
+        else:
+            said.extend(items)
+    text = ", then ".join(dict.fromkeys(s for s in said if s)) or command[:120]
+    return text if len(text) <= 260 else text[:258] + "…"

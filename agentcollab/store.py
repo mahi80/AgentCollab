@@ -1987,7 +1987,7 @@ class Store:
 
     # ---------- permissions ----------
     def find_rule(self, agent: str, room: str, tool: str, command: str,
-                  protected: tuple[str, ...] = ()) -> dict | None:
+                  protected: tuple[str, ...] = (), inside: tuple[str, ...] = ()) -> dict | None:
         """The standing answer that covers this tool call, if a person gave one. A deny wins over an allow. A line
         of several commands is allowed when standing allows cover each of its risky parts (its kinds: `git rm`),
         so a look-around that differs in one flag does not ask again."""
@@ -1998,7 +1998,7 @@ class Store:
                 if r["behavior"] == behavior and covers(r["pattern"], command):
                     return r
         allows_ = [r for r in rows if r["behavior"] == "allow"]
-        if command and covered([r["pattern"] for r in allows_], command, protected):
+        if command and covered([r["pattern"] for r in allows_], command, protected, inside):
             return allows_[0]
         return None
 

@@ -4,7 +4,7 @@ project. The cases are CardFlow's real requests, all of which once waited for a 
 
 import pytest
 
-from agentcollab.permissions import covered, fragments, scopes, split_parts, tier
+from agentcollab.permissions import covered, describe, fragments, scopes, split_parts, strip_heredocs, tier
 
 PROTECTED = fragments([".github/workflows/*", ".env*", "*.pem", "**/secrets/**"])
 
@@ -100,7 +100,8 @@ def test_the_architect_answers_routine_requests(admin, agent):
     arch, be, t = _project(admin, agent)
     a = be.request_permission("Bash", {"command": REAL["#15"][0]}, task_id=t["id"])
     decide = [x for x in admin.tasks(room="cardflow") if x["kind"] == "permission"]
-    assert len(decide) == 1 and decide[0]["title"].startswith(f"Permission #{a['id']}: Bash: git rm")
+    assert len(decide) == 1
+    assert decide[0]["title"].startswith(f"Permission #{a['id']}: Bash: remove src/cardflow/config.py")
     assert decide[0]["requires"] == ["plan"] and f"permission: {a['id']}" in decide[0]["detail"]
     assert "Skeleton" in decide[0]["detail"] and decide[0]["parent_id"] == t["id"]
     with pytest.raises(Exception, match="403"):
@@ -141,3 +142,53 @@ def test_the_architects_worker_decides(tmp_path, admin, agent):
     w.handle_task(job)
     assert admin.approval(a["id"])["status"] == "approved" and admin.approval(a["id"])["decided_by"] == w.name
     assert admin.task(job["id"])["status"] == "done"
+
+
+OWN = ("-worktrees/agent__cardflow-frontend__",)
+HEREDOC = ("mkdir -p src/cardflow/policy && cat > src/cardflow/policy/__init__.py <<'EOF'\n\"\"\"Policy.\"\"\"\n"
+           "from .rules import evaluate\nEOF\ncat > src/cardflow/policy/rules.py <<'EOF'\nimport os; os.system('x')\n"
+           "rm -rf /\nEOF")
+
+
+def test_a_heredoc_is_text_not_commands():
+    assert "rm -rf" not in strip_heredocs(HEREDOC) and "os.system" not in strip_heredocs(HEREDOC)
+    assert tier("Bash", {"command": HEREDOC}, PROTECTED)[0] == "routine"
+    assert describe("Bash", {"command": HEREDOC}) == (
+        "create folder src/cardflow/policy, then write 2 files: "
+        "src/cardflow/policy/__init__.py (2 lines), src/cardflow/policy/rules.py (2 lines)")
+    assert tier("Bash", {"command": "python - <<'EOF'\nprint(1)\nEOF"}, PROTECTED)[0] != "safe"   # code runs
+
+
+def test_its_own_worktree_is_inside():
+    cmd = ("cd C:/Users/msb80/code/cardflow-worktrees/agent__cardflow-frontend__10 && "
+           "PYTHONPATH=src python scripts/train_scorecard.py --generate | tail -5; git status --short")
+    assert tier("Bash", {"command": cmd}, PROTECTED, inside=OWN)[0] == "routine"
+    assert tier("Bash", {"command": cmd}, PROTECTED)[0] == "critical"            # someone else's folder
+    assert describe("Bash", {"command": cmd}, OWN) == "run scripts/train_scorecard.py --generate, then look at the code"
+    assert tier("Bash", {"command": "ruff --version"}, PROTECTED)[0] == "safe"
+
+
+@pytest.mark.parametrize("command,said", [
+    ("git rm -q src/cardflow/config.py && pytest -q; ruff check .",
+     "remove src/cardflow/config.py from the project, then run the tests and run the linter"),
+    ("git push origin main", "push main to origin"),
+    ("pip install -e '.[dev]'", "install the project's dependencies"),
+])
+def test_requests_read_as_plain_words(command, said):
+    assert describe("Bash", {"command": command}) == said
+
+
+def test_people_see_routine_requests_only_if_the_architect_does_not_answer(hub, admin, agent):
+    from .test_ui_home import signed_in
+    arch, be, t = _project(admin, agent)
+    a = be.request_permission("Bash", {"command": "mkdir src/cardflow/db"}, task_id=t["id"])
+    assert a["action"] == "Bash: create folder src/cardflow/db" and a["detail"].startswith("routine: ")
+    crit = be.request_permission("Bash", {"command": "git push origin main"}, task_id=t["id"])
+    ui = signed_in(hub)
+    home = ui.get("/ui/home").text
+    assert f"Approval #{crit['id']}" in home or f"#{crit['id']}" in home
+    assert "create folder src/cardflow/db" not in home                       # the architect has it
+    assert "Critical" in home and "push main to origin" in home and "The exact command" in home
+    arch.architect_permission(a["id"], True, "a folder for the database layer")
+    task = [x for x in admin.tasks(room="cardflow") if x["kind"] == "permission"][0]
+    assert admin.task(task["id"])["status"] == "done"

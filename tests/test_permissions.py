@@ -48,8 +48,7 @@ def test_a_person_allows_once_then_always_then_takes_it_back(admin, agent):
         "permission", "pending", "Bash: make deploy t1", "Bash", ["make deploy"], "general", t["id"])
     assert "deploy the branch" in a["detail"] and a["detail"].startswith("routine: ")
     said = admin.messages("general")[-1]["text"]
-    assert said == (f"🔐 Permission #{a['id']} @here: qwen wants to use Bash: make deploy t1 "
-                    "(make is not a known read-only command)")
+    assert said == f"🔐 Permission #{a['id']} @here: qwen wants to make deploy t1"
     with pytest.raises(HubError, match="403"):
         qwen.decide_permission(a["id"], "allow_once")                       # an agent does not let itself in
     with pytest.raises(HubError, match="decision must be one of"):

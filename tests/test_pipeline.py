@@ -184,6 +184,9 @@ def test_webhook_security_and_github_side_events(hub, admin, agent, fake_github)
     r = hook(hub, "pull_request", {"action": "closed", "repository": {"full_name": "mahi80/app"},
                                    "pull_request": {"number": opened["pr_number"], "merged": True}})
     assert r.json()["status"] == "merged"
+    assert not admin.approvals("pending")            # nobody is asked to merge what is merged
+    cleared = [a for a in admin.approvals() if a["kind"] == "merge"][0]
+    assert (cleared["status"], cleared["decided_by"], cleared["reason"]) == ("approved", "github", "merged on GitHub")
 
 
 def test_worker_codes_pushes_and_opens_pr_then_reviewer_worker_approves(tmp_path, monkeypatch, admin, agent,

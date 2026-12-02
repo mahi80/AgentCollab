@@ -237,6 +237,18 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             f'<span class="av t-{tint}{" sm" if size == "sm" else ""}" aria-hidden="true">{emoji}</span>')
     env.filters["face"] = face
 
+    def exact_command(raw: str) -> str:
+        """The tool input a person reads: the command itself, its new lines new lines again, not escaped JSON."""
+        try:
+            data = json.loads(raw)
+        except (ValueError, TypeError):
+            return raw
+        if isinstance(data, dict) and isinstance(data.get("command"), str):
+            rest = {k: v for k, v in data.items() if k != "command"}
+            return data["command"] + (("\n\n" + json.dumps(rest, indent=1, ensure_ascii=False)) if rest else "")
+        return raw
+    env.filters["exact_command"] = exact_command
+
     def faces(everyone: list[dict]) -> dict[str, tuple[str, str]]:
         return {a["name"]: face_of(a) for a in everyone}
 
@@ -341,7 +353,13 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         """What waits for this person, the longest wait first: the approvals, questions and permission requests
         they may answer, here or everywhere. `everything`: also what waits for somebody else."""
         can = app.state.can_decide
-        out = [a for a in reversed(store.list_approvals("pending")) if not room or a["room"] == room]
+        # a routine permission request the project's architect is answering does not wait for a person: it comes
+        # to people only if the architect could not answer it
+        with_architect = {int(m.group(1)) for t in store.list_tasks()
+                          if t["kind"] == "permission" and t["status"] in ("open", "claimed")
+                          for m in [re.match(r"Permission #(\d+):", t["title"])] if m}
+        out = [a for a in reversed(store.list_approvals("pending")) if (not room or a["room"] == room)
+               and (everything or a["id"] not in with_architect)]
         for a in out:
             a["artifact"] = store.version_for_approval(a["id"]) if a["kind"] == "artifact" else None
             a["word"] = KIND_WORDS.get(a["kind"], KIND_WORDS["generic"])

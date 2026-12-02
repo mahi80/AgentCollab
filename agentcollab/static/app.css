@@ -663,3 +663,11 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 .seg { display: inline-flex; border: 1.5px solid var(--edge); border-radius: 999px; padding: 2px; gap: 2px; vertical-align: middle; }
 .seg button { min-height: 0; border: 0; padding: 3px 12px; border-radius: 999px; font-size: 13px; background: none; }
 .seg button.on { background: var(--text); color: var(--on-accent); }
+/* a permission request: plain words first, its tier, the exact command folded away */
+.tier { margin: 4px 0 6px; padding: 6px 10px; border-radius: 10px; font-size: 13.5px; }
+.tier.routine { background: var(--violet-soft); }
+.tier.critical { background: var(--red-soft); color: #7a1610; }
+details.raw { margin: 0 0 8px; }
+details.raw summary { cursor: pointer; font-size: 13px; color: var(--muted); font-weight: 600; }
+details.raw pre { max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px;
+  background: var(--well); padding: 10px 12px; border-radius: 10px; margin: 6px 0 0; }

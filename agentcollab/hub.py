@@ -834,6 +834,12 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
 
     async def task_changed(t: dict) -> dict:
         await events.emit("task", t)
+        if t.get("status") == "merged":  # merged on GitHub: nobody needs to approve the merge any more
+            pending = store.pending_merge_approval(t["id"])
+            if pending:
+                a = store.decide_approval(pending["id"], "github", True, "merged on GitHub")
+                await log("github", "approval.approved", f"approval:{a['id']}", {"reason": a["reason"]})
+                await events.emit("approval", a)
         return t
 
     # ---------- staffing: the architect sizes the team, the hub runs it within the limit a person set ----------
@@ -3224,14 +3230,16 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         once (status approved or rejected, no id); otherwise it waits for a person like any approval."""
         task = store.require_task(body.task_id) if body.task_id is not None else None
         room = store.require_room(body.room or (task["room"] if task else "general"))["name"]
-        line = permissions.summary(body.tool, body.input)
         ws = store.get_workspace(task["workspace"]) if task and task.get("workspace") else None
         from .policy import merged_policy
         protected = permissions.fragments(merged_policy(ws["policy"] if ws else None)["protected_paths"])
-        level, why = permissions.tier(body.tool, body.input, protected)
+        inside = (f"-worktrees/agent__{me['name']}__",)     # a full path into its own worktree is inside it
+        level, why = permissions.tier(body.tool, body.input, protected, inside)
+        line = (f"{body.tool}: {permissions.describe(body.tool, body.input, inside)}"   # what a person reads
+                if permissions.command_of(body.input) else permissions.summary(body.tool, body.input))
         # a critical request goes to a person every time: no standing answer covers it
         rule = None if level == permissions.CRITICAL else store.find_rule(
-            me["name"], room, body.tool, permissions.command_of(body.input), protected)
+            me["name"], room, body.tool, permissions.command_of(body.input), protected, inside)
         if not rule and level == permissions.SAFE:      # it only reads, or runs the project's checks
             await log(me["name"], "permission.auto", f"room:{room}", {"what": line[:200], "why": why})
             return {"id": None, "kind": "permission", "room": room, "action": line, "rule": None,
@@ -3243,13 +3251,17 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                     "status": "approved" if rule["behavior"] == "allow" else "rejected",
                     "decided_by": rule["created_by"],
                     "reason": f"standing answer #{rule['id']}: {rule['behavior']} {rule['pattern'] or body.tool}"}
-        mark = "⚠️ critical: " if level == permissions.CRITICAL else ""
-        a = store.request_approval(room, me["name"], line, f"{mark or 'routine: '}{why}\n\n"
+        crit = level == permissions.CRITICAL
+        # the first line is for a person: why a critical one needs them; a routine one stays in its worktree
+        head = f"⚠️ critical: {why}" if crit else "routine: it changes only its own worktree"
+        a = store.request_approval(room, me["name"], line, f"{head}\n\n"
                                    + permissions.detail(body.input), kind="permission", task_id=body.task_id,
-                                   ref=body.tool, options=permissions.scopes(body.input, protected))
+                                   ref=body.tool, options=permissions.scopes(body.input, protected, inside))
         await log(me["name"], "permission.asked", f"approval:{a['id']}", {"what": line[:200], "tier": level})
         await events.emit("approval", a)
-        await say(room, f"🔐 Permission #{a['id']} @here: {me['name']} wants to use {line} ({mark}{why})",
+        await say(room, f"🔐 Permission #{a['id']} @here: {me['name']} wants to "
+                       + (line.split(": ", 1)[1] if permissions.command_of(body.input) else f"use {line}")
+                       + (f" (⚠️ {why})" if crit else ""),
                   sender=me["name"])
         if level == permissions.ROUTINE and ws and ws.get("routine_by", "architect") == "architect":
             # the project's architect answers it; a person still may, and whoever answers first decides

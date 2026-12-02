@@ -1,0 +1,3 @@
+{# a permission request's detail: why it came to a person, and the exact command, folded away #}{% set head, _, raw = a.detail.partition('\n\n') %}{% set crit = head.startswith('⚠') %}
+<p class="tier {{ 'critical' if crit else 'routine' }}"><b>{{ 'Critical' if crit else 'Routine' }}</b>: {{ (head.split(': ', 1)[1] if ': ' in head else head) }}</p>
+<details class="raw"><summary>The exact command</summary><pre>{{ raw|exact_command }}</pre></details>
