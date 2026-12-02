@@ -164,6 +164,30 @@ class GitHub:
         return [{"name": name, "status": r.get("status"), "conclusion": r.get("conclusion")}
                 for name, r in latest.items()]
 
+    def failure_lines(self, repo: str, sha: str, limit: int = 40) -> str:
+        """What failed in a commit's Actions runs, as an agent can use it: the failed job and step, and the error
+        lines of its log. Agents cannot open a private repository's logs, so the hub reads them."""
+        out: list[str] = []
+        runs = self._req("GET", f"/repos/{repo}/actions/runs", params={"head_sha": sha, "per_page": 20}).json()
+        for run in runs.get("workflow_runs", []):
+            if run.get("conclusion") != "failure":
+                continue
+            jobs = self._req("GET", f"/repos/{repo}/actions/runs/{run['id']}/jobs").json().get("jobs", [])
+            for job in jobs:
+                if job.get("conclusion") != "failure":
+                    continue
+                steps = [st["name"] for st in job.get("steps", []) if st.get("conclusion") == "failure"]
+                out.append(f"{run.get('name')} / {job.get('name')}: failed at {', '.join(steps) or 'a step'}")
+                try:
+                    log = self._req("GET", f"/repos/{repo}/actions/jobs/{job['id']}/logs",
+                                    follow_redirects=True).text
+                except (GitHubError, httpx.HTTPError):
+                    continue
+                out += _error_lines(log, limit)
+            if out:
+                break
+        return "\n".join(out)
+
     def merge(self, repo: str, number: int, method: str = "squash", title: str | None = None,
               sha: str | None = None) -> dict:
         """sha: merge only if the PR's head is still this commit (GitHub answers 409 otherwise)."""
@@ -190,3 +214,17 @@ class GitHub:
         except GitHubError as e:
             return None if "Reference does not exist" in str(e) else str(e)
         return None
+
+
+_NOISE = re.compile(r"^(##\[(group|endgroup|command)\]|\[command\]|Downloading |Collecting |Installing |"
+                    r"Successfully installed|Requirement already|  Stored in directory)")
+_ERROR = re.compile(r"error|fail|assert|exception|traceback|-->|^[A-Z]{1,4}\d{3,4}\b|would reformat|"
+                    r"^\s*\d+ \||^E\s", re.I)
+
+
+def _error_lines(log: str, limit: int) -> list[str]:
+    """The lines of a job log that say what went wrong, without timestamps and set-up noise."""
+    lines = [re.sub(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ", "", ln.rstrip()) for ln in log.splitlines()]
+    lines = [ln.replace("##[error]", "") for ln in lines if ln.strip() and not _NOISE.match(ln)]
+    hits = [ln for ln in lines if _ERROR.search(ln)]
+    return [ln[:300] for ln in (hits or lines)[-limit:]]

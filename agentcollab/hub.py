@@ -1195,15 +1195,31 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                                                             for v in task["violations"]) if task["violations"] else ""))
         return "\n\n".join(parts)
 
+    async def ci_failed_lines(t: dict, sha: str | None) -> str:
+        """What the CI logs of a PR's commit say failed. The agent cannot open a private repository's logs."""
+        ws = store.get_workspace(t["workspace"]) if t["workspace"] else None
+        if not (ws and gh.enabled and len(sha or "") == 40):
+            return ""
+        try:
+            return await asyncio.to_thread(gh.failure_lines, ws["repo"], sha)
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            print(f"reading the CI logs of {sha}: {e!r}", flush=True)     # the link is still in the brief
+            return ""
+
+    def ci_brief(found: str) -> str:
+        return f"What failed (from the CI logs; CI runs on the PR merged with its base):\n```\n{found}\n```\n"
+
     async def handle_ci(t: dict, state: str, sha: str, url: str) -> dict:
         t = await task_changed(store.update_task(t["id"], ci_status=state, ci_sha=sha, ci_url=url))
         await log("github", f"ci.{state}", f"task:{t['id']}", {"sha": sha, "url": url})
         if state == "failure":
             await say(t["room"], f"🔴 CI / quality gate failed on PR #{t['pr_number']} ({t['branch']}) "
                                  f"@{t['claimed_by']} {url}")
+            found = await ci_failed_lines(t, sha)
             await start_fix(t, "CI failure", f"CI or a quality check failed on commit {sha[:8]}: {url}\n"
-                                             "Read the failing job logs (lint, pylint, bandit, tests, SonarQube), "
-                                             "fix the cause, and push.")
+                            + (ci_brief(found) if found else
+                               "Read the failing job logs (lint, pylint, bandit, tests, SonarQube). ")
+                            + "Fix the cause, run the same check in your worktree to see it pass, and push.")
         else:
             await say(t["room"], f"🟢 CI and quality checks passed on PR #{t['pr_number']} ({t['branch']})")
             for f in store.list_tasks(parent_id=t["id"]):  # CI is green again: stale CI-fix tasks are moot
@@ -1566,6 +1582,12 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             raise StoreError("a change request is finished with submit_change (its changes, or none), so that a "
                              "person sees what it changes", 409)
         t = store.complete_task(tid, me["name"], body.result, body.status, is_human=over(me, before))
+        if (body.status == "open" and t["kind"] == "fix" and "CI failure" in t["title"] and t["parent_id"]
+                and "What failed (from the CI logs" not in (t["detail"] or "")):
+            parent = store.require_task(t["parent_id"])          # reopened: brief it with what the logs say
+            found = await ci_failed_lines(parent, parent["ci_sha"])
+            if found:
+                t = store.update_task(tid, detail=(t["detail"] or "") + "\n\n" + ci_brief(found))
         await log(me["name"], f"task.{body.status}", f"task:{tid}")
         await task_changed(t)
         icon = {"done": "✅", "failed": "❌", "blocked": "⛔", "open": "↩️"}[body.status]
