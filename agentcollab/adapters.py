@@ -14,6 +14,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from .winproc import NO_WINDOW
+
 # AgentCollab tools the self-hosted agent may call through claudeReasoning's MCP bridge (explicit allowlist).
 CR_TOOLS = ["get_brief", "checkpoint", "send_message", "check_inbox", "read_messages", "list_artifacts",
             "read_artifact", "analyze_artifact", "lock_resource", "unlock_resource", "list_locks", "view_changes"]
@@ -61,8 +63,8 @@ class ClaudeReasoning:
                 # argv is fixed by this adapter; the prompt is one argument; stdin is not a terminal, so the
                 # harness denies any tool approval it would ask for (AgentCollab handles human approvals)
                 p = subprocess.run(argv, cwd=str(self.home), env=run_env, capture_output=True,  # noqa: S603 # nosec B603
-                                   encoding="utf-8", errors="replace", timeout=timeout, check=False,
-                                   stdin=subprocess.DEVNULL)
+                                   creationflags=NO_WINDOW, encoding="utf-8", errors="replace", timeout=timeout,
+                                   check=False, stdin=subprocess.DEVNULL)
             except subprocess.TimeoutExpired:
                 return 124, f"claudeReasoning timed out after {timeout:.0f}s", self._usage(trace)
             except OSError as e:   # the interpreter or the harness is not there, or cannot be started

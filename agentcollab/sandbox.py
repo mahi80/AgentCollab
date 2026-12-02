@@ -30,6 +30,7 @@ from pathlib import Path
 
 from . import gitutil
 from .store import StoreError
+from .winproc import NO_WINDOW
 
 COMPOSE_FILES = ("compose.sandbox.yml", "compose.sandbox.yaml", "docker-compose.sandbox.yml",
                  "sandbox/compose.yml", "sandbox/docker-compose.yml")
@@ -171,7 +172,7 @@ class Sandbox:
         try:
             # what Docker and the tests print is for reading: a byte that is not UTF-8 shows as U+FFFD
             return subprocess.run(cmd, cwd=self.worktree, capture_output=True, encoding="utf-8",  # noqa: S603 # nosec B603
-                                  errors="replace", timeout=timeout, check=False)
+                                  creationflags=NO_WINDOW, errors="replace", timeout=timeout, check=False)
         except FileNotFoundError as exc:
             raise SandboxError(f"Docker is not available on this machine ({self.docker} not found)") from exc
         except OSError as exc:   # there, but not something this machine can run (no permission, wrong format)
@@ -256,7 +257,8 @@ class Sandbox:
         try:
             # the command comes from the project's settings (set by a person), never from model output
             p = subprocess.run(argv, cwd=self.worktree, capture_output=True, encoding="utf-8",  # noqa: S603 # nosec B603
-                               errors="replace", timeout=timeout, check=False, env={**os.environ, **self.env()})
+                               creationflags=NO_WINDOW, errors="replace", timeout=timeout, check=False,
+                               env={**os.environ, **self.env()})
         except FileNotFoundError:
             return 127, f"{argv[0]}: command not found on this machine", shlex.join(argv)
         except subprocess.TimeoutExpired:

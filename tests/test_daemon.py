@@ -271,3 +271,25 @@ def test_a_person_reopening_a_task_starts_its_attempts_again(admin, agent):
     admin.complete(t["id"], "reopened by admin", "open")
     again = admin.task(t["id"])
     assert again["status"] == "open" and again["attempts"] == 0
+
+
+def test_agents_start_with_a_console_python_not_pythonw(tmp_path):
+    """pythonw has no console: every claude or git an agent ran from it flashed a window of its own."""
+    from agentcollab import winproc
+    (tmp_path / "pythonw.exe").write_text("")
+    (tmp_path / "python.exe").write_text("")
+    assert winproc.console_python(str(tmp_path / "pythonw.exe")) == str(tmp_path / "python.exe")
+    assert winproc.console_python(str(tmp_path / "python.exe")) == str(tmp_path / "python.exe")
+    lone = tmp_path / "lone"
+    lone.mkdir()
+    (lone / "pythonw.exe").write_text("")
+    assert winproc.console_python(str(lone / "pythonw.exe")) == str(lone / "pythonw.exe")   # nothing better there
+
+
+def test_every_program_an_agent_runs_is_started_hidden():
+    import inspect
+
+    from agentcollab import adapters, gitutil, runners, sandbox, worker
+    for mod in (adapters, gitutil, runners, sandbox, worker):
+        src = inspect.getsource(mod)
+        assert src.count("subprocess.run(") == src.count("creationflags=NO_WINDOW"), mod.__name__

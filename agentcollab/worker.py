@@ -24,6 +24,7 @@ from pathlib import Path
 from . import gitutil, skills
 from . import sandbox as sandboxes
 from .sdk import Client, HubError
+from .winproc import NO_WINDOW
 
 PRESETS: dict[str, list[str]] = {
     # JSON = exact token usage and cost. `--setting-sources user`: a headless claude otherwise runs the hooks in
@@ -322,7 +323,7 @@ class Worker:
             # argv is the operator-configured agent CLI; the prompt is one argument (no shell)
             # an agent's output is for reading: a byte that is not UTF-8 shows as U+FFFD, it does not stop the task
             p = subprocess.run(argv, cwd=cwd or self.cwd, env=env, capture_output=True, encoding="utf-8",  # noqa: S603 # nosec B603
-                               errors="replace", timeout=self.timeout, check=False)
+                               creationflags=NO_WINDOW, errors="replace", timeout=self.timeout, check=False)
         except FileNotFoundError:
             return 127, f"command not found: {argv[0]}"
         except OSError as e:   # there, but not something this machine starts: no permission, not a program
@@ -618,7 +619,7 @@ class Worker:
         try:
             # self.checks is the operator's own quality command line (from --checks), never model output
             p = subprocess.run(self.checks, shell=True, cwd=wt, capture_output=True, encoding="utf-8",  # noqa: S602 # nosec B602
-                               errors="replace", timeout=self.timeout, check=False)
+                               creationflags=NO_WINDOW, errors="replace", timeout=self.timeout, check=False)
         except subprocess.TimeoutExpired:
             return 124, "checks timed out"
         return p.returncode, ((p.stdout or "") + (p.stderr or ""))[-6000:]

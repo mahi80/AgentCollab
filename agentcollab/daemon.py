@@ -17,22 +17,19 @@ import os
 import shutil
 import socket
 import subprocess  # nosec B404 - starts this package's own worker, by a fixed argument list
-import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import __version__
 from .sdk import Client, HubError
+from .winproc import NO_WINDOW, console_python
 from .worker import PRESETS
 
 LOG = logging.getLogger(__name__)
 KNOWN = ("claude", "qwen", "codex", "gemini", "opencode", "copilot", "qoder")   # what a hub may ask for
 STEADY = 60          # a worker that ran this long was running, not failing to start
 LONGEST_WAIT = 300   # between two attempts to start a worker that keeps dying
-# Windows: a worker started from a daemon that has no window (pythonw, a scheduled task) would get a console
-# window of its own, and closing it kills the agent. Started with no window, it and the CLIs it runs share a hidden one.
-NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 @dataclass
@@ -68,7 +65,7 @@ class Daemon:
 
     # ----- what is started -----
     def argv(self, want: dict, workspace: str, command: str = "worker") -> list[str]:
-        argv = [sys.executable, "-m", "agentcollab.cli", command, "--preset", want["preset"],
+        argv = [console_python(), "-m", "agentcollab.cli", command, "--preset", want["preset"],
                 "--repo", self.repos[workspace], "--workspace", workspace]
         if command != "worker":         # the supervisor reads what the others write; it changes no files
             return argv

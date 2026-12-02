@@ -11,6 +11,8 @@ import subprocess  # nosec B404
 import zlib
 from pathlib import Path
 
+from .winproc import NO_WINDOW
+
 _REMOTE_RE = re.compile(r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$")
 PATCH_LIMIT = 8_000_000          # characters of an encoded patch one merge request may carry
 PATCH_UNPACKED_LIMIT = 64_000_000   # bytes it may unpack to (a small upload must not turn into a huge one)
@@ -23,7 +25,7 @@ def git(*args: str, cwd: str | None = None, check: bool = True) -> str:
     # git from PATH with list args (no shell); args come from the worker, not from model output.
     # Output is for reading: bytes that are not UTF-8 show as U+FFFD instead of stopping the worker.
     p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, encoding="utf-8",  # noqa: S603, S607 # nosec B603 B607
-                       errors="replace", check=False)
+                       creationflags=NO_WINDOW, errors="replace", check=False)
     if check and p.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {p.stderr.strip() or p.stdout.strip()}")
     return p.stdout.strip()
@@ -31,7 +33,8 @@ def git(*args: str, cwd: str | None = None, check: bool = True) -> str:
 
 def git_bytes(*args: str, cwd: str | None = None) -> bytes:
     """Output exactly as git wrote it. A patch that lost a trailing blank line, a CR or a byte no longer applies."""
-    p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, check=False)  # noqa: S603, S607 # nosec B603 B607
+    p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, check=False,  # noqa: S603, S607 # nosec B603 B607
+                       creationflags=NO_WINDOW)
     if p.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {p.stderr.decode('utf-8', 'replace').strip()}")
     return p.stdout
@@ -115,7 +118,7 @@ def apply_diff(wt: str, diff: str) -> None:
     CRLF line ends and other encodings do not survive it, which is why merge requests carry a patch as well."""
     # as bytes: a text pipe would turn every line end into CR LF on Windows, and then nothing applies
     p = subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=wt,  # noqa: S603, S607 # nosec B603 B607
-                       input=(diff + "\n").encode(), capture_output=True, check=False)
+                       input=(diff + "\n").encode(), capture_output=True, creationflags=NO_WINDOW, check=False)
     if p.returncode != 0:
         why = (p.stderr or p.stdout).decode("utf-8", "replace").strip()[:400]
         raise RuntimeError(f"the diff does not apply: {why}")
@@ -124,7 +127,7 @@ def apply_diff(wt: str, diff: str) -> None:
 def apply_patch(wt: str, patch: bytes) -> None:
     """Apply a patch from branch_patch() to a worktree: every file comes out byte for byte as the author had it."""
     p = subprocess.run(["git", "apply", "--binary", "--whitespace=nowarn", "-"], cwd=wt, input=patch,  # noqa: S603, S607 # nosec B603 B607
-                       capture_output=True, check=False)
+                       capture_output=True, creationflags=NO_WINDOW, check=False)
     if p.returncode != 0:
         why = (p.stderr or p.stdout).decode("utf-8", "replace").strip()[:400]
         raise RuntimeError(f"the patch does not apply: {why}")
@@ -235,7 +238,7 @@ def cherry_pick(wt: str, sha: str) -> tuple[bool, str]:
     git("fetch", "origin", cwd=wt, check=False)
     p = subprocess.run(["git", "cherry-pick", "-x", "--mainline", "1", sha] if _is_merge(wt, sha)  # noqa: S603, S607 # nosec B603 B607
                        else ["git", "cherry-pick", "-x", sha], cwd=wt, capture_output=True, encoding="utf-8",
-                       errors="replace", check=False)
+                       creationflags=NO_WINDOW, errors="replace", check=False)
     return p.returncode == 0, (p.stdout + p.stderr).strip()
 
 

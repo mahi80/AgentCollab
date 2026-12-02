@@ -22,6 +22,7 @@ import time
 
 from . import __version__
 from .sdk import Client, HubError
+from .winproc import NO_WINDOW
 
 QUIET = {"read", "search", "think"}                 # never asked about
 ALLOW, DENY = ("allow_once", "allow_always"), ("reject_once", "reject_always")
@@ -49,7 +50,7 @@ class Acp:
         try:
             proc = subprocess.Popen(self.command, cwd=cwd, env=env, stdin=subprocess.PIPE,  # noqa: S603 # nosec B603
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
-                                    errors="replace", bufsize=1)
+                                    errors="replace", bufsize=1, creationflags=NO_WINDOW)
         except OSError as e:
             return 127, f"could not start {self.command[0]}: {e}", None
         talk = _Talk(proc, env, self.wait, self.step_every)

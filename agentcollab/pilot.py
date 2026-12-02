@@ -33,6 +33,7 @@ from . import __version__
 from .atlassian import AtlassianError, Confluence, Jira, category
 from .github import GitHub, GitHubError
 from .sdk import Client, HubError
+from .winproc import NO_WINDOW
 from .worker import PRESETS, edit_flags
 
 CLIS = ("claude", "codex", "qwen", "gemini")          # looked for on PATH, in this order
@@ -128,7 +129,8 @@ def describe(agent: str) -> str:
 def version_of(program: str) -> str:
     try:
         p = subprocess.run([program, "--version"], capture_output=True, encoding="utf-8",  # noqa: S603 # nosec B603
-                           errors="replace", timeout=30, check=False, stdin=subprocess.DEVNULL)
+                           creationflags=NO_WINDOW, errors="replace", timeout=30, check=False,
+                               stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return "not found"
     return ((p.stdout or p.stderr).strip().splitlines() or ["?"])[0][:80]
@@ -143,7 +145,8 @@ def github_token() -> tuple[str, str]:
     if gh:
         with contextlib.suppress(OSError, subprocess.SubprocessError):
             p = subprocess.run([gh, "auth", "token"], capture_output=True, encoding="utf-8",  # noqa: S603 # nosec B603
-                               errors="replace", timeout=30, check=False, stdin=subprocess.DEVNULL)
+                               creationflags=NO_WINDOW, errors="replace", timeout=30, check=False,
+                               stdin=subprocess.DEVNULL)
             if p.returncode == 0 and p.stdout.strip():
                 return p.stdout.strip(), "the gh CLI's sign-in"
     return "", ""
@@ -152,7 +155,7 @@ def github_token() -> tuple[str, str]:
 def git(*args: str, cwd: str | None = None) -> subprocess.CompletedProcess:
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}        # a missing credential is an error, not a question
     return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, encoding="utf-8",  # noqa: S603, S607 # nosec B603 B607
-                          errors="replace", timeout=300, check=False, stdin=subprocess.DEVNULL)
+                          creationflags=NO_WINDOW, errors="replace", timeout=300, check=False, stdin=subprocess.DEVNULL)
 
 
 class Started:

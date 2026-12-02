@@ -14,11 +14,13 @@ import sys
 import tempfile
 from pathlib import Path
 
+from .winproc import NO_WINDOW
+
 
 def _run(argv: list[str], cwd: str | None = None, timeout: float = 1800, env: dict | None = None) -> tuple[int, str]:
     try:  # fixed tool argv built below, no shell
         p = subprocess.run(argv, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",  # noqa: S603 # nosec B603
-                           timeout=timeout, check=False, env=env)
+                           creationflags=NO_WINDOW, timeout=timeout, check=False, env=env)
     except FileNotFoundError:
         return 127, f"{argv[0]} not found"
     except subprocess.TimeoutExpired:
