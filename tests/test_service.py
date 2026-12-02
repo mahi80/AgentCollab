@@ -38,6 +38,7 @@ def test_macos_gets_a_launchd_agent(home):
     argv = service.daemon_argv("https://hub.example", service.token_path(), ["--repo", "/code/shop"])
     doc = plistlib.loads(service.plist(argv, home / ".agentcollab" / "daemon").encode())
     assert doc["Label"] == "com.agentcollab.daemon" and doc["RunAtLoad"] and doc["KeepAlive"]
+    assert doc["EnvironmentVariables"]["PATH"] == os.environ.get("PATH", "")  # Homebrew's and npm's CLIs too
     assert doc["ProgramArguments"] == [sys.executable, "-m", "agentcollab.cli", "--url", "https://hub.example",
                                        "--token-file", str(home / ".agentcollab" / "laptop.token"), "daemon",
                                        "--repo", "/code/shop"]
@@ -50,6 +51,7 @@ def test_linux_gets_a_systemd_user_service(home):
     said = service.install("https://hub.example", ["--accept", "2"], TOKEN, dry_run=True, system="linux")
     text = service.unit(service.daemon_argv("https://hub.example", service.token_path(), ["--accept", "2"]))
     assert "Restart=always" in text and "WantedBy=default.target" in text and "--token-file" in text
+    assert 'Environment="PATH=' in text           # the agent CLIs are found as from the shell it was installed in
     assert TOKEN not in text
     assert any("loginctl enable-linger" in s for s in said)
 
@@ -59,6 +61,7 @@ def test_wsl_gets_a_startup_launcher_that_keeps_wsl_running(home, monkeypatch):
     saving it. The Startup folder needs nothing: Windows runs the launcher there at sign-in, with no window."""
     monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
     monkeypatch.setenv("USER", "mahi")
+    monkeypatch.setenv("PATH", "/home/mahi/.local/bin:/usr/bin:/mnt/c/Program Files (x86)/x")  # qodercli: first
     win = home / "mnt" / "c" / "Users" / "msb80"
     monkeypatch.setattr(service, "_windows_dirs", lambda system: (win, win / "Startup"))
     started = []
@@ -67,7 +70,8 @@ def test_wsl_gets_a_startup_launcher_that_keeps_wsl_running(home, monkeypatch):
                     system="wsl")
     cmd = (win / ".agentcollab" / "wsl-daemon.cmd").read_text(encoding="utf-8")
     vbs = (win / "Startup" / "AgentCollab daemon.vbs").read_text(encoding="utf-8")
-    assert cmd.startswith("@wsl.exe -d Ubuntu -u mahi -- ") and "--token-file" in cmd and TOKEN not in cmd
+    assert cmd.startswith("@wsl.exe -d Ubuntu -u mahi -- /usr/bin/env PATH=") and "--token-file" in cmd
+    assert "PATH=/home/mahi/.local/bin:/usr/bin " in cmd and "Program Files" not in cmd and TOKEN not in cmd
     assert vbs.startswith('CreateObject("WScript.Shell").Run "cmd /c ') and vbs.rstrip().endswith('", 0, False')
     assert started == [win / "Startup" / "AgentCollab daemon.vbs"]                 # started now, not at next sign-in
     service.remove(system="wsl")

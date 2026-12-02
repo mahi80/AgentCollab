@@ -68,8 +68,17 @@ def daemon_argv(url: str, token_file: Path, daemon_args: list[str]) -> list[str]
             *daemon_args]
 
 
-def plist(argv: list[str], logs: Path) -> str:
+def with_path(argv: list[str], path: str | None = None) -> list[str]:
+    """Started by launchd, systemd or Windows, the daemon does not get the PATH of your shell, and the agent
+    CLIs (claude, qodercli, codex, … often in ~/.local/bin, npm's or Homebrew's folder) are not found. It runs
+    with the PATH this was installed from."""
+    path = path if path is not None else os.environ.get("PATH", "")
+    return ["/usr/bin/env", f"PATH={path}", *argv] if path else argv
+
+
+def plist(argv: list[str], logs: Path, path: str | None = None) -> str:
     args = "\n".join(f"    <string>{_xml(a)}</string>" for a in argv)
+    path = path if path is not None else os.environ.get("PATH", "")
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -79,6 +88,8 @@ def plist(argv: list[str], logs: Path) -> str:
   <array>
 {args}
   </array>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>{_xml(path)}</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>30</integer>
@@ -90,7 +101,8 @@ def plist(argv: list[str], logs: Path) -> str:
 """
 
 
-def unit(argv: list[str]) -> str:
+def unit(argv: list[str], path: str | None = None) -> str:
+    path = (path if path is not None else os.environ.get("PATH", "")).replace('"', "")
     return f"""[Unit]
 Description=AgentCollab daemon: runs the agents the hub asks this laptop for
 After=network-online.target
@@ -101,6 +113,7 @@ ExecStart={shlex.join(argv)}
 Restart=always
 RestartSec=30
 Environment=PYTHONUNBUFFERED=1
+Environment="PATH={path}"
 
 [Install]
 WantedBy=default.target
@@ -171,7 +184,10 @@ def install(url: str, daemon_args: list[str], token: str | None, dry_run: bool =
         vbs_path = startup / LAUNCHER
         if system == "wsl":
             cmd_path = profile / ".agentcollab" / "wsl-daemon.cmd"
-            cmd, vbs = wsl_launchers(argv, os.environ.get("WSL_DISTRO_NAME", "Ubuntu"),
+            # without Windows' own folders (/mnt/c/Program Files (x86)/…): their spaces and brackets would break
+            # the launcher's command line, and nothing the daemon runs is there
+            linux_path = ":".join(x for x in os.environ.get("PATH", "").split(":") if x and not x.startswith("/mnt/"))
+            cmd, vbs = wsl_launchers(with_path(argv, linux_path), os.environ.get("WSL_DISTRO_NAME", "Ubuntu"),
                                      os.environ.get("USER", ""), _to_windows(cmd_path))
         else:
             cmd_path, cmd, vbs = None, "", windows_launcher(argv)

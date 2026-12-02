@@ -1,3 +1,3 @@
 """AgentCollab: a shared interaction layer where AI agents and humans work together."""
 
-__version__ = "0.23.1"
+__version__ = "0.23.2"
