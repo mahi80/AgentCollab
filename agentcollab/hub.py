@@ -1576,8 +1576,10 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             try:        # all of it: a rule cannot be checked on part of a change
                 branch_diff = gh.compare_diff(ws["repo"], t["base"], t["branch"], max_chars=None)
             except GitHubError as e:
-                raise StoreError(f"the policy check could not read the branch's diff from GitHub ({str(e)[:200]}); "
-                                 "nothing was opened: try again", 503) from e
+                hint = (f" GitHub answers 404 for a private repo the hub's token may not see: give GITHUB_TOKEN access "
+                        f"to {ws['repo']} (and check the branch {t['branch']} was pushed)." if "404" in str(e) else "")
+                raise StoreError(f"the policy check could not read the branch's diff from GitHub ({str(e)[:200]});"
+                                 f"{hint} nothing was opened: try again", 503) from e
             if len(branch_diff) > policy_max:
                 raise StoreError(f"the change is {len(branch_diff) // 1_000_000} MB, more than the policy check reads "
                                  f"({policy_max // 1_000_000} MB): split it, or a lead accepts it without the check",

@@ -599,7 +599,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
   background: var(--panel); border-radius: 18px 18px 4px 18px; box-shadow: 0 8px 28px rgba(40, 20, 120, .18); font-size: 14px; font-weight: 600; cursor: pointer; }
 .q[data-mood="worried"] .q-line { background: #fff1ef; color: #7a1610; }
 .q-chat { position: absolute; bottom: 100%; right: 0; margin-bottom: 10px; width: min(360px, calc(100vw - 24px)); display: flex; flex-direction: column;
-  max-height: min(520px, 70vh); background: var(--panel); border-radius: var(--tile); box-shadow: 0 16px 48px rgba(40, 20, 120, .24); overflow: hidden; }
+  height: min(560px, 72vh); background: var(--panel); border-radius: var(--tile); box-shadow: 0 16px 48px rgba(40, 20, 120, .24); overflow: hidden; }
 .q-nudge { position: absolute; bottom: 100%; right: 0; width: min(320px, 84vw); margin: 0 0 8px; padding: 12px 14px; background: var(--panel);
   border-radius: 18px 18px 4px 18px; box-shadow: 0 10px 30px rgba(40, 20, 120, .22); border: 2px solid var(--sun); }
 .q-nudge p { margin: 0 0 10px; font-size: 14px; font-weight: 600; line-height: 1.4; }
@@ -616,13 +616,16 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 .q-chat header { display: flex; align-items: baseline; gap: 8px; padding: 14px 16px 10px; background: var(--sun-soft); }
 .q-chat header b { font: 800 17px/1.2 var(--display); }
 .q-chat header .sub { margin-right: auto; }
-.q-log { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-height: 120px; }
-.q-msg { margin: 0; padding: 8px 12px; border-radius: 16px; white-space: pre-line; font-size: 14px; line-height: 1.45; max-width: 88%; }
+.q-log { flex: 1 1 auto; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-height: 120px; }
+.q-chat header, .q-chips, .q-chat form { flex: none; }     /* a long talk scrolls; these keep their size */
+.q-msg { margin: 0; padding: 8px 12px; border-radius: 16px; white-space: pre-line; font-size: 14px; line-height: 1.45; max-width: 88%;
+  overflow-wrap: anywhere; flex: none; }
 .q-msg.from-q { background: var(--well); align-self: flex-start; border-bottom-left-radius: 4px; }
 .q-msg.from-me { background: var(--text); color: var(--on-accent); align-self: flex-end; border-bottom-right-radius: 4px; }
-.q-chips { display: flex; gap: 6px; overflow-x: auto; padding: 0 14px 8px; }
-.q-chips button { flex: none; min-height: 0; padding: 4px 10px; font-size: 12.5px; border-width: 1px; }
-.q-chat form { display: flex; gap: 6px; padding: 10px 14px 14px; border-top: 1px solid var(--line); }
+.q-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px; border-top: 1px solid var(--line); }
+.q-chips button { flex: none; min-height: 30px; padding: 4px 11px; font-size: 13px; line-height: 1.2; border-width: 1px; white-space: nowrap; }
+.q-chat form { display: flex; gap: 6px; padding: 4px 14px 14px; }
+.q-chat form input { min-width: 0; flex: 1; }
 .q-chat form button { flex: none; padding: 0 14px; }
 @media (max-width: 860px) { .q { bottom: 86px; right: 10px; } }      /* above the dock */
 @media (prefers-reduced-motion: no-preference) {
