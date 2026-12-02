@@ -29,7 +29,7 @@ def test_htmx_ui_pages_and_actions(hub, admin):
     assert httpx.post(f"{hub}/ui/login", data={"token": "nope"}).status_code == 401
     c = ui_client(hub)
     page = c.get("/?room=general").text
-    assert 'hx-ext="sse"' in page and "/static/htmx.min.js" in page and 'sse-swap="msg-general"' in page
+    assert 'hx-ext="sse,morph"' in page and "/static/htmx.min.js" in page and 'sse-swap="msg-general"' in page
     assert c.get("/static/htmx.min.js").status_code == 200
     # the panel swaps itself outerHTML; children must not inherit that, or modal buttons replace #modal-body
     assert 'id="panel" hx-disinherit="*"' in page and 'id="sidebar" hx-disinherit="*"' in page

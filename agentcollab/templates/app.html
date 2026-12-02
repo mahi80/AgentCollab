@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block body %}
-<div class="app" hx-ext="sse" sse-connect="/ui/events">
+<div class="app" hx-ext="sse,morph" sse-connect="/ui/events">
   <aside id="sidebar" hx-disinherit="*" hx-get="/ui/sidebar?room={{ room|urlencode }}" hx-trigger="sse:refresh-sidebar throttle:1s, every 30s"
-         hx-swap="innerHTML">{% include "sidebar.html" %}</aside>
+         hx-swap="morph:innerHTML">{% include "sidebar.html" %}</aside>
   <div class="shade" onclick="go()"></div>
   <main>{% if home %}{% include "home.html" %}{% else %}{% include "room.html" %}{% endif %}</main>
   <nav class="dock" aria-label="Go to"><a href="/"{% if home %} class="on" aria-current="page"{% endif %}><span aria-hidden="true">🏠</span>Home<span class="badge hidden" id="dock-count"></span></a>
@@ -78,6 +78,13 @@ function waitingCount() {
   if (ask) ask.classList.toggle("hidden", !(can && Notification.permission === "default"));
 }
 window.addEventListener("load", waitingCount);
+// Live updates morph the page instead of replacing it. What the page itself changed stays: a folder of the
+// tree you opened, a card the role filter hid, what you are typing.
+if (window.Idiomorph) {
+  Idiomorph.defaults.ignoreActiveValue = true;
+  Idiomorph.defaults.callbacks.beforeAttributeUpdated = (attr, el) =>
+    !((attr === "open" && el.matches("details[data-key]")) || (attr === "hidden" && el.matches(".board .strip, .rolebar")));
+}
 // One role's cards: the tree's "Backend's tasks" opens the board at #role=backend. The filter is the page's,
 // so it holds when the board is drawn again, and Show all (or another link) clears it.
 const roleFilter = () => {
@@ -114,7 +121,7 @@ document.body.addEventListener("htmx:afterSettle", (e) => { if (((e.detail || {}
 let dragged = null;
 const lit = (on) => document.querySelectorAll(".lane.over, [data-agent].over").forEach((e) => e !== on && e.classList.remove("over"));
 const dropAt = (e) => e.target.closest && (e.target.closest("[data-agent]") || e.target.closest(".board .lane"));
-const post = (url, values) => htmx.ajax("POST", url, { target: "#panel", swap: "outerHTML", values: values || {} });
+const post = (url, values) => htmx.ajax("POST", url, { target: "#panel", swap: "morph:outerHTML transition:true", values: values || {} });
 document.addEventListener("dragstart", (e) => {
   const card = e.target.closest && e.target.closest(".board .strip[data-id]");
   if (!card) return;

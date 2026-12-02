@@ -83,6 +83,6 @@ def test_dropping_a_card_on_an_agent_gives_it_to_them(hub, admin, agent):
 def test_the_board_marks_cards_and_drop_targets(hub, admin):
     admin.create_task("general", "Draggable")
     page = signed_in(hub).get("/?room=general&tab=work").text
-    assert 'class="strip" draggable="true" data-id=' in page and 'data-lane="todo"' in page
+    assert 'draggable="true" data-id=' in page and 'data-lane="todo"' in page
     assert 'data-room="general"' in page and 'document.addEventListener("drop"' in page
     assert 'document.body.classList.contains("dragging")' in page          # no redraw under a card in flight

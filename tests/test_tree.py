@@ -86,3 +86,14 @@ def test_a_person_opens_the_pull_request_of_a_pushed_branch(hub, admin, agent):
     assert after["pr_number"] and after["status"] == "review" and after["claimed_by"] == "cardflow-backend"
     assert "Open its pull request" not in c.get(f"/ui/task/{t}?room=cardflow").text     # it has one now
     assert page.startswith('<div id="panel"')
+
+
+def test_live_updates_change_only_what_changed(hub, admin):
+    """Every update used to replace the whole panel, and it flickered. It is morphed now, and a card that changes
+    column glides there."""
+    t = admin.create_task("general", "Glide")["id"]
+    page = signed_in(hub).get("/?room=general&tab=work").text
+    assert "idiomorph-ext.min.js" in page and 'hx-ext="sse,morph"' in page
+    assert 'hx-swap="morph:outerHTML transition:true"' in page and 'hx-swap="morph:innerHTML"' in page
+    assert f'id="card-{t}" style="view-transition-name: card-{t}"' in page
+    assert "Idiomorph.defaults.callbacks.beforeAttributeUpdated" in page     # the tree's open folders stay open

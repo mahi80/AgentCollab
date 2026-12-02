@@ -650,3 +650,12 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 @keyframes q-sweat { 0% { transform: translateY(-2px); opacity: 0; } 30% { opacity: 1; } 100% { transform: translateY(6px); opacity: 0; } }
 @keyframes q-pulse { 0% { box-shadow: 0 0 0 0 rgba(179, 38, 30, .5); } 100% { box-shadow: 0 0 0 10px rgba(179, 38, 30, 0); } }
 @keyframes q-float { 0% { transform: translateY(2px); opacity: 0; } 40% { opacity: 1; } 100% { transform: translateY(-6px); opacity: 0; } }
+
+/* ---- live updates: only what changed changes. The panel and the sidebar are morphed (idiomorph), not replaced,
+   and a card that changes column glides there (View Transitions, where the browser has them). ---- */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; }       /* the page itself stays put */
+::view-transition-group(*) { animation-duration: .38s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
+::view-transition-old(*), ::view-transition-new(*) { animation-duration: .2s; }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
