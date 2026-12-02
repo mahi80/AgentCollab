@@ -30,6 +30,9 @@ LOG = logging.getLogger(__name__)
 KNOWN = ("claude", "qwen", "codex", "gemini", "opencode", "copilot", "qoder")   # what a hub may ask for
 STEADY = 60          # a worker that ran this long was running, not failing to start
 LONGEST_WAIT = 300   # between two attempts to start a worker that keeps dying
+# Windows: a worker started from a daemon that has no window (pythonw, a scheduled task) would get a console
+# window of its own, and closing it kills the agent. Started with no window, it and the CLIs it runs share a hidden one.
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 @dataclass
@@ -82,7 +85,7 @@ class Daemon:
     def spawn(self, argv: list[str], env: dict, log_path: Path) -> subprocess.Popen:
         with open(log_path, "ab") as out:       # the child keeps its own handle
             return subprocess.Popen(argv, env=env, stdout=out, stderr=subprocess.STDOUT,  # noqa: S603 # nosec B603
-                                    stdin=subprocess.DEVNULL)
+                                    stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
 
     def start(self, r: Running, want: dict) -> None:
         if r.agent not in self.tokens:          # its own token for this machine: nobody else holds it

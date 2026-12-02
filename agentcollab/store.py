@@ -42,6 +42,27 @@ RUNTIMES: dict[str, tuple[str, str]] = {
 # Statuses a task can be in. Agents set the first four; the hub sets the PR-pipeline ones.
 AGENT_STATUSES = ("done", "failed", "blocked", "open")
 MAX_BUDGET = 100_000   # changed lines one task may plan for
+
+# What an agent CLI says when its account, not the task, is the problem. Trying again cannot help.
+ACCOUNT_PROBLEMS = (
+    ("credit balance is too low", "out of credit"),
+    ("insufficient_quota", "out of credit"),
+    ("exceeded your current quota", "out of credit"),
+    ("invalid api key", "has an API key that is not valid"),
+    ("invalid x-api-key", "has an API key that is not valid"),
+    ("please run /login", "is not signed in"),
+    ("usage limit reached", "has reached its usage limit"),
+)
+
+
+def account_problem(text: str) -> str | None:
+    """A plain reason when what a CLI printed means its account cannot work, else None."""
+    low = (text or "").lower()
+    for needle, what in ACCOUNT_PROBLEMS:
+        if needle in low:
+            return (f"⛔ The agent's CLI account {what}, so trying again will not help. Fix it on the laptop that "
+                    "runs the agent (its login, its API key or its credit), then press Resume.")
+    return None
 TASK_STATUSES = ("open", "claimed", "mr_review", "review", "changes_requested", "approved", "merged", "done", "failed",
                  "blocked")
 FINISHED = ("done", "merged")
@@ -1137,6 +1158,9 @@ class Store:
         t = self.require_task(tid)
         if t["claimed_by"] != agent and not is_human:
             raise StoreError(f"task {tid} is claimed by {t['claimed_by']}, not {agent}", 403)
+        why = account_problem(result) if status == "open" else None
+        if why:     # another try cannot help: a person fixes the account, then resumes the task
+            status, result = "blocked", f"{why}\n{result}".strip()
         claimed_by = None if status == "open" else t["claimed_by"]
         if status == "open" and t["attempts"] >= self.max_attempts:
             status = "blocked"  # stop retrying forever; a human decides

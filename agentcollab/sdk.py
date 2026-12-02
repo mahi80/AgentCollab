@@ -48,14 +48,20 @@ class Client:
         else:
             self.http.headers["X-Workspace"] = workspace
 
+    def _request(self, method: str, path: str, **kw) -> httpx.Response:
+        try:
+            return self.http.request(method, path, **kw)
+        except httpx.TransportError as e:   # the hub is away (asleep, restarting, no network): a HubError, not a crash
+            raise HubError(f"cannot reach the hub at {self.url}: {e.__class__.__name__}") from e
+
     def _call(self, method: str, path: str, **kw) -> Any:
-        r = self.http.request(method, path, **kw)
+        r = self._request(method, path, **kw)
         for _ in range(3):   # the hub says this agent is calling too fast: slow down as asked, do not fail the work
             pause = r.headers.get("retry-after", "") if r.status_code == 429 else ""
             if not pause.isdigit() or int(pause) > 10:   # a longer wait (wrong tokens from this address) is an error
                 break
             time.sleep(int(pause))
-            r = self.http.request(method, path, **kw)
+            r = self._request(method, path, **kw)
         if r.status_code >= 400:
             try:
                 detail = r.json().get("detail", r.text)
@@ -285,7 +291,7 @@ class Client:
         return self._call("POST", f"/api/artifacts/{artifact_id}/notes", json={"text": text, "version": version})
 
     def download_artifact(self, artifact_id: int, dest: str, version: int | None = None) -> str:
-        r = self.http.get(f"/api/artifacts/{artifact_id}/file", params={"version": version} if version else {})
+        r = self._request("GET", f"/api/artifacts/{artifact_id}/file", params={"version": version} if version else {})
         if r.status_code >= 400:
             raise HubError(f"{r.status_code}: {r.text}")
         with open(dest, "wb") as f:
@@ -446,7 +452,7 @@ class Client:
 
     def machine_whoami(self) -> dict | None:
         """The laptop this client's token is, or None when it is a person's or an agent's token."""
-        r = self.http.get("/api/machine")
+        r = self._request("GET", "/api/machine")
         if r.status_code == 404:
             return None
         if r.status_code >= 400:

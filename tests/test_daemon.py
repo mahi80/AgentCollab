@@ -203,3 +203,55 @@ def test_version_flag(capsys):
         cli.main(["--version"])
     assert done.value.code == 0
     assert capsys.readouterr().out.strip() == f"agentcollab {cli.__version__}"
+
+
+def test_an_account_problem_blocks_the_task_at_once(admin, agent):
+    """Out of credit, a bad key, signed out: another attempt cannot help, so the task waits for a person."""
+    w = agent("claude-code", "claude-code", ["code"])
+    w.join("general")
+    t = admin.create_task("general", "Plan it")
+    w.claim(task_id=t["id"])
+    w.complete(t["id"], "could not produce a valid plan: Credit balance is too low", "open")
+    done = admin.task(t["id"])
+    assert done["status"] == "blocked" and "out of credit" in done["result"]
+    assert "press Resume" in done["result"]
+    t2 = admin.create_task("general", "Fix it")
+    w.claim(task_id=t2["id"])
+    w.complete(t2["id"], "exit 1: tests failed", "open")       # an ordinary failure is tried again
+    assert admin.task(t2["id"])["status"] == "open"
+
+
+def test_workers_start_without_a_window(tmp_path, monkeypatch):
+    """On Windows a worker started by a windowless daemon gets no console window anybody could close."""
+    seen = {}
+
+    class FakePopen:
+        def __init__(self, argv, **kw):
+            seen.update(kw)
+
+    monkeypatch.setattr(daemons.subprocess, "Popen", FakePopen)
+    d = Daemon.__new__(Daemon)
+    d.spawn(["python", "-m", "agentcollab.cli", "worker"], {}, tmp_path / "w.log")
+    assert seen["creationflags"] == daemons.NO_WINDOW
+    assert daemons.NO_WINDOW == getattr(daemons.subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def test_a_hub_that_cannot_be_reached_is_a_hub_error_not_a_crash():
+    """Render waking up, Wi-Fi dropping: the daemon and the workers catch HubError and ask again."""
+    from agentcollab.sdk import Client
+    c = Client("http://127.0.0.1:9", "x", timeout=0.5)        # nothing listens there
+    with pytest.raises(HubError, match="cannot reach the hub"):
+        c.me()
+    with pytest.raises(HubError, match="cannot reach the hub"):
+        c.machine_whoami()
+
+
+def test_a_daemon_with_no_window_writes_its_own_log(tmp_path, monkeypatch):
+    """Under pythonw (a scheduled task) there is no console: what the daemon says goes to daemon.log."""
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    monkeypatch.setattr(cli.Path, "home", lambda: tmp_path)
+    with pytest.raises(SystemExit, match="cannot reach the hub"):
+        cli.main(["--url", "http://127.0.0.1:9", "--token", "x", "daemon", "--once"])
+    sys.stdout.close()
+    assert (tmp_path / ".agentcollab" / "daemon" / "daemon.log").exists()

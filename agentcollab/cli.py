@@ -606,6 +606,10 @@ def cmd_daemon(args) -> None:
     """Keep running the workers that people start from the web UI, on this machine."""
     from . import gitutil
     from .daemon import Daemon
+    if sys.stdout is None or sys.stderr is None:    # pythonw, a scheduled task: no window, so a file says what happened
+        logs = Path.home() / ".agentcollab" / "daemon"
+        logs.mkdir(parents=True, exist_ok=True)
+        sys.stdout = sys.stderr = open(logs / "daemon.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115
     c = _client(args)
     here = c.machine_whoami()           # the laptop's own token says which laptop this is
     if here:
