@@ -483,9 +483,10 @@ class Worker:
         except Exception as e:
             self.client.complete(t["id"], f"{out[:15000]}\n\ngit push failed: {e}", "failed")
             return
-        if not pushed:
+        if not pushed and not (t["kind"] == "work" and gitutil.ahead(wt, t["base"] or "main")):
             self.client.complete(t["id"], f"{out[:15000]}\n\n(no changes were made)", "blocked")
             return
+        # nothing new this time, but the branch carries work an earlier attempt pushed: that is what goes up
         if t["kind"] == "work" and not t.get("pr_number"):
             try:
                 self.client.open_pr(t["id"], t["title"], out[:8000])

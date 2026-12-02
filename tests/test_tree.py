@@ -68,3 +68,21 @@ def test_the_sidebar_tree_and_the_overview(hub, admin, agent):
     assert f'data-id="{t}" data-roles="backend"' in work and 'class="rolebar" hidden' in work
     assert ">Overview</a>" not in c.get("/ui/panel/work?room=general").text             # a room that is no project
     assert c.get("/ui/panel/overview?room=general").status_code == 404
+
+
+def test_a_person_opens_the_pull_request_of_a_pushed_branch(hub, admin, agent):
+    """The hub could not open #2's pull request (its token could not see the repo). Once it can, a person opens
+    it from the task, without the agent redoing the work."""
+    admin.create_workspace("cardflow", "mahi80/cardflow")
+    be = agent("cardflow-backend", "claude-code", ["code"], workspaces=["cardflow"])
+    t = admin.create_task("cardflow", "Skeleton", workspace="cardflow")["id"]
+    be.claim(task_id=t)
+    be.complete(t, "pushed; the hub could not open the pull request", "failed")
+    c = signed_in(hub)
+    card = c.get(f"/ui/task/{t}?room=cardflow").text
+    assert f'hx-post="/ui/task/{t}/pr?room=cardflow' in card and "Open its pull request" in card
+    page = c.post(f"/ui/task/{t}/pr?room=cardflow&back=work", headers={"HX-Request": "true"}).text
+    after = admin.task(t)
+    assert after["pr_number"] and after["status"] == "review" and after["claimed_by"] == "cardflow-backend"
+    assert "Open its pull request" not in c.get(f"/ui/task/{t}?room=cardflow").text     # it has one now
+    assert page.startswith('<div id="panel"')

@@ -433,3 +433,28 @@ def test_the_tool_server_is_told_its_project(tmp_path):
     from agentcollab.worker import mcp_config_path
     cfg = json.loads(open(mcp_config_path("http://hub", "ac_x", "be-1", "cardflow"), encoding="utf-8").read())
     assert cfg["mcpServers"]["agentcollab"]["env"]["AGENTCOLLAB_WORKSPACE"] == "cardflow"
+
+
+def test_work_an_earlier_attempt_pushed_is_handed_in_not_blocked(tmp_path):
+    """#2 wrote its code, pushed it, then could not open its pull request. Reopened, Claude rightly found nothing
+    left to write, and the worker blocked it for 'no changes'. Commits ahead of the base are the work."""
+    import subprocess
+
+    from agentcollab import gitutil
+    origin, wt = tmp_path / "origin.git", tmp_path / "wt"
+    run = lambda *a, cwd=None: subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True)  # noqa: E731
+    run("init", "-q", "--bare", "-b", "main", str(origin))
+    run("clone", "-q", str(origin), str(wt))
+    for k, v in (("user.email", "t@t"), ("user.name", "t")):
+        run("config", k, v, cwd=wt)
+    (wt / "a.txt").write_text("a")
+    run("add", "-A", cwd=wt)
+    run("commit", "-qm", "base", cwd=wt)
+    run("push", "-q", "origin", "HEAD:main", cwd=wt)
+    run("fetch", "-q", cwd=wt)
+    assert gitutil.ahead(str(wt), "main") == 0                # nothing done yet: nothing to hand in
+    (wt / "b.txt").write_text("b")
+    run("add", "-A", cwd=wt)
+    run("commit", "-qm", "the skeleton", cwd=wt)
+    assert gitutil.ahead(str(wt), "main") == 1                # an earlier attempt's commit: hand it in
+    assert gitutil.ahead(str(tmp_path), "main") == 0          # not a clone: no answer, no crash

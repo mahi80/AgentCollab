@@ -734,6 +734,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                                      json={"result": f"reopened by {me['name']}", "status": "open"})
         elif action in ("pause", "resume"):
             status, body = await api(request, "POST", f"/api/tasks/{tid}/{action}", json={"reason": reason})
+        elif action == "pr":    # the branch is pushed and the pull request did not open: open it, no work redone
+            status, body = await api(request, "POST", f"/api/tasks/{tid}/pr", json={})
         else:
             raise HTTPException(404, "unknown action")
         return await back_to(request, me, back, room, err(status, body), "tasks")

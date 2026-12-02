@@ -52,6 +52,14 @@ def repo_slug(path: str | None) -> str | None:
     return f"{m.group(1)}/{m.group(2)}" if m else None
 
 
+def ahead(wt: str, base: str) -> int:
+    """How many commits the worktree's branch has that origin/base has not: work done before, already pushed."""
+    try:
+        return int(git("rev-list", "--count", f"origin/{base}..HEAD", cwd=wt) or 0)
+    except (RuntimeError, ValueError):
+        return 0
+
+
 def detect_workspace(workspaces: list[dict], path: str | None) -> str | None:
     """Name of the hub workspace whose repo is checked out at path."""
     slug = repo_slug(path)
