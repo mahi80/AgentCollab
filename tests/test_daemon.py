@@ -308,3 +308,101 @@ def test_a_run_that_hangs_says_what_it_printed(tmp_path, agent):
     assert code == 0 and "read it" in out                                   # no input to wait for: it goes on
     code, out = w._run_cli("import time; time.sleep(30)")
     assert code == 124 and "printed nothing" in out
+
+
+def test_a_replaced_token_is_told_to_stop_and_is_no_guess(hub, admin, agent):
+    """A restart gives an agent a new token. A copy left running with the old one hears that it was replaced,
+    and its calls do not count as someone guessing tokens: they must not lock the laptop's address out."""
+    import httpx
+    old = agent("cardflow-backend", "claude-code", ["code"])
+    new_token = admin.rotate_token("cardflow-backend")
+    for _ in range(40):                                    # far more than the limit of wrong tokens
+        r = httpx.get(f"{hub}/api/me", headers={"X-Agent-Token": old.token})
+        assert r.status_code == 401 and "was replaced by a newer one" in r.text, r.text
+    assert httpx.get(f"{hub}/api/me", headers={"X-Agent-Token": new_token}).status_code == 200   # not locked out
+    for _ in range(40):                                    # a real guess still is one
+        r = httpx.get(f"{hub}/api/me", headers={"X-Agent-Token": "ac_guess"})
+    assert r.status_code in (401, 429)
+
+
+def test_a_worker_whose_token_was_replaced_stops(tmp_path, hub, admin, agent, monkeypatch):
+    import sys
+
+    from agentcollab import winproc
+    from agentcollab.worker import Worker
+    w = Worker(agent("w", "custom", ["code"]), [sys.executable, "-c", "{prompt}"], cwd=str(tmp_path), poll_wait=0.2)
+    admin.rotate_token("w")
+    killed = []
+    monkeypatch.setattr(winproc, "kill_all", lambda: killed.append(True))
+    w.run_forever()                                        # returns instead of retrying for ever
+    assert killed == [True]
+
+
+def test_a_run_stopped_at_its_limit_takes_what_it_started_with_it(tmp_path):
+    import subprocess
+    import sys
+    import time
+
+    from agentcollab import winproc
+    marker = tmp_path / "child.pid"
+    code = ("import subprocess, sys, time; c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']);"
+            f" open(r'{marker}', 'w').write(str(c.pid)); time.sleep(60)")
+    start = time.time()
+    with pytest.raises(subprocess.TimeoutExpired):
+        winproc.run([sys.executable, "-c", code], timeout=3, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert time.time() - start < 30 and not winproc._live
+    if sys.platform == "win32":                            # the whole tree: the child it started is gone too
+        time.sleep(1)
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {marker.read_text()}"], capture_output=True, text=True)
+        assert marker.read_text() not in out.stdout
+
+
+def test_what_the_daemon_starts_ends_when_it_does(tmp_path):
+    """Stop-ScheduledTask kills the daemon outright: the job it holds takes its workers and their programs along.
+    Elsewhere there is no job (a terminal's Ctrl-C or a service manager stops the group)."""
+    import subprocess
+    import time
+
+    from agentcollab import winproc
+    if sys.platform != "win32":
+        assert winproc.job() is None and winproc.join(None, subprocess.Popen([sys.executable, "-c", "0"])) is False
+        return
+    script = tmp_path / "parent.py"
+    script.write_text(
+        "import subprocess, sys, time\n"
+        "from agentcollab import winproc\n"
+        "j = winproc.job()\n"
+        "c = subprocess.Popen([sys.executable, '-c', 'import subprocess, sys, time; "
+        "g = subprocess.Popen([sys.executable, \"-c\", \"import time; time.sleep(60)\"]); print(g.pid, flush=True); "
+        "time.sleep(60)'], stdout=subprocess.PIPE, text=True)\n"
+        "assert winproc.join(j, c)\n"
+        "print(c.pid, c.stdout.readline().strip(), flush=True)\n"
+        "time.sleep(60)\n")
+    parent = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE, text=True)
+    pids = parent.stdout.readline().split()
+    assert len(pids) == 2
+    parent.kill()                                          # like Stop-ScheduledTask: no clean shutdown
+    parent.wait()
+    time.sleep(2)
+    for pid in pids:
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True)
+        assert pid not in out.stdout, f"{pid} outlived the daemon"
+
+
+def test_one_daemon_per_machine(tmp_path, hub, admin, monkeypatch):
+    """Four daemons on one laptop (each restart started one more) each gave the same agents new tokens. A second
+    daemon now refuses to start while the first runs; the lock goes with the process, so a killed one leaves none."""
+    from pathlib import Path
+
+    from agentcollab import winproc
+    admin.create_workspace("shop", "mahi80/shop")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    lock = tmp_path / ".agentcollab" / "daemon" / "daemon.lock"
+    with winproc.only_one(lock) as first:
+        assert first
+        with winproc.only_one(lock) as second:
+            assert second is False
+        with pytest.raises(SystemExit, match="a daemon is already running on this machine"):
+            cli.main(["--url", hub, "--token", ADMIN, "daemon", "--repo", f"shop={tmp_path}", "--once"])
+    with winproc.only_one(lock) as again:                 # let go: the next one may start
+        assert again

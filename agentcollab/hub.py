@@ -623,6 +623,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         """Who a token belongs to; a wrong one is counted against the address it came from."""
         may_try(address)
         agent = store.agent_by_token(token) if token else None
+        if token and not agent and store.replaced(token):
+            return None     # a real token a restart replaced, still held by an old copy: not someone guessing
         if token and not agent and failures.failed(address):
             store.audit(HUB, "auth.lockout", address, {"wrong_tokens": failures.limit, "seconds": failures.window})
             print(f"  {failures.limit} wrong tokens from {address}: refusing it for up to {failures.window:.0f}s",
@@ -715,9 +717,12 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         x_cwd: str | None = Header(default=None), x_host: str | None = Header(default=None),
         x_client: str | None = Header(default=None),
     ) -> dict:
-        agent = known(presented(authorization, x_agent_token), request.client.host if request.client else "")
+        token = presented(authorization, x_agent_token)
+        agent = known(token, request.client.host if request.client else "")
         if not agent:
-            raise HTTPException(401, "missing or invalid token")
+            old = store.replaced(token) if token else None
+            raise HTTPException(401, f"this token of {old} was replaced by a newer one: this copy of {old} "
+                                     "should stop" if old else "missing or invalid token")
         # A person in a browser is never throttled; a runaway loop is: an agent's, or a script with a person's token
         if agent["kind"] != "human" or agent.get("scripted"):
             wait = rate.wait(agent["name"] if agent["kind"] != "human" else "token:" + agent["name"])

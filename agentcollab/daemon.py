@@ -21,7 +21,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import __version__
+from . import __version__, winproc
 from .sdk import Client, HubError
 from .winproc import NO_WINDOW, console_python
 from .worker import PRESETS
@@ -58,6 +58,7 @@ class Daemon:
     log: object = print
 
     def __post_init__(self) -> None:
+        self.job = winproc.job()            # Windows: what this daemon starts ends when it does
         self.running: dict[tuple, Running] = {}     # (agent, project); a supervisor: (agent, project, "orchestrate")
         self.tokens: dict[str, str] = {}
         self.notes: dict[str, dict] = {}        # an agent that cannot run here, and why
@@ -81,8 +82,10 @@ class Daemon:
 
     def spawn(self, argv: list[str], env: dict, log_path: Path) -> subprocess.Popen:
         with open(log_path, "ab") as out:       # the child keeps its own handle
-            return subprocess.Popen(argv, env=env, stdout=out, stderr=subprocess.STDOUT,  # noqa: S603 # nosec B603
-                                    stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+            p = subprocess.Popen(argv, env=env, stdout=out, stderr=subprocess.STDOUT,  # noqa: S603 # nosec B603
+                                 stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        winproc.join(getattr(self, "job", None), p)
+        return p
 
     def start(self, r: Running, want: dict) -> None:
         if r.agent not in self.tokens:          # its own token for this machine: nobody else holds it

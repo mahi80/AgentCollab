@@ -42,6 +42,7 @@ RUNTIMES: dict[str, tuple[str, str]] = {
 # Statuses a task can be in. Agents set the first four; the hub sets the PR-pipeline ones.
 AGENT_STATUSES = ("done", "failed", "blocked", "open")
 MAX_BUDGET = 100_000   # changed lines one task may plan for
+REPLACED_FOR = 7 * 86400     # how long a replaced token is recognised as one
 
 # What an agent CLI says when its account, not the task, is the problem. Trying again cannot help.
 ACCOUNT_PROBLEMS = (
@@ -91,6 +92,8 @@ create table if not exists agents(
     created_at real not null,
     owner text not null default '',               -- an agent: the person who registered it ('agentcollab': the hub)
     access text not null default '',              -- a person: developer | lead | admin
+    old_token text,                               -- the hash of the token it had before its newest one
+    old_token_until real,                         -- till then, a copy using it is told to stop: no guess
     disabled integer not null default 0           -- a person who was removed: no sign-in, no token works
 );
 create table if not exists person_tokens(       -- a person's own tokens, for a terminal: made and revoked by them
@@ -588,9 +591,17 @@ class Store:
         if not self.get_agent(name):
             raise StoreError(f"no agent {name!r}", 404)
         token = "ac_" + secrets.token_urlsafe(24)
-        self._x("update agents set token=? where name=?", (_kept(token), name))
+        # the token it had: a copy of the agent still running with it (a worker a restart left behind) is told
+        # it was replaced, and is not taken for someone guessing tokens
+        self._x("update agents set old_token=token, old_token_until=?, token=? where name=?",
+                (_now() + REPLACED_FOR, _kept(token), name))
         self._x("delete from logins where agent=?", (name,))     # a new token ends every browser session too
         return token
+
+    def replaced(self, token: str) -> str | None:
+        """Whose token this was, when it was an agent's until a newer one replaced it (within REPLACED_FOR)."""
+        r = self._q("select name from agents where old_token=? and old_token_until > ?", (_kept(token), _now()))
+        return r[0]["name"] if r else None
 
     def agent_by_token(self, token: str) -> dict | None:
         """Who presents this token: an agent, or a person (the operator's token, a sign-in, or one of the tokens

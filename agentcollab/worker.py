@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import gitutil, skills
+from . import gitutil, skills, winproc
 from . import sandbox as sandboxes
 from .sdk import Client, HubError
 from .winproc import NO_WINDOW
@@ -77,6 +77,7 @@ def edit_flags(command: list[str]) -> list[str]:
 
 
 CURSOR_KEY = "worker.inbox_cursor"
+REPLACED = "was replaced by a newer one"     # the hub's answer to a token a restart replaced
 LOG = logging.getLogger(__name__)
 
 # SonarQube-style maintainability and security rules given to coding agents and reviewers.
@@ -327,9 +328,8 @@ class Worker:
             # argv is the operator-configured agent CLI; the prompt is one argument (no shell)
             # an agent's output is for reading: a byte that is not UTF-8 shows as U+FFFD, it does not stop the task
             # stdin is empty: a CLI that reads its input when it has no terminal must not wait for typing nobody does
-            p = subprocess.run(argv, cwd=cwd or self.cwd, env=env, capture_output=True, encoding="utf-8",  # noqa: S603 # nosec B603
-                               creationflags=NO_WINDOW, errors="replace", timeout=self.timeout, check=False,
-                               stdin=subprocess.DEVNULL)
+            p = winproc.run(argv, cwd=cwd or self.cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            encoding="utf-8", errors="replace", timeout=self.timeout, stdin=subprocess.DEVNULL)
         except FileNotFoundError:
             return 127, f"command not found: {argv[0]}"
         except OSError as e:   # there, but not something this machine starts: no permission, not a program
@@ -1010,10 +1010,16 @@ class Worker:
 
     def run_forever(self) -> None:
         cmd = " ".join(shlex.quote(a) for a in self.command[:3])
-        self.log(f"[{self.name}] worker up: {cmd} … cwd={self.cwd or '.'}")
-        self.client.set_status("online")
+        self.log(f"[{self.name}] worker up: {cmd} ... cwd={self.cwd or '.'}")
         try:
+            self.client.set_status("online")
             self.resume()
+        except HubError as e:
+            if REPLACED in str(e):
+                self.log(f"[{self.name}] my token was replaced by a newer copy of me: stopping")
+                winproc.kill_all()
+                return
+            self.log(f"[{self.name}] resume failed: {e!r}")
         except Exception as e:
             self.log(f"[{self.name}] resume failed: {e!r}")
         backoff = 1
@@ -1022,10 +1028,15 @@ class Worker:
                 self.step(wait=2 if self._running else None)
                 backoff = 1
             except HubError as e:
+                if REPLACED in str(e):      # a newer copy of this agent runs with a newer token: this one is spare
+                    self.log(f"[{self.name}] my token was replaced by a newer copy of me: stopping")
+                    winproc.kill_all()      # and what it was running: the new copy does that work now
+                    return
                 self.log(f"[{self.name}] hub error: {e}")
                 time.sleep(backoff)
                 backoff = min(backoff * 2, 60)
-            except KeyboardInterrupt:
+            except KeyboardInterrupt:      # Ctrl-C: what the agent CLIs were doing stops with them
+                winproc.kill_all()
                 self.log(f"[{self.name}] stopping; waiting for {len(self._running)} running task(s)")
                 self.drain()
                 self.client.set_status("offline")

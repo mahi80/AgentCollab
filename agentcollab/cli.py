@@ -604,7 +604,7 @@ def cmd_answer(args) -> None:
 
 def cmd_daemon(args) -> None:
     """Keep running the workers that people start from the web UI, on this machine."""
-    from . import gitutil
+    from . import gitutil, winproc
     from .daemon import Daemon
     if sys.stdout is None or sys.stderr is None:    # pythonw, a scheduled task: no window, so a file says what happened
         logs = Path.home() / ".agentcollab" / "daemon"
@@ -637,7 +637,13 @@ def cmd_daemon(args) -> None:
     if not args.accept:
         print(f"{DIM}[{laptop}] the hub starts no agents here by itself: say how many it may with --accept N"
               f"{RESET}", flush=True)
-    d.run(once=args.once)
+    # one daemon per machine: two would each give the same agents new tokens, and each would make the other's
+    # workers present tokens the hub no longer knows
+    with winproc.only_one(d.log_dir / "daemon.lock") as first:
+        if not first:
+            sys.exit(f"[{laptop}] a daemon is already running on this machine: stop it first (on Windows: "
+                     "Stop-ScheduledTask \"AgentCollab daemon\"), or leave it running")
+        d.run(once=args.once)
 
 
 def cmd_people(args) -> None:
