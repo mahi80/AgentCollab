@@ -54,22 +54,33 @@ def test_linux_gets_a_systemd_user_service(home):
     assert any("loginctl enable-linger" in s for s in said)
 
 
-def test_wsl_gets_a_windows_task_that_keeps_wsl_running(home, monkeypatch):
+def test_wsl_gets_a_startup_launcher_that_keeps_wsl_running(home, monkeypatch):
+    """A task at sign-in needed an administrator on Mahi's laptop, and Register-ScheduledTask said "Ready" without
+    saving it. The Startup folder needs nothing: Windows runs the launcher there at sign-in, with no window."""
     monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
     monkeypatch.setenv("USER", "mahi")
-    ps = service.install("https://hub.example", ["--repo", "/home/mahi/code/cardflow", "--accept", "2"], TOKEN,
-                         dry_run=True, system="wsl")[-1]
-    assert "Register-ScheduledTask -TaskName 'AgentCollab daemon (WSL)'" in ps and "-AtLogOn" in ps
-    assert "-Execute 'conhost.exe' -Argument '--headless wsl.exe -d Ubuntu -u mahi -- " in ps   # no window
-    assert "-RestartCount 999" in ps and "[TimeSpan]::Zero" in ps and TOKEN not in ps
+    win = home / "mnt" / "c" / "Users" / "msb80"
+    monkeypatch.setattr(service, "_windows_dirs", lambda system: (win, win / "Startup"))
+    started = []
+    monkeypatch.setattr(service, "_start_vbs", lambda vbs, system: started.append(vbs))
+    service.install("https://hub.example", ["--repo", "/home/mahi/code/cardflow", "--accept", "2"], TOKEN,
+                    system="wsl")
+    cmd = (win / ".agentcollab" / "wsl-daemon.cmd").read_text(encoding="utf-8")
+    vbs = (win / "Startup" / "AgentCollab daemon.vbs").read_text(encoding="utf-8")
+    assert cmd.startswith("@wsl.exe -d Ubuntu -u mahi -- ") and "--token-file" in cmd and TOKEN not in cmd
+    assert vbs.startswith('CreateObject("WScript.Shell").Run "cmd /c ') and vbs.rstrip().endswith('", 0, False')
+    assert started == [win / "Startup" / "AgentCollab daemon.vbs"]                 # started now, not at next sign-in
+    service.remove(system="wsl")
+    assert not (win / "Startup" / "AgentCollab daemon.vbs").exists()
 
 
-def test_windows_gets_a_task_with_no_window(home):
+def test_windows_gets_a_startup_launcher_with_no_window():
     argv = ["C:\\Python314\\python.exe", "-m", "agentcollab.cli", "--url", "https://hub.example", "--token-file",
             "C:\\Users\\mahi\\.agentcollab\\laptop.token", "daemon", "--repo", "C:\\code\\my shop"]
-    ps = service.windows_task(argv)
-    assert "-Execute 'C:\\Python314\\pythonw.exe'" in ps and '"C:\\code\\my shop"' in ps
-    assert "Register-ScheduledTask -TaskName 'AgentCollab daemon'" in ps
+    vbs = service.windows_launcher(argv)
+    assert vbs.startswith('CreateObject("WScript.Shell").Run "C:\\Python314\\pythonw.exe -m agentcollab.cli ')
+    assert '""C:\\code\\my shop""' in vbs and vbs.rstrip().endswith(", 0, False")
+    assert service._to_windows(service.Path("/mnt/c/Users/msb80/x.vbs")) == "C:\\Users\\msb80\\x.vbs"
 
 
 def test_the_daemon_reads_its_token_from_the_file(hub, admin, home, capsys):

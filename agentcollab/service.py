@@ -1,8 +1,10 @@
 """`agentcollab service`: start this laptop's daemon by itself, when the person signs in, and again if it stops.
 
-One command for every system: a launchd agent on macOS, a systemd user service on Linux, a scheduled task at
-sign-in on Windows, and on WSL a Windows scheduled task that starts the daemon inside the distribution (which
-also keeps WSL running, as a service inside it does not when no window is open).
+One command for every system: a launchd agent on macOS, a systemd user service on Linux, and on Windows and
+WSL a launcher in the person's Startup folder that Windows runs, with no window, when they sign in (on WSL it
+starts the daemon inside the distribution, which also keeps WSL running). A scheduled task that starts at
+sign-in needs an administrator on many laptops, and PowerShell's Register-ScheduledTask then says "Ready"
+without saving it; the Startup folder needs nothing.
 
 The laptop's token is kept in a file only its owner can read, and the service reads it from there: it is
 never written into a unit file, a plist, a task definition or a command line, where `ps` or Task Scheduler
@@ -14,15 +16,13 @@ from __future__ import annotations
 import os
 import platform
 import shlex
-import shutil
 import subprocess  # nosec B404 - fixed programs (launchctl, systemctl, powershell), never a shell
 import sys
 from pathlib import Path
 
 LABEL = "com.agentcollab.daemon"
 UNIT = "agentcollab-daemon.service"
-TASK = "AgentCollab daemon"
-WSL_TASK = "AgentCollab daemon (WSL)"
+LAUNCHER = "AgentCollab daemon.vbs"     # in the Windows Startup folder
 
 
 def home() -> Path:
@@ -107,31 +107,23 @@ WantedBy=default.target
 """
 
 
-def windows_task(argv: list[str], name: str = TASK) -> str:
-    """PowerShell that registers a task at sign-in which restarts the daemon if it stops."""
-    exe, rest = argv[0], argv[1:]
-    if exe.lower().endswith("python.exe"):          # pythonw: no console window at all
+def windows_launcher(argv: list[str]) -> str:
+    """A .vbs for the Startup folder that runs the daemon with no window (pythonw)."""
+    exe = argv[0]
+    if exe.lower().endswith("python.exe"):
         exe = exe[:-len("python.exe")] + "pythonw.exe"
-    return _task_ps(exe, " ".join(_win_quote(a) for a in rest), name)
+    return _vbs(" ".join(_win_quote(a) for a in [exe, *argv[1:]]))
 
 
-def wsl_task(argv: list[str], distro: str, user: str) -> str:
-    """PowerShell that registers a Windows task at sign-in starting the daemon inside this WSL distribution.
-    The task's process is what keeps WSL running; it starts with no window."""
-    inner = " ".join(_win_quote(a) for a in ["-d", distro, "-u", user, "--", *argv])
-    return _task_ps("wsl.exe", inner, WSL_TASK, hidden=True)
+def wsl_launchers(argv: list[str], distro: str, user: str, cmd_path: str) -> tuple[str, str]:
+    """A .cmd that starts the daemon in this WSL distribution, and a .vbs for the Startup folder that runs it
+    with no window. The .cmd's process is what keeps WSL running."""
+    cmd = "@" + " ".join(_win_quote(a) for a in ["wsl.exe", "-d", distro, "-u", user, "--", *argv]) + "\r\n"
+    return cmd, _vbs(f"cmd /c {_win_quote(cmd_path)}")
 
 
-def _task_ps(exe: str, args: str, name: str, hidden: bool = False) -> str:
-    action = (f"New-ScheduledTaskAction -Execute 'conhost.exe' -Argument '--headless {_ps(exe)} {_ps(args)}'"
-              if hidden else f"New-ScheduledTaskAction -Execute '{_ps(exe)}' -Argument '{_ps(args)}'")
-    return ("$a = " + action + "; "
-            "$t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; "
-            "$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
-            "-ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) "
-            "-StartWhenAvailable -MultipleInstances IgnoreNew; "
-            f"Register-ScheduledTask -TaskName '{_ps(name)}' -Action $a -Trigger $t -Settings $s -Force | Out-Null; "
-            f"Start-ScheduledTask -TaskName '{_ps(name)}'")
+def _vbs(command: str) -> str:
+    return 'CreateObject("WScript.Shell").Run "' + command.replace('"', '""') + '", 0, False\r\n'
 
 
 def install(url: str, daemon_args: list[str], token: str | None, dry_run: bool = False,
@@ -170,23 +162,31 @@ def install(url: str, daemon_args: list[str], token: str | None, dry_run: bool =
         said.append("it starts when you sign in, and again if it stops; logs: journalctl --user -u " + UNIT)
         said.append("to keep it running while nobody is signed in: sudo loginctl enable-linger " +
                     os.environ.get("USER", "$USER"))
-    elif system == "wsl":
-        distro, user = os.environ.get("WSL_DISTRO_NAME", "Ubuntu"), os.environ.get("USER", "")
-        ps = wsl_task(argv, distro, user)
-        if dry_run:
-            said.append(ps)
-        elif _powershell(ps):
-            said.append(f"registered the Windows task “{WSL_TASK}”: when you sign in to Windows it starts the "
-                        f"daemon in {distro}, again if it stops, and keeps WSL running")
+    elif system in ("wsl", "windows"):
+        win = _windows_dirs(system)
+        if not win and not dry_run:
+            raise SystemExit("cannot find your Windows profile from here: run this in PowerShell on Windows")
+        profile, startup = win or (Path("C:/Users/you"), Path("C:/Users/you/AppData/Roaming/Microsoft/Windows/"
+                                                               "Start Menu/Programs/Startup"))
+        vbs_path = startup / LAUNCHER
+        if system == "wsl":
+            cmd_path = profile / ".agentcollab" / "wsl-daemon.cmd"
+            cmd, vbs = wsl_launchers(argv, os.environ.get("WSL_DISTRO_NAME", "Ubuntu"),
+                                     os.environ.get("USER", ""), _to_windows(cmd_path))
         else:
-            said.append("could not reach Windows from here; in PowerShell on this PC run:\n" + ps)
-    elif system == "windows":
-        ps = windows_task(argv)
+            cmd_path, cmd, vbs = None, "", windows_launcher(argv)
+        said.append(f"wrote {_to_windows(vbs_path)}" + (f" and {_to_windows(cmd_path)}" if cmd_path else ""))
         if dry_run:
-            said.append(ps)
+            said.append((cmd + "\n" if cmd else "") + vbs)
         else:
-            _run(["powershell", "-NoProfile", "-Command", ps])
-            said.append(f"registered the task “{TASK}”: it starts when you sign in, and again if it stops")
+            if cmd_path:
+                cmd_path.parent.mkdir(parents=True, exist_ok=True)
+                cmd_path.write_text(cmd, encoding="utf-8", newline="")
+            vbs_path.parent.mkdir(parents=True, exist_ok=True)
+            vbs_path.write_text(vbs, encoding="utf-8", newline="")
+            _start_vbs(vbs_path, system)
+        said.append("Windows runs it when you sign in, with no window" + (" (and it keeps WSL running)"
+                    if system == "wsl" else "") + "; it was started now too")
     else:
         raise SystemExit(f"unknown system {system!r}")
     return said
@@ -202,25 +202,43 @@ def remove(system: str | None = None) -> list[str]:
         _run(["systemctl", "--user", "disable", "--now", UNIT], check=False)
         (Path.home() / ".config" / "systemd" / "user" / UNIT).unlink(missing_ok=True)
     else:
-        name = WSL_TASK if system == "wsl" else TASK
-        cmd = (f"Stop-ScheduledTask -TaskName '{name}' -ErrorAction SilentlyContinue; "
-               f"Unregister-ScheduledTask -TaskName '{name}' -Confirm:$false")
-        if system == "wsl":
-            _powershell(cmd)
-        else:
-            _run(["powershell", "-NoProfile", "-Command", cmd], check=False)
+        win = _windows_dirs(system)
+        if win:
+            (win[1] / LAUNCHER).unlink(missing_ok=True)
+            (win[0] / ".agentcollab" / "wsl-daemon.cmd").unlink(missing_ok=True)
     return [f"the daemon no longer starts by itself here; the token stays in {token_path()} "
             "(delete it, or revoke the laptop's token in the web UI)"]
 
 
-def _powershell(script: str) -> bool:
-    exe = shutil.which("powershell.exe") or "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
-    if not Path(exe).exists() and not shutil.which(exe):
-        return False
+def _windows_dirs(system: str) -> tuple[Path, Path] | None:
+    """The Windows profile folder and Startup folder, as this side sees them (on WSL: under /mnt/c)."""
+    if system == "windows":
+        appdata = os.environ.get("APPDATA")
+        profile = os.environ.get("USERPROFILE")
+        if not appdata or not profile:
+            return None
+        return Path(profile), Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
     try:
-        return _run([exe, "-NoProfile", "-Command", script], check=False).returncode == 0
+        out = _run(["cmd.exe", "/c", "echo %USERPROFILE%^|%APPDATA%"], check=False).stdout.strip()
+        profile, appdata = (x.strip() for x in out.split("|", 1))
+        conv = [_run(["wslpath", "-u", w]).stdout.strip() for w in (profile, appdata)]
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return None
+    return Path(conv[0]), Path(conv[1]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+
+
+def _to_windows(path: Path) -> str:
+    s = str(path).replace("\\", "/")
+    m = s.startswith("/mnt/") and len(s) > 6 and s[6] == "/"
+    return (s[5].upper() + ":\\" + s[7:].replace("/", "\\")) if m else s.replace("/", "\\") if ":" in s else s
+
+
+def _start_vbs(vbs: Path, system: str) -> None:
+    """Start it now as well, as Windows will at the next sign-in."""
+    try:
+        _run(["wscript.exe" if system == "wsl" else "wscript", _to_windows(vbs)], check=False)
     except OSError:
-        return False
+        pass
 
 
 def _run(argv: list[str], check: bool = True) -> subprocess.CompletedProcess:

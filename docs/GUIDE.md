@@ -425,8 +425,8 @@ daemon reads it from there (`--token-file`), so it is in no unit file, task or c
 |---|---|---|
 | macOS | a launchd agent (`~/Library/LaunchAgents/com.agentcollab.daemon.plist`) | starts when you sign in, again if it stops; logs in `~/.agentcollab/daemon/daemon.log` |
 | Linux | a systemd user service (`agentcollab-daemon.service`) | `sudo loginctl enable-linger $USER` keeps it running while nobody is signed in |
-| Windows | a scheduled task at sign-in, “AgentCollab daemon”, with no window | restarts it if it stops |
-| WSL | a Windows scheduled task, “AgentCollab daemon (WSL)”, that starts it in the distribution | the task is what keeps WSL itself running; registered from inside WSL when Windows can be reached, else the PowerShell to paste is printed |
+| Windows | a launcher in your Startup folder (`AgentCollab daemon.vbs`) that Windows runs with no window when you sign in | needs no administrator, as a task at sign-in does on many laptops |
+| WSL | the same launcher in your Windows Startup folder, starting the daemon inside the distribution through `%USERPROFILE%\.agentcollab\wsl-daemon.cmd` | that is also what keeps WSL itself running; it is started at once as well |
 
 `--dry-run` shows what it would do. A new token for the laptop: `service install --new-token`.
 
