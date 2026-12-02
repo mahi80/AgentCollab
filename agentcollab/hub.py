@@ -3454,7 +3454,10 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                         await run_deploy(a["ref"], "staging", me["name"])
                     elif st["next"] == "operate":    # the go-live gate is the production approval
                         await run_deploy(a["ref"], "production", me["name"])
-        if a["kind"] == "policy":
+        if a["kind"] == "policy" and store.require_task(a["task_id"])["status"] in ("done", "merged", "failed",
+                                                                                 "dropped"):
+            pass        # the task has ended: the answer is recorded, the task stays as it is
+        elif a["kind"] == "policy":
             pt = store.require_task(a["task_id"])
             if body.approve:  # human accepts the findings: continue, and don't block this task again
                 pt = store.update_task(pt["id"], policy_override=1,
