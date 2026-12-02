@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 
 import httpx
 
@@ -119,7 +120,14 @@ class GitHub:
     def ci_status(self, repo: str, ref: str, required: list[str] | None = None) -> str:
         """'success', 'failure', 'pending' or 'none' combining check runs and commit statuses for ref.
         required: check names (e.g. pylint, bandit, SonarQube) that must exist and pass; missing = pending."""
-        runs = self._req("GET", f"/repos/{repo}/commits/{ref}/check-runs", params={"per_page": 100}).json()
+        try:
+            runs = self._req("GET", f"/repos/{repo}/commits/{ref}/check-runs", params={"per_page": 100}).json()
+        except GitHubError as e:
+            # a fine-grained personal token cannot have the Checks permission (only GitHub Apps can): read the
+            # result from the Actions workflow runs of the ref's latest commit instead
+            if "403" not in str(e) and "404" not in str(e):
+                raise
+            runs = {"check_runs": self.workflow_runs(repo, ref)}
         status = self._req("GET", f"/repos/{repo}/commits/{ref}/status").json()
         states = []
         names = {cr.get("name", "").lower() for cr in runs.get("check_runs", [])}
@@ -143,6 +151,18 @@ class GitHub:
         if "pending" in states:
             return "pending"
         return "success"
+
+    def workflow_runs(self, repo: str, ref: str) -> list[dict]:
+        """The Actions runs of a branch's (or commit's) latest commit, shaped like check runs: name, status and
+        conclusion. Readable with a token that has Actions read, unlike the check-runs API."""
+        sha = ref if re.fullmatch(r"[0-9a-f]{40}", ref) else \
+            self._req("GET", f"/repos/{repo}/commits/{ref}").json().get("sha", "")
+        data = self._req("GET", f"/repos/{repo}/actions/runs", params={"head_sha": sha, "per_page": 50}).json()
+        latest: dict[str, dict] = {}
+        for r in data.get("workflow_runs", []):     # newest first: a re-run replaces the run it repeats
+            latest.setdefault(r.get("name") or str(r.get("workflow_id")), r)
+        return [{"name": name, "status": r.get("status"), "conclusion": r.get("conclusion")}
+                for name, r in latest.items()]
 
     def merge(self, repo: str, number: int, method: str = "squash", title: str | None = None,
               sha: str | None = None) -> dict:
