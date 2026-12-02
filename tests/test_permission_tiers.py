@@ -173,6 +173,9 @@ def test_its_own_worktree_is_inside():
      "remove src/cardflow/config.py from the project, then run the tests and run the linter"),
     ("git push origin main", "push main to origin"),
     ("pip install -e '.[dev]'", "install the project's dependencies"),
+    ("python - <<'EOF'\nimport x\nprint(x)\nEOF\nruff check .; pytest -q",
+     "run a 2-line Python script, then run the linter and run the tests"),
+    ("python -c \"print(1)\"", "run Python code"),
 ])
 def test_requests_read_as_plain_words(command, said):
     assert describe("Bash", {"command": command}) == said

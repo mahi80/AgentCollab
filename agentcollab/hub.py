@@ -1107,7 +1107,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
 
     async def check_budget(t: dict) -> None:
         pol = policy_for(t)
-        used = store.task_tokens(t["id"])
+        used = store.task_tokens(t["id"]) - (t.get("tokens_base") or 0)   # since a person last reopened it
         if used > pol["max_tokens_per_task"] and t["status"] == "claimed" and not t["policy_override"]:
             await enforce(t, t["violations"] + [{"rule": "token_budget", "severity": "block",
                                                   "detail": f"{used} tokens > {pol['max_tokens_per_task']} "
@@ -1582,6 +1582,14 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             raise StoreError("a change request is finished with submit_change (its changes, or none), so that a "
                              "person sees what it changes", 409)
         t = store.complete_task(tid, me["name"], body.result, body.status, is_human=over(me, before))
+        if body.status == "open" and over(me, before):        # a person gives it another go: a new token budget
+            t = store.update_task(tid, tokens_base=store.task_tokens(tid))
+        if body.status in ("done", "failed") or (body.status == "open" and over(me, before)):
+            # a task that ended, or that a person sent back to work, no longer waits on its pause
+            for a in store.list_approvals("pending"):
+                if a["task_id"] == tid and a["kind"] == "policy":
+                    why = f"task #{tid} {'reopened' if body.status == 'open' else 'ended'}"
+                    await events.emit("approval", store.decide_approval(a["id"], HUB, False, why))
         if (body.status == "open" and t["kind"] == "fix" and "CI failure" in t["title"] and t["parent_id"]
                 and "What failed (from the CI logs" not in (t["detail"] or "")):
             parent = store.require_task(t["parent_id"])          # reopened: brief it with what the logs say

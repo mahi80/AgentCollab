@@ -382,6 +382,11 @@ def _phrase(part: str, inside: tuple[str, ...]) -> tuple[str, str]:
         own = not names or all(re.fullmatch(r"\.|\.\[[\w,-]+\]", n) or n.startswith(("requirements", "./"))
                                 for n in names)
         return "install", "install the project's dependencies" if own else "install " + ", ".join(names[:4])
+    lang = {"python": "Python", "python3": "Python", "py": "Python", "node": "JavaScript", "bash": "shell",
+            "sh": "shell", "pwsh": "PowerShell", "powershell": "PowerShell"}.get(prog)
+    if lang and (text or not args or args[0] in ("-", "-c", "-e", "--eval", "-command", "-c:")):
+        size = f"a {text.group(1)}-line " if text else ""    # code written into the command, not a file
+        return "run", f"run {size or ''}{lang} {'script' if size else 'code'}"
     if prog in ("python", "python3", "py", "node", "bash", "sh", "pwsh", "powershell") and _files(args):
         return "run", f"run {_short(_files(args)[0])}" + (" " + " ".join(a for a in args[1:4]) if args[1:] else "")
     if prog == "git" and sub == "push":

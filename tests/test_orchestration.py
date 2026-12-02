@@ -221,6 +221,15 @@ def test_token_budget_and_waste_report(admin, agent):
     assert rep["total_tokens"] == 1200 and rep["wasted_tokens"] == 800 and rep["agents"]["qwen"]["waste_pct"] == 67
     prog = admin.progress("app")
     assert prog["tokens"]["total_tokens"] == 1200 and prog["by_status"] == {"blocked": 1}
+    # CardFlow's #42: a person reopens it, and the tokens of the failed attempts no longer count against it
+    assert [a["kind"] for a in admin.approvals("pending")] == ["policy"]
+    admin.complete(t["id"], "the fix task now says what failed", status="open")
+    assert not admin.approvals("pending")          # the person answered the pause by reopening it
+    dev.claim(task_id=t["id"])
+    dev.record_run(t["id"], "work", 300, 100, 5, 0)
+    assert admin.task(t["id"])["status"] == "claimed"
+    dev.complete(t["id"], "fixed")
+    assert not admin.approvals("pending")          # its pause asks nobody once it is done
 
 
 def test_usage_parsing():
