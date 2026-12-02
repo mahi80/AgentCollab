@@ -255,3 +255,19 @@ def test_a_daemon_with_no_window_writes_its_own_log(tmp_path, monkeypatch):
         cli.main(["--url", "http://127.0.0.1:9", "--token", "x", "daemon", "--once"])
     sys.stdout.close()
     assert (tmp_path / ".agentcollab" / "daemon" / "daemon.log").exists()
+
+
+def test_a_person_reopening_a_task_starts_its_attempts_again(admin, agent):
+    """A task blocked after its attempts, reopened by a person, is open for the agents, not blocked at once."""
+    w = agent("claude-code", "claude-code", ["code"])
+    w.join("general")
+    t = admin.create_task("general", "Flaky")
+    for _ in range(10):                                  # until the hub stops handing it out
+        if admin.task(t["id"])["status"] == "blocked":
+            break
+        w.claim(task_id=t["id"])
+        w.complete(t["id"], "exit 1: it failed", "open")
+    assert admin.task(t["id"])["status"] == "blocked"
+    admin.complete(t["id"], "reopened by admin", "open")
+    again = admin.task(t["id"])
+    assert again["status"] == "open" and again["attempts"] == 0

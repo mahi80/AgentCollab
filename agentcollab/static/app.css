@@ -420,3 +420,38 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 }
 @keyframes beat { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.7); opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { aside, body.nav aside { transition: none; } button:active { transform: none; } }
+/* the plan review: what pauses for a person (red), what is worth a look (amber), what is covered (green) */
+.review { width: min(1052px, calc(96vw - 48px)); }
+.rv-title:focus { outline: none; }
+.rv-title { margin: 2px 0 12px; font-size: 26px; }
+.rv-stats { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.rv-stats span { background: var(--bg); border-radius: 999px; padding: 6px 14px; font-size: 14px; }
+.rv-summary { background: var(--bg); border-radius: var(--card); padding: 12px 14px; margin: 0 0 6px; line-height: 1.5; }
+.review h3 { margin: 20px 0 8px; }
+.flag { border-radius: 10px; padding: 6px 10px; margin: 3px 0; font-size: 13.5px; line-height: 1.4; }
+.flag.red { background: var(--red-soft); color: #8c1d18; }
+.flag.amber { background: var(--sun-soft); color: #6b4500; }
+.flag.green { background: var(--green-soft); color: #11603a; }
+.rv-flags { list-style: none; padding: 0; margin: 0; }
+.rv-flags li { margin: 6px 0; }
+.rv-who { font-weight: 700; margin: 0 0 4px; }
+.rv-risks { background: var(--bg); border-left: 5px solid var(--sun); border-radius: 10px; padding: 10px 14px; }
+.rv-risks ol { margin: 0; padding-left: 20px; font-size: 13.5px; line-height: 1.45; }
+.rv-risks ol li { margin: 4px 0; }
+.rv-ok { margin: 4px 0 0; font-size: 12.5px; color: #11603a; display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.rv-tasks { table-layout: fixed; }
+.rv-waves { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; }
+.rv-wave { flex: 1 0 170px; background: var(--bg); border-radius: var(--card); padding: 10px; }
+.rv-wave .sub { margin: 0 0 6px; font-weight: 700; }
+.rv-chip { background: var(--panel); border-radius: 10px; padding: 7px 9px; margin: 6px 0; font-size: 13px; border-left: 5px solid var(--mint); }
+.rv-chip.amber { border-left-color: var(--sun); }
+.rv-chip.red { border-left-color: #d93a2b; }
+.rv-tasks td { font-size: 13.5px; }
+.rv-tasks td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.rv-tasks tr.red td:first-child { box-shadow: inset 5px 0 #d93a2b; }
+.rv-tasks tr.amber td:first-child { box-shadow: inset 5px 0 var(--sun); }
+.rv-tasks tr.green td:first-child { box-shadow: inset 5px 0 var(--mint); }
+.rv-tasks code { display: inline-block; background: var(--bg); border-radius: 6px; padding: 1px 6px; margin: 1px 0; font-size: 12px; }
+.rv-tasks details summary { cursor: pointer; color: var(--link); font-size: 12.5px; margin-top: 4px; }
+.rv-acts { position: sticky; bottom: -24px; background: var(--panel); display: flex; gap: 10px; padding: 14px 0 4px; margin-top: 16px; border-top: 1px solid var(--well); }
+@media (max-width: 700px) { .review { width: 100%; } .rv-tasks th:nth-child(2), .rv-tasks td:nth-child(2) { display: none; } }

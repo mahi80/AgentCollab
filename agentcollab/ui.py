@@ -922,6 +922,21 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         return HTMLResponse(render("modal_plan.html", a=a, room=room, summary=(t["plan"] or {}).get("summary", ""),
                                    plan=json.dumps((t["plan"] or {}).get("tasks", []), indent=2)))
 
+    @app.get("/ui/modal/plan-review/{aid}", include_in_schema=False)
+    async def plan_review_modal(request: Request, aid: int, room: str = "general", back: str = "work"):
+        """The whole plan on one wide page: what pauses for a person, what is worth a look, the order of work."""
+        from .planreview import review
+        need(request)
+        a = store.get_approval(aid)
+        if not a or a["kind"] != "plan":
+            raise HTTPException(404, "no plan approval")
+        t = store.require_task(a["task_id"])
+        ws = store.get_workspace(t["workspace"]) if t.get("workspace") else None
+        r = review(t["plan"] or {}, merged_policy((ws or {}).get("policy")))
+        title = t["title"].removeprefix("Plan: ")
+        return HTMLResponse(render("modal_plan_review.html", a=a, r=r, title=title, room=room,
+                                   back="home" if back == "home" else "work"))
+
     @app.get("/ui/diff/task/{tid}", include_in_schema=False)
     async def task_diff(request: Request, tid: int, source: str = "auto"):
         need(request)

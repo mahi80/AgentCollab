@@ -142,6 +142,7 @@ A lead or an admin decides what follows, except the last three rows: a tool call
 | Every document version an agent proposes: requirements, ADRs, designs, reports | It counts for its gate only once approved |
 | Each stage gate | The next stage's tasks |
 | The build plan | Every build task |
+| How to read a plan | **🔍 Review plan** on its approval: what pauses for a person in red, what is worth a look in amber, what is covered in green, and the order of work in waves. Approve, send it back with what to change, or edit it |
 | How many agents the hub may run for a project at once (0: none) | Every agent the hub would start. A team that needs more waits for you once work is held up by the limit |
 | A skill an agent proposes | It is nobody's instructions until you approve it |
 | Every merge to `main` | Agents cannot merge. The hub merges after your approval, once the project's review and CI rules are met |

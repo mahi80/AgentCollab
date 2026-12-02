@@ -1162,6 +1162,9 @@ class Store:
         if why:     # another try cannot help: a person fixes the account, then resumes the task
             status, result = "blocked", f"{why}\n{result}".strip()
         claimed_by = None if status == "open" else t["claimed_by"]
+        if status == "open" and is_human:   # a person reopens it: the count of failed attempts starts again
+            self.update_task(tid, attempts=0)
+            t = {**t, "attempts": 0}
         if status == "open" and t["attempts"] >= self.max_attempts:
             status = "blocked"  # stop retrying forever; a human decides
             result = f"{result}\n(blocked after {t['attempts']} attempts)".strip()
