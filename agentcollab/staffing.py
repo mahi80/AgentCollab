@@ -359,6 +359,9 @@ class Staffing:
             whoever runs a worker holds its token."""
             f = store.get_fleet(agent)
             fits = {m for m in online if online[m]["leads"] or not trusted(store.get_agent(agent)["capabilities"])}
+            # not where its CLI said it is not signed in, while another laptop can take it
+            ok = {m for m in fits if f["preset"] not in (online[m].get("signed_out") or {})}
+            fits = ok or fits
             where = f["machine"] if agent in s["stays"] and f["machine"] in fits else ""
             if f["machine"] in load and not where and agent in s["stays"]:
                 load[f["machine"]] -= 1        # it leaves a laptop it may not run on: that place is free again

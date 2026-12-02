@@ -94,6 +94,12 @@ def test_live_updates_change_only_what_changed(hub, admin):
     t = admin.create_task("general", "Glide")["id"]
     page = signed_in(hub).get("/?room=general&tab=work").text
     assert "idiomorph-ext.min.js" in page and 'hx-ext="sse,morph"' in page
-    assert 'hx-swap="morph:outerHTML transition:true"' in page and 'hx-swap="morph:innerHTML"' in page
+    # a live update morphs without a view transition: with one, every card on the board cross-faded at each
+    # update (the flicker people still saw); a person's own move of a card keeps its glide
+    assert 'hx-swap="morph:outerHTML"' in page and 'hx-swap="morph:innerHTML"' in page
+    assert "transition:true" not in page.split("<script")[0]
+    assert 'swap: "morph:outerHTML transition:true"' in page
+    home = signed_in(hub).get("/").text
+    assert 'id="home"' in home and 'hx-swap="morph:outerHTML"' in home
     assert f'id="card-{t}" style="view-transition-name: card-{t}"' in page
     assert "Idiomorph.defaults.callbacks.beforeAttributeUpdated" in page     # the tree's open folders stay open

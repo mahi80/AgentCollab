@@ -283,7 +283,8 @@ create table if not exists machines(            -- a daemon on somebody's comput
     owner text not null default '',               -- the person whose laptop it is: who first reported as it
     token text not null default '',               -- the hash of the laptop's own token, when it was given one
     accept integer not null default 0,            -- how many agents the hub may start here by itself (0: none)
-    accept_in text not null default '[]'          -- ... and for which projects ([]: every project it has a clone of)
+    accept_in text not null default '[]',         -- ... and for which projects ([]: every project it has a clone of)
+    signed_out text not null default '{}'         -- CLI -> when a run there said it is not signed in
 );
 create table if not exists permission_rules(    -- a person's standing answer to an agent's permission requests
     id integer primary key,
@@ -454,7 +455,7 @@ def _row(r: dict | None) -> dict[str, Any] | None:
         d["plan"] = json.loads(d["plan"])
     if isinstance(d.get("policy"), str):
         d["policy"] = json.loads(d["policy"])
-    for k in ("deploy", "twin", "sandbox", "synced", "repos", "staffing"):
+    for k in ("deploy", "twin", "sandbox", "synced", "repos", "staffing", "signed_out"):
         if isinstance(d.get(k), str):
             d[k] = json.loads(d[k])
     if isinstance(d.get("services"), str):
@@ -1888,6 +1889,22 @@ class Store:
             self._x("insert into machines(host, version, repos, report, clis, last_seen, accept, accept_in, name,"
                     " owner) values(?,?,?,?,?,?,?,?,?,?)", (*said, name, owner))
         return self.get_machine(name)
+
+    def cli_signed_out(self, machine: str, cli: str, out: bool = True) -> bool:
+        """A run of `cli` on `machine` said it is not signed in (out=True), or a later one worked (out=False).
+        Returns whether this changed what was known."""
+        m = self.get_machine(machine)
+        if not m:
+            return False
+        marks = dict(m.get("signed_out") or {})
+        if out == (cli in marks):
+            return False
+        if out:
+            marks[cli] = _now()
+        else:
+            marks.pop(cli, None)
+        self._x("update machines set signed_out=? where name=?", (json.dumps(marks), machine))
+        return True
 
     def get_machine(self, name: str) -> dict | None:
         return next((m for m in self.list_machines() if m["name"] == name), None)

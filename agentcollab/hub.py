@@ -33,6 +33,8 @@ from .twin import Twin, check_config
 
 STATIC = Path(__file__).parent / "static"
 HUB = "agentcollab"  # sender name for pipeline messages
+SIGNED_OUT = re.compile(r"not logged in|please run /login|not signed in|please sign in|login required|"
+                        r"run `?\w+ login`?|invalid api key|authentication_error|oauth token has expired", re.I)
 ARCHITECT_GRACE = float(os.environ.get("AGENTCOLLAB_ARCHITECT_GRACE", "90"))  # seconds a routine request waits
                                                                                # for the architect to take it up
 
@@ -1278,6 +1280,25 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                                   f"by {parent['claimed_by']} — {parent['pr_url']}")
         return r
 
+    async def note_sign_in(me: dict, status: str, result: str) -> None:
+        """An agent's CLI that says it is not signed in cannot work on that laptop until its owner signs it in:
+        say so where people look, and the hub starts it elsewhere meanwhile. A run that works clears it."""
+        f = store.get_fleet(me["name"]) if me["kind"] == "agent" else None
+        if not f or not f["machine"]:
+            return
+        if SIGNED_OUT.search(result[-3000:]):
+            if store.cli_signed_out(f["machine"], f["preset"]):
+                login = {"claude": "claude, then /login", "qoder": "qodercli, then /login",
+                         "codex": "codex login", "gemini": "gemini, then /auth",
+                         "qwen": "qwen, then /auth"}.get(f["preset"], f["preset"])
+                await log(HUB, "cli.signed_out", f"machine:{f['machine']}", {"cli": f["preset"], "agent": me["name"]})
+                for room in {t["room"] for t in store.list_tasks() if t["claimed_by"] == me["name"]} or {"general"}:
+                    await say(room, f"🔑 {f['preset']} is not signed in on {f['machine']}: {me['name']} cannot work "
+                                    f"there. On that laptop run `{login}`. Until then the hub starts its agents on "
+                                    f"another laptop when one can take them.")
+        elif status == "done":
+            store.cli_signed_out(f["machine"], f["preset"], out=False)
+
     async def review_outdated(t: dict, head: str | None) -> dict:
         """New commits on a PR after its review: the approval no longer counts, and the new head is reviewed."""
         t = await task_changed(store.update_task(          # a pause holds until somebody resumes it
@@ -1602,6 +1623,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if before["kind"] == "change" and body.status == "done" and not over(me, before):
             raise StoreError("a change request is finished with submit_change (its changes, or none), so that a "
                              "person sees what it changes", 409)
+        await note_sign_in(me, body.status, body.result or "")
         paused = before["status"] == "blocked" and any(
             a["task_id"] == tid and a["kind"] == "policy" for a in store.list_approvals("pending"))
         if paused and not over(me, before) and body.status in ("done", "failed", "blocked"):

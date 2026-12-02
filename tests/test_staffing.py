@@ -604,3 +604,26 @@ def test_a_project_the_hub_staffs_from_its_first_minute(hub, admin):
     assert "👥 On the team now: shop-architect. Each is started when there is work for it." in said
     r = c.post("/ui/projects", headers=HX, data={"name": "blog", "repo": "mahi80/blog", "max_agents": "0"})
     assert admin.team("blog")["limit"] == 0 and admin.team("blog")["members"] == []
+
+
+def test_a_cli_that_is_not_signed_in_is_said_and_cleared(machine, admin, hub_app):
+    """CardFlow's night: Qoder was signed out on one laptop, and its agents failed there one task after another
+    with "Not logged in · Please run /login" while nobody knew why."""
+    admin.set_staffing("shop", max_agents=2)
+    admin.propose_team("shop", [{"role": "backend"}])
+    t = admin.create_task("shop", "Orders API", requires=["role:backend"])
+    machine.step()
+    be = machine.as_agent("shop-backend")
+    be.claim(task_id=t["id"])
+    be.complete(t["id"], "\x1b[31mNot logged in · Please run /login\x1b[0m", "blocked")
+    said = [m["text"] for m in admin.messages("shop", limit=50)]
+    assert ("🔑 qwen is not signed in on laptop: shop-backend cannot work there. On that laptop run `qwen, then "
+            "/auth`. Until then the hub starts its agents on another laptop when one can take them.") in said
+    store = hub_app.state.store
+    assert "qwen" in store.get_machine("laptop")["signed_out"]
+    be.complete(t["id"], "\x1b[31mNot logged in\x1b[0m", "blocked")         # said once, not every time
+    assert sum("is not signed in on laptop" in m["text"] for m in admin.messages("shop", limit=50)) == 1
+    admin.complete(t["id"], "signed in now", status="open")
+    be.claim(task_id=t["id"])
+    be.complete(t["id"], "Orders API done")
+    assert store.get_machine("laptop")["signed_out"] == {}                 # a run that works clears it

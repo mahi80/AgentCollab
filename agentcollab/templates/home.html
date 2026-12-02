@@ -1,4 +1,4 @@
-<div id="home" hx-disinherit="*" hx-get="/ui/home" hx-trigger="sse:refresh-home[!busy('#home')] throttle:2s, every 45s[!busy('#home')]" hx-swap="outerHTML">
+<div id="home" hx-disinherit="*" hx-get="/ui/home" hx-trigger="sse:refresh-home[!busy('#home')] throttle:2s, every 45s[!busy('#home')]" hx-swap="morph:outerHTML">
 <header class="roomhead solo"><div class="brand" aria-hidden="true"><span class="logo"><i></i></span><b>AgentCollab</b></div>
   <div class="titlerow"><h1>Home</h1> <span class="sub">Every room, and what is waiting for you</span></div></header>
 <div class="homebody">{% if error %}<p class="error">⚠️ {{ error }}</p>{% endif %}

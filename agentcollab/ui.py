@@ -628,7 +628,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         return side(need(request), room)
 
     @app.post("/ui/fleet/{agent}/{action}", include_in_schema=False)
-    async def fleet_action(request: Request, agent: str, action: str, room: str = ""):
+    async def fleet_action(request: Request, agent: str, action: str, room: str = "", on: str = ""):
         """Start or Stop beside an agent: ask a machine's daemon to run its worker, or to stop running it."""
         from .roles import PRESET_RUNTIME
         me = need(request, mutate=True)
@@ -640,6 +640,11 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                                                    None)
         machine = (row["machine"] if row and (action == "stop" or row["machine"] in online)
                    else (online or [""])[0])
+        if action == "start" and on:        # Start on a laptop of one's own that is online: moves the agent there
+            if on not in online:
+                return side(me, room, f"{on} is not one of your laptops that is online now: "
+                                      + (", ".join(online) or "none is"))
+            machine = on
         if action not in ("start", "stop"):
             raise HTTPException(404, "unknown action")
         if not preset:
