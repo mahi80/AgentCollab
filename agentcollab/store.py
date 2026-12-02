@@ -1897,7 +1897,9 @@ class Store:
         if not m:
             return False
         marks = dict(m.get("signed_out") or {})
-        if out == (cli in marks):
+        if out and cli in marks and _now() - marks[cli] < 1800:
+            return False            # known, and still passed over: said once
+        if not out and cli not in marks:
             return False
         if out:
             marks[cli] = _now()

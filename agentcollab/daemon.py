@@ -170,6 +170,8 @@ class Daemon:
             r.proc, r.state = None, "restarting"
             r.next_try = now + min(LONGEST_WAIT, 2 ** r.restarts)
             self.log(f"[{self.name}] {r.agent} in {r.workspace} {r.error.splitlines()[0]}")
+            if "replaced by a newer one" in r.error:     # another got it a newer token: this one's is dead now,
+                self.tokens.pop(r.agent, None)           # and starting it again with it would fail for ever
         if r.proc is None and now >= r.next_try:
             try:
                 self.start(r, want)

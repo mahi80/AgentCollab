@@ -623,6 +623,10 @@ def test_a_cli_that_is_not_signed_in_is_said_and_cleared(machine, admin, hub_app
     assert "qwen" in store.get_machine("laptop")["signed_out"]
     be.complete(t["id"], "\x1b[31mNot logged in\x1b[0m", "blocked")         # said once, not every time
     assert sum("is not signed in on laptop" in m["text"] for m in admin.messages("shop", limit=50)) == 1
+    # half an hour later the laptop is tried again; still signed out, it is said again
+    store._x("update machines set signed_out=? where name=?", ('{"qwen": 1}', "laptop"))
+    be.complete(t["id"], "Not logged in · Please run /login", "blocked")
+    assert sum("is not signed in on laptop" in m["text"] for m in admin.messages("shop", limit=50)) == 2
     admin.complete(t["id"], "signed in now", status="open")
     be.claim(task_id=t["id"])
     be.complete(t["id"], "Orders API done")

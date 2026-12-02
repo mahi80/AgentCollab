@@ -38,7 +38,8 @@ def machine(admin, tmp_path, monkeypatch):
 
         def spawn(self, argv, env, log_path):
             started.append((argv, env))
-            log_path.write_text("ModuleNotFoundError: no module named qwen\n" if self.dies else "")
+            log_path.write_text((self.dies if isinstance(self.dies, str) else "ModuleNotFoundError: no module named "
+                                 "qwen\n") if self.dies else "")
             return subprocess.Popen([sys.executable, "-c", "raise SystemExit(3)"] if self.dies else SLEEPER)
     d = Fake(admin, {"shop": str(tmp_path / "shop")}, name="laptop", log_dir=tmp_path / "logs", clock=Clock(),
              log=lambda *_: None)
@@ -122,6 +123,26 @@ def test_a_worker_that_keeps_dying_is_tried_again_more_slowly(machine, admin, ag
     machine.step()
     machine.step()
     assert admin.fleet()["agents"][0]["state"] == "running"
+
+
+def test_a_worker_whose_token_was_replaced_gets_a_new_one(machine, admin, agent):
+    """CardFlow's WSL night: a second daemon got the agents new tokens; when it was gone, the one left started
+    them again and again with the token that had been replaced, and each copy stopped after 5 seconds."""
+    agent("qwen", "qwen-code")
+    admin.start_agent("qwen", "laptop", "qwen")
+    machine.step()
+    first = machine.started[-1][1]["AGENTCOLLAB_TOKEN"]
+    r = machine.running[("qwen", "shop")]
+    machine.stop(r)
+    machine.dies = "this token of qwen was replaced by a newer one: this copy of qwen should stop\n"
+    r.proc = None
+    machine.start(r, admin.fleet()["agents"][0])
+    r.proc.wait(10)
+    machine.step()
+    machine.dies = False
+    machine.clock.now += 5
+    machine.step()
+    assert machine.started[-1][1]["AGENTCOLLAB_TOKEN"] != first          # a new token, not the dead one again
 
 
 def test_what_cannot_run_here_says_why(machine, admin, agent, monkeypatch):

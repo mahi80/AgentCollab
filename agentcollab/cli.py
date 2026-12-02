@@ -17,7 +17,12 @@ from .sdk import Client, HubError
 
 
 def _client(args) -> Client:
-    return Client(args.url, args.token)
+    token = args.token
+    tfile = getattr(args, "token_file", None) or os.environ.get("AGENTCOLLAB_TOKEN_FILE")
+    if not token and tfile:          # a service keeps the laptop's token in a file only its owner reads
+        from .service import read_token
+        token = read_token(tfile)
+    return Client(args.url, token)
 
 
 def cmd_serve(args) -> None:
@@ -646,6 +651,44 @@ def cmd_daemon(args) -> None:
         d.run(once=args.once)
 
 
+def cmd_service(args) -> None:
+    """Make this laptop's daemon start by itself, on whatever system this is."""
+    import getpass
+
+    from . import service
+    if args.action == "remove":
+        for line in service.remove():
+            print(line)
+        return
+    url = args.url or os.environ.get("AGENTCOLLAB_URL")
+    if not url:
+        sys.exit("say which hub: agentcollab --url https://... service install ...")
+    token = None
+    if args.new_token or not service.token_path().exists():
+        token = args.token or os.environ.get("AGENTCOLLAB_TOKEN") or getpass.getpass(
+            "This laptop's token (🔑 Tokens and laptops in the web UI; it is not shown as you paste): ")
+        if not token.strip():
+            sys.exit("no token given")
+        here = Client(url, token.strip()).machine_whoami()      # check it before keeping it
+        if not here:
+            sys.exit("that is not a laptop's token: make one under 🔑 Tokens and laptops")
+        if args.name and args.name != here["name"]:
+            sys.exit(f"this token is the laptop {here['name']}'s, not {args.name}'s")
+        print(f"the token is laptop {here['name']}'s")
+    daemon_args: list[str] = []
+    for r in args.repo or []:
+        name, _, path = r.rpartition("=")
+        daemon_args += ["--repo", (f"{name}=" if name else "") + os.path.abspath(path)]
+    daemon_args += ["--name", args.name] if args.name else []
+    daemon_args += ["--accept", str(args.accept)] if args.accept else []
+    for w in args.accept_in or []:
+        daemon_args += ["--accept-in", w]
+    if not args.repo:
+        daemon_args += ["--repo", os.getcwd()]
+    for line in service.install(url, daemon_args, token, dry_run=args.dry_run):
+        print(line)
+
+
 def cmd_people(args) -> None:
     """Who is on this hub and what each may do; for an admin: invite, change access, remove."""
     c = _client(args)
@@ -933,6 +976,7 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="agentcollab", description="Multi-agent collaboration hub")
     p.add_argument("--url", default=None, help="hub URL (env AGENTCOLLAB_URL)")
     p.add_argument("--token", default=None, help="your token (env AGENTCOLLAB_TOKEN)")
+    p.add_argument("--token-file", default=None, help="read the token from this file (env AGENTCOLLAB_TOKEN_FILE)")
     p.add_argument("--version", action="version", version=f"agentcollab {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -1229,6 +1273,16 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--accept-in", action="append", metavar="PROJECT",
                    help="... only in this project (repeatable; default: every project this daemon has a clone of)")
     s.set_defaults(fn=cmd_daemon)
+    s = sub.add_parser("service", help="start this laptop's daemon by itself at sign-in, and again if it stops "
+                                       "(launchd on macOS, systemd on Linux, a scheduled task on Windows and WSL)")
+    s.add_argument("action", choices=["install", "remove"])
+    s.add_argument("--repo", action="append", metavar="[NAME=]PATH", help="as for daemon (repeatable)")
+    s.add_argument("--name", help="as for daemon")
+    s.add_argument("--accept", type=int, default=0, metavar="N", help="as for daemon")
+    s.add_argument("--accept-in", action="append", metavar="PROJECT", help="as for daemon (repeatable)")
+    s.add_argument("--new-token", action="store_true", help="paste a new laptop token even if one is kept")
+    s.add_argument("--dry-run", action="store_true", help="say what it would do, change nothing")
+    s.set_defaults(fn=cmd_service)
     s = sub.add_parser("people", help="who is on this hub and what each may do; an admin invites, changes "
                                       "access and removes")
     s.add_argument("person", nargs="?", help="with --access: whose access to change")

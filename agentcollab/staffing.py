@@ -21,6 +21,7 @@ HUB = "agentcollab"
 MAX_OF_A_ROLE = 6       # agents of one role in a team
 MAX_TEAM = 24           # agents in a team
 MAX_RUNNING = 16        # the highest limit a project can be given
+SIGNED_OUT_FOR = 1800   # seconds a laptop whose CLI said it is not signed in is passed over for that CLI
 IDLE_MINUTES = 15       # a worker the hub started is stopped after this long with nothing to do
 WIDEST = 3              # agents of one role in a team the hub works out by itself
 SPARE_ROLE = "backend"  # who takes a plan's task that names no role
@@ -360,7 +361,9 @@ class Staffing:
             f = store.get_fleet(agent)
             fits = {m for m in online if online[m]["leads"] or not trusted(store.get_agent(agent)["capabilities"])}
             # not where its CLI said it is not signed in, while another laptop can take it
-            ok = {m for m in fits if f["preset"] not in (online[m].get("signed_out") or {})}
+            # (for half an hour: then it is tried there again, as somebody may have signed it in meanwhile)
+            ok = {m for m in fits if self.clock() - (online[m].get("signed_out") or {}).get(f["preset"], 0)
+                  > SIGNED_OUT_FOR}
             fits = ok or fits
             where = f["machine"] if agent in s["stays"] and f["machine"] in fits else ""
             if f["machine"] in load and not where and agent in s["stays"]:

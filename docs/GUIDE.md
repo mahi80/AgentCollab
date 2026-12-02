@@ -411,6 +411,25 @@ agentcollab --token ac_mch_… daemon --repo shop=~/code/shop --repo billing=~/c
 | Says why it cannot | The CLI is not on that machine's PATH, or none of the agent's projects has a clone there |
 | Reports | Every 5 seconds: the Live tab lists machines, their clones and their workers. A machine silent for 30 seconds counts as away |
 
+**Start it by itself at sign-in.** In the same clone, once:
+
+```bash
+agentcollab --url https://hub.example service install --repo shop=~/code/shop --accept 2     # asks for the laptop's token
+agentcollab service remove                                                                       # undo it
+```
+
+It pastes nowhere visible: the token is kept in `~/.agentcollab/laptop.token`, readable only by you, and the
+daemon reads it from there (`--token-file`), so it is in no unit file, task or command line. What starts it:
+
+| System | How | Notes |
+|---|---|---|
+| macOS | a launchd agent (`~/Library/LaunchAgents/com.agentcollab.daemon.plist`) | starts when you sign in, again if it stops; logs in `~/.agentcollab/daemon/daemon.log` |
+| Linux | a systemd user service (`agentcollab-daemon.service`) | `sudo loginctl enable-linger $USER` keeps it running while nobody is signed in |
+| Windows | a scheduled task at sign-in, “AgentCollab daemon”, with no window | restarts it if it stops |
+| WSL | a Windows scheduled task, “AgentCollab daemon (WSL)”, that starts it in the distribution | the task is what keeps WSL itself running; registered from inside WSL when Windows can be reached, else the PowerShell to paste is printed |
+
+`--dry-run` shows what it would do. A new token for the laptop: `service install --new-token`.
+
 What the hub can ask of a daemon is an agent's name and one of seven CLIs (`claude`, `qwen`, `codex`, `gemini`, `opencode`, `copilot`, `qoder`). It cannot send a command or a path: the daemon only ever starts `agentcollab worker` (and `agentcollab orchestrate` beside an architect that supervises), in a clone you pointed it at. It reports with the laptop's own token (a token of yours works too; the laptop is then named with `--name`, and is yours) and gets each agent it is asked to run a token of its own, so a token shown earlier for that agent stops working. `--accept N` says how many agents the hub may start there by itself; without it only the agents you start run on your laptop. Logs are in `~/.agentcollab/daemon/`. A worker you start stays until you stop it (an idle worker makes no model calls); the ones the hub starts for a project it staffs are stopped when they have had nothing to do for a while. `claude` workers are started with `--ask-permission`.
 
 ### The architect staffs the project

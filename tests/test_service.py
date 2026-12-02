@@ -1,0 +1,87 @@
+"""`agentcollab service`: the daemon starts by itself on macOS, Linux, Windows and WSL, and its token stays in a
+file only its owner can read, never in a unit, a plist, a task or a command line."""
+
+import os
+import plistlib
+import sys
+
+import pytest
+
+from agentcollab import cli, service
+from agentcollab.sdk import Client
+
+from .conftest import ADMIN
+
+TOKEN = "ac_m_" + "x" * 40
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(service.Path, "home", classmethod(lambda cls: tmp_path))
+    return tmp_path
+
+
+@pytest.mark.skipif(os.name != "posix", reason="file modes are POSIX")
+def test_the_token_is_kept_where_only_its_owner_reads_it(home):
+    path = service.keep_token(TOKEN + "\n")
+    assert path == home / ".agentcollab" / "laptop.token"
+    assert path.stat().st_mode & 0o777 == 0o600 and service.read_token(path) == TOKEN
+    os.chmod(path, 0o644)
+    with pytest.raises(SystemExit, match="can be read by others: chmod 600"):
+        service.read_token(path)
+
+
+def test_macos_gets_a_launchd_agent(home):
+    said = service.install("https://hub.example", ["--repo", "/code/shop", "--accept", "2"], TOKEN, dry_run=True,
+                           system="macos")
+    argv = service.daemon_argv("https://hub.example", service.token_path(), ["--repo", "/code/shop"])
+    doc = plistlib.loads(service.plist(argv, home / ".agentcollab" / "daemon").encode())
+    assert doc["Label"] == "com.agentcollab.daemon" and doc["RunAtLoad"] and doc["KeepAlive"]
+    assert doc["ProgramArguments"] == [sys.executable, "-m", "agentcollab.cli", "--url", "https://hub.example",
+                                       "--token-file", str(home / ".agentcollab" / "laptop.token"), "daemon",
+                                       "--repo", "/code/shop"]
+    assert TOKEN not in service.plist(argv, home)
+    where = str(home / "Library" / "LaunchAgents" / "com.agentcollab.daemon.plist")
+    assert any(where in s for s in said)
+
+
+def test_linux_gets_a_systemd_user_service(home):
+    said = service.install("https://hub.example", ["--accept", "2"], TOKEN, dry_run=True, system="linux")
+    text = service.unit(service.daemon_argv("https://hub.example", service.token_path(), ["--accept", "2"]))
+    assert "Restart=always" in text and "WantedBy=default.target" in text and "--token-file" in text
+    assert TOKEN not in text
+    assert any("loginctl enable-linger" in s for s in said)
+
+
+def test_wsl_gets_a_windows_task_that_keeps_wsl_running(home, monkeypatch):
+    monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
+    monkeypatch.setenv("USER", "mahi")
+    ps = service.install("https://hub.example", ["--repo", "/home/mahi/code/cardflow", "--accept", "2"], TOKEN,
+                         dry_run=True, system="wsl")[-1]
+    assert "Register-ScheduledTask -TaskName 'AgentCollab daemon (WSL)'" in ps and "-AtLogOn" in ps
+    assert "-Execute 'conhost.exe' -Argument '--headless wsl.exe -d Ubuntu -u mahi -- " in ps   # no window
+    assert "-RestartCount 999" in ps and "[TimeSpan]::Zero" in ps and TOKEN not in ps
+
+
+def test_windows_gets_a_task_with_no_window(home):
+    argv = ["C:\\Python314\\python.exe", "-m", "agentcollab.cli", "--url", "https://hub.example", "--token-file",
+            "C:\\Users\\mahi\\.agentcollab\\laptop.token", "daemon", "--repo", "C:\\code\\my shop"]
+    ps = service.windows_task(argv)
+    assert "-Execute 'C:\\Python314\\pythonw.exe'" in ps and '"C:\\code\\my shop"' in ps
+    assert "Register-ScheduledTask -TaskName 'AgentCollab daemon'" in ps
+
+
+def test_the_daemon_reads_its_token_from_the_file(hub, admin, home, capsys):
+    laptop = admin.add_machine("desk")["token"]
+    path = service.keep_token(laptop)
+    args = cli.main.__globals__["argparse"].Namespace(url=hub, token=None, token_file=str(path))
+    assert cli._client(args).machine_whoami()["name"] == "desk"
+    # the service command checks a pasted token is a laptop's before keeping it
+    with pytest.raises(SystemExit, match="not a laptop's token"):
+        cli.main(["--url", hub, "--token", ADMIN, "service", "install", "--new-token", "--dry-run"])
+    cli.main(["--url", hub, "--token", laptop, "service", "install", "--new-token", "--dry-run", "--accept", "2",
+              "--repo", "shop=/code/shop"])
+    out = capsys.readouterr().out
+    assert "the token is laptop desk's" in out
+    assert Client(hub, laptop).machine_whoami()["name"] == "desk"
