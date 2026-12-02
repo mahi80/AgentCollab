@@ -273,6 +273,10 @@ class HeartbeatIn(BaseModel):
     diff: str | None = None  # current uncommitted diff of the agent's worktree (for live review)
 
 
+class OrderIn(BaseModel):
+    task_ids: list[int]
+
+
 class ReassignIn(BaseModel):
     assignee: str = "any"
     note: str = ""
@@ -2876,6 +2880,23 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await say(t["room"], f"🔁 Task #{tid} reassigned to {who}" + (f": {body.note}" if body.note else ""),
                   sender=me["name"])
         return t
+
+    @app.post("/api/tasks/order")
+    async def order_tasks(body: OrderIn, me: dict = Depends(principal)):
+        """Put To do in order: agents take these open tasks in this order (after direct assignments, fixes and
+        reviews). A lead or an admin may, and a person for tasks of their own."""
+        if not is_person(me):
+            raise HTTPException(403, "only a person puts To do in order")
+        if not body.task_ids:
+            raise StoreError("name the tasks in the order they should be taken", 422)
+        for tid in body.task_ids:
+            if not over(me, store.require_task(tid)):
+                raise HTTPException(403, f"task {tid} is not yours to put in order: a lead or an admin can")
+        tasks = store.reorder(body.task_ids)
+        for t in tasks:
+            await task_changed(t)
+        await log(me["name"], "task.order", f"room:{tasks[0]['room']}", {"order": body.task_ids})
+        return tasks
 
     rules_cache: dict[str, dict] = {}
 

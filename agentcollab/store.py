@@ -191,6 +191,7 @@ create table if not exists tasks(
     paths text not null default '[]',             -- scope: globs this task may change (drift outside = violation)
     budget integer,                               -- planned size in changed lines; well over it pauses the task
     skills text not null default '[]',            -- the skills this task should load first (names)
+    priority integer,                             -- where a person dragged it in To do (lowest first); none: after
     violations text not null default '[]',        -- current orchestrator policy findings
     policy_override integer not null default 0,   -- a human accepted the blocking findings
     mr_approved integer not null default 0,       -- internal (pre-push) MR approved by a reviewer agent
@@ -1133,9 +1134,11 @@ class Store:
                     else:
                         sql += " and workspace is null and room in (select name from rooms where workspace is null)"
 
-                # direct assignments first, then fixes and reviews (they unblock others), then oldest
+                # direct assignments first, then fixes and reviews (they unblock others), then the order a person
+                # dragged To do into, then oldest
                 sql += (" order by case when assignee=? then 0 else 1 end,"
-                        " case kind when 'fix' then 0 when 'review' then 1 else 2 end, id")
+                        " case kind when 'fix' then 0 when 'review' then 1 else 2 end,"
+                        " case when priority is null then 1 else 0 end, priority, id")
                 args.append(agent_name)
                 candidates = [_row(r) for r in self._q(sql, tuple(args))]
             for t in candidates:
@@ -1231,6 +1234,19 @@ class Store:
         return self.update_task(tid, status=status, assignee=assignee, attempts=0,
                                 claimed_by=t["claimed_by"] if status != "open" else None,
                                 claimed_instance=None, lease_expires=None)
+
+    def reorder(self, task_ids: list[int]) -> list[dict]:
+        """A person's order for To do: these open tasks are taken in this order, before the ones nobody ordered."""
+        tasks = [self.require_task(t) for t in task_ids]
+        if len(set(task_ids)) != len(task_ids):
+            raise StoreError("a task is named twice", 422)
+        if len({t["room"] for t in tasks}) > 1:
+            raise StoreError("the tasks are in different rooms", 422)
+        for t in tasks:
+            if t["status"] != "open":
+                raise StoreError(f"task {t['id']} is {t['status']}: only tasks in To do are put in order", 409)
+        with self._lock:
+            return [self.update_task(tid, priority=i) for i, tid in enumerate(task_ids, 1)]
 
     def add_decision(self, workspace: str | None, text: str, author: str) -> dict:
         did = self._insert("insert into decisions(workspace, text, author, created_at) values(?,?,?,?)",

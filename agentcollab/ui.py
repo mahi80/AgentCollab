@@ -23,10 +23,11 @@ from urllib.parse import quote
 
 import httpx
 from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from jinja2 import Environment, FileSystemLoader, pass_context
 from markupsafe import Markup, escape
 
+from . import agentq
 from .people import ACCESS, TRUSTED, decides, is_admin, may_run, who_decides
 from .policy import merged_policy, over_budget, parse_diff
 from .signin import CALLBACK, NotListed, SignInError
@@ -119,7 +120,32 @@ def lanes(tasks: list[dict]) -> dict[str, list[dict]]:
         if t["kind"] != "review":
             out[LANE.get(t["status"], "todo")].append(t)
     out["done"].sort(key=lambda t: t["updated_at"], reverse=True)       # the latest finished first
+    out["todo"].sort(key=lambda t: (t.get("priority") is None, t.get("priority") or 0, t["id"]))   # as agents take them
     return out
+
+
+def move(t: dict, to: str) -> tuple[str, str] | str:
+    """What dragging a card to another column does: (action, reason), or why it cannot go there."""
+    at = LANE.get(t["status"], "todo")
+    if to == at:
+        return "it is already there"
+    if to == "blocked":
+        return ("pause", "paused from the board")
+    if to == "todo":
+        if at == "blocked" and t.get("pr_number"):
+            return "its pull request is open: drag it to In progress to resume it where its review left it"
+        if at in ("blocked", "doing"):
+            return ("reopen", "")
+        return "work in review goes back with Request changes on its review, not by moving the card"
+    if to == "doing":
+        if at == "blocked" and (t.get("claimed_by") or t.get("pr_number")):
+            return ("resume", "resumed from the board")
+        return "an agent takes a task when it is free: drag the card onto an agent under Team to give it to them"
+    if to == "review":
+        return "a task goes to review when its agent puts its work up for review"
+    if to == "done":
+        return "a task is done when its review, CI and your approval have merged it"
+    return "there is no such column"
 
 
 def steps(task: dict, n: int = 3) -> list[str]:
@@ -599,6 +625,62 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
     async def task_modal(request: Request, tid: int, room: str = "general", back: str = "work"):
         me = need(request)
         return HTMLResponse(render("modal_task.html", t=store.require_task(tid), me=me, room=room, back=back))
+
+    def q_look(me: dict, room: str) -> dict:
+        """What Agent Q sees: the room's tasks when a room is open, else every room's; what waits for this person."""
+        room = room if room and store.get_room(room) else ""
+        needs = [a for a in waiting(me) if not room or a["room"] == room]
+        return agentq.look(store.list_tasks(room=room or None), needs)
+
+    @app.get("/ui/q", include_in_schema=False)
+    async def q_mood(request: Request, room: str = ""):
+        """Agent Q's mood and the one line beside her, for the corner of every page."""
+        s = q_look(need(request), room)
+        return JSONResponse({"mood": s["mood"], "line": agentq.headline(s), "waiting": len(s["waiting"]),
+                             "stuck": len(s["stuck"]) + len(s["red"])})
+
+    @app.get("/ui/q/ask", include_in_schema=False)
+    async def q_ask(request: Request, text: str = "", room: str = ""):
+        """Her answer to what a person typed: worked out from the board, no model asked."""
+        s = q_look(need(request), room)
+        here = room if room and store.get_room(room) else ""
+
+        def task_of(tid: int) -> dict | None:       # a task the board does not show: only one of this room
+            t = store.get_task(tid)
+            return t if t and (not here or t["room"] == here) else None
+        return JSONResponse({"mood": s["mood"], "reply": agentq.answer(text[:500], s, task_of)})
+
+    @app.post("/ui/task/{tid}/move", include_in_schema=False)
+    async def move_task(request: Request, tid: int, to: str, room: str = "general"):
+        """A card dropped on another column of the board."""
+        me = need(request, mutate=True)
+        what = move(store.require_task(tid), to)
+        if isinstance(what, str):
+            return await back_to(request, me, "work", room, f"#{tid} stays where it is: {what}.", "work")
+        action, reason = what
+        if action == "reopen":
+            status, body = await api(request, "POST", f"/api/tasks/{tid}/complete",
+                                     json={"result": f"moved back to To do by {me['name']}", "status": "open"})
+        else:
+            status, body = await api(request, "POST", f"/api/tasks/{tid}/{action}",
+                                     json={"reason": f"{reason} by {me['name']}"})
+        return await back_to(request, me, "work", room, err(status, body), "work")
+
+    @app.post("/ui/task/{tid}/assign", include_in_schema=False)
+    async def assign_task(request: Request, tid: int, agent: str, room: str = "general"):
+        """A card dropped on an agent of the team."""
+        me = need(request, mutate=True)
+        status, body = await api(request, "POST", f"/api/tasks/{tid}/reassign",
+                                 json={"assignee": agent, "note": "given to it on the board"})
+        return await back_to(request, me, "work", room, err(status, body), "work")
+
+    @app.post("/ui/board/order", include_in_schema=False)
+    async def order_board(request: Request, room: str = "general", ids: str = Form("")):
+        """To do, in the order the cards were dragged into."""
+        me = need(request, mutate=True)
+        order = [int(x) for x in ids.split(",") if x.strip().isdigit()]
+        status, body = await api(request, "POST", "/api/tasks/order", json={"task_ids": order})
+        return await back_to(request, me, "work", room, err(status, body), "work")
 
     @app.post("/ui/task/{tid}/{action}", include_in_schema=False)
     async def task_action(request: Request, tid: int, action: str, room: str = "general", back: str = "tasks"):

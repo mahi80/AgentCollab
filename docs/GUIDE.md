@@ -284,6 +284,21 @@ Run here end to end with three daemons as three people's laptops (a lead's and t
 
 - A room opens on Work when it has tasks or something waiting, otherwise on Chat.
 - A card on the board opens its task: the detail, the progress log, the diff, pause and resume.
+- **Drag a card** (with a mouse; on a phone the buttons in the task do the same):
+
+  | Drop it on | What happens |
+  |---|---|
+  | Another place in **To do** | Agents take To do in that order (after work given to them by name, fixes and reviews). New tasks go after the ones you ordered |
+  | **Blocked** | Pauses it; its agent stops |
+  | **To do**, from Blocked or In progress | Takes it back: open for anyone who fits, its failed attempts from zero |
+  | **In progress**, from Blocked | Resumes it where it was, with its agent or its pull request |
+  | An **agent**, in the list on the left or under Team | Gives it to that agent |
+  | **In review** or **Done** | Refused, and the card says why: work goes to review when its agent puts it up, and is done when its review, CI and your approval merge it |
+
+  The hub decides every move with the same rules as the buttons: a lead or an admin may move any card, another person the cards of their own tasks and of tasks their agents hold.
+- **Agent Q**, in the corner of every page, keeps an eye on the board. She smiles while work moves, waves when something waits for you, cheers when something merges and looks worried when a task is stuck or CI is red, with a line beside her saying what. Tap her to ask: *what's going on? what's stuck? what needs me? who's working? how's the plan? #12*. In a room she answers about that room, on Home about every room. She reads what the hub knows, and no model is asked, so she costs no tokens. Drag her anywhere (or move her with the arrow keys); the place is kept in your browser.
+
+  She has a **voice**, the browser's own: she says her answers aloud, and says so when something turns bad or starts waiting for you. On Windows she uses an Indian English voice (Neerja or Heera) when the computer has one. **🔊/🔇** in her chat mutes her, and your browser remembers it. **🎤** lets you ask by speaking (Chrome and Edge, which send the audio to Google or Microsoft to turn it into text; elsewhere you type). A page may only speak after you have touched it, so she stays quiet until then.
 - A project's stages are in the head of its room, on every tab: the ones behind it, the one it is at, the ones ahead.
 - Everything updates live over one SSE stream. A list you are typing in is not redrawn under you; anything else is, and it keeps the place you had scrolled to and the button that had the focus.
 - Soft tiles on a light ground, black text, black pills for what you press. Sun yellow is kept for one thing: this waits for a person. An emoji marks what wants your attention (🔔 ❓ ⛔ ❌ ⚠️) or opens the detail behind a line (🔍 📝 📜).

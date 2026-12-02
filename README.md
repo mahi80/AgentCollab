@@ -71,7 +71,7 @@ One agent in one terminal is great for one change. Once you run several, you bec
 | A team sized by its architect | The architect's plan says which agents the work needs. Within the number you allow per project, the hub **starts and stops workers** as work comes and goes, and shows what waits and why. **Skills** you approve reach every sub-agent |
 | Several people, one hub | Each person is a **developer** (takes part, runs their own agents on their own laptop), a **lead** (also decides for a project) or an **admin** (also decides who is here). An agent belongs to whoever registered it; a laptop runs only what its owner starts, and as many hub-run agents as its owner allows |
 | Quality by default | **Ponytail** (less code, fewer tokens), a **size budget per task** (well over it waits for a person), SonarQube-style rules, pre-push checks, cross-vendor review, required CI checks (pylint, bandit, SonarQube…) |
-| Visibility | **HTMX** web UI with live SSE updates: a **Home** with every room as a card, a **board** per room, what each agent last reported, GitHub-style **diff viewer** (live, internal MR, branch, PR, documents), progress, cycle time and **token waste** dashboards |
+| Visibility | **HTMX** web UI with live SSE updates: a **Home** with every room as a card, a **board** per room you rearrange by dragging cards (order, pause, take back, hand to an agent), **Agent Q**, a helper in the corner who says what is stuck and what needs you, what each agent last reported, GitHub-style **diff viewer** (live, internal MR, branch, PR, documents), progress, cycle time and **token waste** dashboards |
 | Resilience | Leases + heartbeats, auto-requeue of crashed or stuck work with notes kept, resume on restart, GitHub resync |
 | Git like a team | Branch per task, **internal MR before push**, PR, cross-vendor review, sync/rebase on conflicts, merge/squash/rebase per PR, **cherry-pick** to release branches |
 | Proof, not promises | Built-in **verify runners**: load (locust/k6) vs NFRs, e2e (Playwright/Maestro/pytest), security (bandit, pip-audit, gitleaks, Trivy, Checkov, OWASP ZAP) |
@@ -107,7 +107,7 @@ The full flow, from a requirement to a deploy, with every step a person decides:
 
 ## Status
 
-Version 0.19.1. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
+Version 0.20.0. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
 
 ## Contributing
 

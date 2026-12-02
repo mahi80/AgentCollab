@@ -201,6 +201,13 @@ aside .error { margin: 6px 6px; font-size: 12.5px; }
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .strip .by { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 12.5px; font-weight: 600; }
 .strip .by span:last-child { overflow-wrap: anywhere; }
+@media (hover: hover) and (pointer: fine) { .strip[draggable] { cursor: grab; } }
+.strip.lifted { opacity: .45; outline: 2px dashed var(--edge); }
+body.dragging .board { align-items: stretch; }
+body.dragging .board .lane { min-height: 220px; outline: 2px dashed transparent; outline-offset: -2px; transition: outline-color .12s; }
+body.dragging .board .lane.over { outline-color: var(--accent); }
+body.dragging .roster li[data-agent], body.dragging .item.who[data-agent] { border-radius: 12px; outline: 2px dashed var(--line); outline-offset: 1px; }
+body.dragging .roster li[data-agent].over, body.dragging .item.who[data-agent].over { outline-color: var(--accent); background: var(--violet-soft); }
 .strip .meta { display: flex; flex-wrap: wrap; gap: 2px 10px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
 .st.approved, .st.merged, .st.ci-success { color: var(--ok); }
 .st.changes_requested, .st.ci-pending { color: var(--warn); }
@@ -421,13 +428,13 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 @keyframes beat { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.7); opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { aside, body.nav aside { transition: none; } button:active { transform: none; } }
 /* the plan review: what pauses for a person (red), what is worth a look (amber), what is covered (green) */
-.review { width: min(1052px, calc(96vw - 48px)); }
+#modal .review { width: min(1052px, calc(96vw - 48px)); }
 .rv-title:focus { outline: none; }
 .rv-title { margin: 2px 0 12px; font-size: 26px; }
 .rv-stats { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 .rv-stats span { background: var(--bg); border-radius: 999px; padding: 6px 14px; font-size: 14px; }
 .rv-summary { background: var(--bg); border-radius: var(--card); padding: 12px 14px; margin: 0 0 6px; line-height: 1.5; }
-.review h3 { margin: 20px 0 8px; }
+#modal .review h3 { margin: 20px 0 8px; }
 .flag { border-radius: 10px; padding: 6px 10px; margin: 3px 0; font-size: 13.5px; line-height: 1.4; }
 .flag.red { background: var(--red-soft); color: #8c1d18; }
 .flag.amber { background: var(--sun-soft); color: #6b4500; }
@@ -454,7 +461,7 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 .rv-tasks code { display: inline-block; background: var(--bg); border-radius: 6px; padding: 1px 6px; margin: 1px 0; font-size: 12px; }
 .rv-tasks details summary { cursor: pointer; color: var(--link); font-size: 12.5px; margin-top: 4px; }
 .rv-acts { position: sticky; bottom: -24px; background: var(--panel); display: flex; gap: 10px; padding: 14px 0 4px; margin-top: 16px; border-top: 1px solid var(--well); }
-@media (max-width: 700px) { .review { width: 100%; } .rv-tasks th:nth-child(2), .rv-tasks td:nth-child(2) { display: none; } }
+@media (max-width: 700px) { #modal .review { width: 100%; } .rv-tasks th:nth-child(2), .rv-tasks td:nth-child(2) { display: none; } }
 .rv-diff { background: var(--bg); border-radius: var(--card); padding: 10px 0; max-height: 360px; overflow: auto;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .rv-diff div { padding: 1px 14px; }
@@ -462,3 +469,113 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 .rv-diff .del { background: var(--red-soft); color: #8c1d18; text-decoration: line-through; text-decoration-color: rgba(140, 29, 24, .35); }
 .rv-diff .same { color: var(--muted); }
 .pill.dropped { background: var(--red-soft); color: #8c1d18; }
+
+/* ---- Agent Q: the helper in the corner. Her mood (data-mood) is what the board says. ---- */
+.q { position: fixed; right: 18px; bottom: 18px; z-index: 40; width: 92px; }
+.q-face { position: relative; display: block; width: 92px; height: 115px; min-height: 0; padding: 0; border: 0; border-radius: 46px 46px 24px 24px;
+  background: none; cursor: grab; touch-action: none; filter: drop-shadow(0 6px 14px rgba(40, 20, 120, .22)); }
+.q-face:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.q.q-held .q-face { cursor: grabbing; }
+.q-face svg { display: block; overflow: visible; }
+.q-backdrop { fill: url(#q-bg); }
+.q { --q-bg1: #fff6d6; --q-bg2: #ffe27a; }
+.q[data-mood="worried"] { --q-bg1: #fff0ee; --q-bg2: #ffc2ba; }
+.q[data-mood="resting"] { --q-bg1: #f4f1ff; --q-bg2: #d9d1ff; }
+.q-shade { fill: #8a4f2c; opacity: .22; }
+.q-shade.soft { opacity: .1; filter: blur(1.5px); }
+.q-noseshade { fill: #9a5a36; opacity: .18; }
+.q-collar { fill: #7b6af0; }
+.q-fold { fill: none; stroke: #2c1f86; stroke-width: 1.4; opacity: .5; stroke-linecap: round; }
+.q-earring { fill: #e8b93a; }
+.q-white { fill: #fbf6f1; }
+.q-pupil { fill: #0d0705; }
+.q-shine { fill: #fff; }
+.q-lid { fill: #c98a62; transform-box: fill-box; transform-origin: center top; transform: scaleY(0); }
+.q-lash { fill: none; stroke: #1a0f0b; stroke-width: 1.15; stroke-linecap: round; }
+.q-brow { fill: #2a1813; transform-box: fill-box; transition: transform .3s; }
+.q-brow.l { transform-origin: right center; }
+.q-brow.r { transform-origin: left center; }
+.q-nose { fill: none; stroke: #93532f; stroke-width: 1; stroke-linecap: round; opacity: .7; }
+.q-lip { fill: #b65a63; }
+.q-lip.up { fill: #9c4450; }
+.q-inside { fill: #5e1e28; }
+.q-teeth { fill: #fffaf5; }
+.q-lipline { fill: none; stroke: #a84b56; stroke-width: 1.8; stroke-linejoin: round; }
+.q-mouth { display: none; }
+.q-strand { fill: none; stroke: #5a382c; stroke-width: .9; stroke-linecap: round; opacity: .7; }
+.q-band { fill: none; stroke: #23222b; stroke-width: 2.6; stroke-linecap: round; }
+.q-cup { fill: #23222b; }
+.q-boom { fill: none; stroke: #23222b; stroke-width: 1.8; stroke-linecap: round; }
+.q-handskin { fill: #d39a71; stroke: #9a5a36; stroke-width: .7; stroke-linejoin: round; }
+.q-crease { fill: none; stroke: #9a5a36; stroke-width: .6; opacity: .6; }
+.q-sleeve { fill: none; stroke: #4a37cf; stroke-width: 15; stroke-linecap: round; }
+.q-gesture { display: none; }
+.q-palm { transform-box: view-box; transform-origin: 135px 133px; }
+.q-drop { fill: #8fd0ff; display: none; }
+.q-sparks { fill: #ffb800; display: none; }
+.q-z { font: 800 13px/1 var(--display); fill: var(--link); display: none; }
+.q-z.two { font-size: 16px; }
+.q-dot { position: absolute; top: 14px; right: 4px; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--panel); display: none; }
+/* happy: a smile; waving: something waits for you; cheering: something merged; worried: something is stuck */
+.q[data-mood="happy"] .q-mouth.smile, .q[data-mood="resting"] .q-mouth.rest,
+.q[data-mood="waving"] .q-mouth.open, .q[data-mood="cheering"] .q-mouth.open, .q[data-mood="worried"] .q-mouth.worry,
+.q[data-mood="waving"] .q-gesture.wave, .q[data-mood="cheering"] .q-gesture.cheer, .q[data-mood="worried"] .q-gesture.worry { display: inline; }
+.q[data-mood="waving"] .q-dot { display: block; background: var(--signal); }
+.q[data-mood="cheering"] .q-sparks { display: inline; }
+.q[data-mood="worried"] .q-brow.l { transform: translateY(-1.2px) rotate(-12deg); }
+.q[data-mood="worried"] .q-brow.r { transform: translateY(-1.2px) rotate(12deg); }
+.q[data-mood="worried"] .q-drop { display: inline; }
+.q[data-mood="worried"] .q-dot { display: block; background: var(--bad); }
+.q[data-mood="resting"] .q-lid { transform: scaleY(.85); }
+.q[data-mood="resting"] .q-z { display: inline; }
+/* while she speaks her mouth moves; muted, a small 🔇 sits on her */
+.q.q-talking .q-mouth { display: none; }
+.q.q-talking .q-mouth.open { display: inline; transform-box: fill-box; transform-origin: center top; }
+.q.q-muted .q-face::after { content: "🔇"; position: absolute; left: 2px; bottom: 6px; font-size: 14px; background: var(--panel); border-radius: 999px; padding: 1px 4px; }
+.q-chat .q-mute { font-size: 17px; padding: 0 4px; }
+.q-mic { flex: none; padding: 0 12px; }
+.q-mic.on { background: var(--bad); border-color: var(--bad); color: #fff; }
+/* what she says: a bubble beside her, and the chat when she is tapped */
+.q-line { position: absolute; bottom: 100%; right: 0; width: max-content; max-width: min(300px, 80vw); margin: 0 0 8px; padding: 10px 14px;
+  background: var(--panel); border-radius: 18px 18px 4px 18px; box-shadow: 0 8px 28px rgba(40, 20, 120, .18); font-size: 14px; font-weight: 600; cursor: pointer; }
+.q[data-mood="worried"] .q-line { background: #fff1ef; color: #7a1610; }
+.q-chat { position: absolute; bottom: 100%; right: 0; margin-bottom: 10px; width: min(360px, calc(100vw - 24px)); display: flex; flex-direction: column;
+  max-height: min(520px, 70vh); background: var(--panel); border-radius: var(--tile); box-shadow: 0 16px 48px rgba(40, 20, 120, .24); overflow: hidden; }
+.q-chat[hidden], .q-line[hidden] { display: none; }
+.q.q-below .q-chat, .q.q-below .q-line { bottom: auto; top: 100%; margin: 10px 0 0; }
+.q.q-below .q-line { border-radius: 18px 4px 18px 18px; }
+.q.q-left .q-chat, .q.q-left .q-line { right: auto; left: 0; }
+.q-chat header { display: flex; align-items: baseline; gap: 8px; padding: 14px 16px 10px; background: var(--sun-soft); }
+.q-chat header b { font: 800 17px/1.2 var(--display); }
+.q-chat header .sub { margin-right: auto; }
+.q-log { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-height: 120px; }
+.q-msg { margin: 0; padding: 8px 12px; border-radius: 16px; white-space: pre-line; font-size: 14px; line-height: 1.45; max-width: 88%; }
+.q-msg.from-q { background: var(--well); align-self: flex-start; border-bottom-left-radius: 4px; }
+.q-msg.from-me { background: var(--text); color: var(--on-accent); align-self: flex-end; border-bottom-right-radius: 4px; }
+.q-chips { display: flex; gap: 6px; overflow-x: auto; padding: 0 14px 8px; }
+.q-chips button { flex: none; min-height: 0; padding: 4px 10px; font-size: 12.5px; border-width: 1px; }
+.q-chat form { display: flex; gap: 6px; padding: 10px 14px 14px; border-top: 1px solid var(--line); }
+.q-chat form button { flex: none; padding: 0 14px; }
+@media (max-width: 860px) { .q { bottom: 86px; right: 10px; } }      /* above the dock */
+@media (prefers-reduced-motion: no-preference) {
+  .q-body { animation: q-breathe 3.6s ease-in-out infinite; }
+  .q[data-mood]:not([data-mood="resting"]) .q-lid { animation: q-blink 5.2s infinite; }
+  .q[data-mood="waving"] .q-palm { animation: q-wave 1.2s ease-in-out infinite; }
+  .q[data-mood="cheering"] .q-face svg { animation: q-hop .9s ease-in-out 3; }
+  .q[data-mood="cheering"] .q-sparks { animation: q-twinkle 1.2s ease-in-out infinite; }
+  .q[data-mood="worried"] .q-drop { animation: q-sweat 2.4s ease-in infinite; }
+  .q[data-mood="worried"] .q-dot { animation: q-pulse 1.6s ease-out infinite; }
+  .q[data-mood="resting"] .q-z { animation: q-float 2.6s ease-in-out infinite; }
+  .q[data-mood="resting"] .q-z.two { animation-delay: 1.3s; }
+  .q.q-talking .q-mouth.open { animation: q-talk .22s ease-in-out infinite alternate; }
+  .q-mic.on { animation: q-pulse 1.4s ease-out infinite; }
+}
+@keyframes q-talk { from { transform: scaleY(.35); } to { transform: scaleY(1); } }
+@keyframes q-breathe { 50% { transform: translateY(-1.2px); } }
+@keyframes q-blink { 0%, 94%, 100% { transform: scaleY(0); } 97% { transform: scaleY(1); } }
+@keyframes q-wave { 0%, 100% { transform: rotate(-10deg); } 50% { transform: rotate(14deg); } }
+@keyframes q-hop { 50% { transform: translateY(-8px); } }
+@keyframes q-twinkle { 50% { opacity: .35; } }
+@keyframes q-sweat { 0% { transform: translateY(-2px); opacity: 0; } 30% { opacity: 1; } 100% { transform: translateY(6px); opacity: 0; } }
+@keyframes q-pulse { 0% { box-shadow: 0 0 0 0 rgba(179, 38, 30, .5); } 100% { box-shadow: 0 0 0 10px rgba(179, 38, 30, 0); } }
+@keyframes q-float { 0% { transform: translateY(2px); opacity: 0; } 40% { opacity: 1; } 100% { transform: translateY(-6px); opacity: 0; } }

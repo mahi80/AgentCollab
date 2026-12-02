@@ -561,7 +561,8 @@ def test_the_team_on_the_work_tab(machine, admin, hub):
     page = c.get("/ui/panel/work?room=shop").text
     card = page.split('<article class="card team">')[1].split("</article>")[0]
     assert "2 backend, 1 qa" in card and "asked for by shop-architect: APIs side by side, then tests" in card
-    assert '<li class="idle"><span class="avwrap">' in card and '<span class="dot online"></span></span>' in card
+    assert re.search(r'<li class="idle" data-agent="[\w-]+"><span class="avwrap">', card)
+    assert '<span class="dot online"></span></span>' in card
     assert '<span class="av t-green sm" aria-hidden="true">⚙️</span>' in card and "backend, qwen on laptop" in card
     assert "🤖 hub</span>" in card and "🔔 The team needs more agents than may run" in card
     assert f"#{orphan['id']} Threat model" in card and "nobody on the team can take it" in card
@@ -571,7 +572,7 @@ def test_the_team_on_the_work_tab(machine, admin, hub):
     r = c.post(f"/ui/approval/{ask}/decide?approve=1&room=shop&back=work", headers=HX)
     assert "🤖 The hub runs up to 4 at once" in r.text and "The team needs more agents" not in r.text
     side = c.get("/ui/sidebar?room=shop").text
-    row = side.split("shop-backend-2")[1].split('class="item who"')[0]
+    row = side.split("<b>shop-backend-2</b>")[1].split('class="item who"')[0]
     assert "🤖 run by the hub" in row and "/ui/fleet/" not in row                # the hub starts it, not a button
     assert "👥 Team" not in c.get("/").text                                       # nothing waits for the person now
 
@@ -580,7 +581,8 @@ def test_the_team_on_the_work_tab(machine, admin, hub):
         {"agent": "shop-backend", "workspace": "", "command": "worker", "state": "cannot run", "restarts": 0,
          "error": "`qwen` is not on this machine's PATH"}], [], accept=16)
     card = c.get("/ui/panel/work?room=shop").text.split('<article class="card team">')[1]
-    assert '<li class="cannot-run"><span class="avwrap">' in card and '<span class="dot bad"></span></span>' in card
+    assert re.search(r'<li class="cannot-run" data-agent="[\w-]+"><span class="avwrap">', card)
+    assert '<span class="dot bad"></span></span>' in card
     assert "⚠️ cannot run: `qwen` is not on this machine&#39;s PATH" in card
     assert "⚠️ shop-backend cannot run on laptop: `qwen` is not on this machine&#39;s PATH" in card
 
