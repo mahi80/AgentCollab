@@ -9,7 +9,6 @@
     <button type="button" data-go="side-agents" aria-controls="sidebar" aria-expanded="false" onclick="go(this.dataset.go)"><span aria-hidden="true">🤖</span>Agents</button>
     <button type="button" data-go="side-you" aria-controls="sidebar" aria-expanded="false" onclick="go(this.dataset.go)"><span aria-hidden="true">🙂</span>You</button></nav>
 </div>
-{% include "agentq.html" %}
 <dialog id="modal"><div id="modal-body"></div>
   <div class="row"><button onclick="document.getElementById('modal').close()">Close</button></div></dialog>
 <script>
@@ -79,6 +78,37 @@ function waitingCount() {
   if (ask) ask.classList.toggle("hidden", !(can && Notification.permission === "default"));
 }
 window.addEventListener("load", waitingCount);
+// One role's cards: the tree's "Backend's tasks" opens the board at #role=backend. The filter is the page's,
+// so it holds when the board is drawn again, and Show all (or another link) clears it.
+const roleFilter = () => {
+  const m = location.hash.match(/^#role=([\w-]+)/), role = m ? decodeURIComponent(m[1]) : "";
+  document.body.dataset.role = role;
+  document.querySelectorAll(".rolebar").forEach((bar) => {
+    bar.hidden = !role;
+    const name = bar.querySelector(".rolename"); if (name) name.textContent = role;
+  });
+  document.querySelectorAll(".board .strip[data-roles]").forEach((c) => { c.hidden = !!role && !c.dataset.roles.split(" ").includes(role); });
+};
+addEventListener("hashchange", roleFilter);
+addEventListener("load", roleFilter);
+document.body.addEventListener("htmx:afterSettle", roleFilter);
+document.addEventListener("click", (e) => {
+  if (e.target.closest && e.target.closest(".rolebar .showall")) { e.preventDefault(); history.replaceState(null, "", location.pathname + location.search); roleFilter(); }
+});
+// The tree on the left: what you opened stays open when it is drawn again, and next time you come.
+const openKeys = () => { try { return JSON.parse(localStorage.getItem("agentcollab.tree") || "{}"); } catch (e) { return {}; } };
+const keepOpen = () => {
+  const seen = openKeys();
+  document.querySelectorAll("#sidebar details[data-key]").forEach((d) => { if (d.dataset.key in seen) d.open = seen[d.dataset.key]; });
+};
+document.addEventListener("toggle", (e) => {
+  const d = e.target;
+  if (!d.matches || !d.matches("#sidebar details[data-key]")) return;
+  const seen = openKeys(); seen[d.dataset.key] = d.open;
+  try { localStorage.setItem("agentcollab.tree", JSON.stringify(seen)); } catch (err) { /* private window: not kept */ }
+}, true);
+addEventListener("load", keepOpen);
+document.body.addEventListener("htmx:afterSettle", (e) => { if (((e.detail || {}).target || {}).id === "sidebar") keepOpen(); });
 // The board: drag a card to another column, onto an agent under Team, or up and down To do to set the order agents
 // take it in. The hub decides; the board is drawn again from what it says, so a move it refuses snaps back.
 let dragged = null;
@@ -126,4 +156,5 @@ document.addEventListener("dragend", () => {
 });
 document.body.addEventListener("htmx:sseBeforeMessage", () => setTimeout(bottom, 30));
 window.addEventListener("load", bottom);
-</script>{% endblock %}
+</script>
+{% include "agentq.html" %}{% endblock %}

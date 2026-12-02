@@ -28,6 +28,7 @@ from jinja2 import Environment, FileSystemLoader, pass_context
 from markupsafe import Markup, escape
 
 from . import agentq
+from . import tree as treeview
 from .people import ACCESS, TRUSTED, decides, is_admin, may_run, who_decides
 from .policy import merged_policy, over_budget, parse_diff
 from .signin import CALLBACK, NotListed, SignInError
@@ -36,12 +37,15 @@ COOKIE = "ac_token"
 SIGNIN_COOKIE = "ac_signin"     # what a sign-in remembers while the browser is away at Google
 # hub event type -> tabs whose content it changes
 TAB_EVENTS = {
-    "task": ("work", "tasks", "changes", "progress", "twin"), "approval": ("work", "approvals", "progress"),
-    "artifact": ("docs", "changes", "approvals", "twin"), "diff": ("changes",), "agent": ("live", "work"),
-    "locks": ("locks",), "audit": ("audit",), "deploy": ("progress",), "workspace": ("work", "progress", "twin"),
+    "task": ("overview", "work", "tasks", "changes", "progress", "twin"),
+    "approval": ("overview", "work", "approvals", "progress"),
+    "artifact": ("docs", "changes", "approvals", "twin"), "diff": ("changes",),
+    "agent": ("live", "work", "overview"), "locks": ("locks",), "audit": ("audit",), "deploy": ("progress",),
+    "workspace": ("overview", "work", "progress", "twin"),
 }
 HOME_EVENTS = ("task", "approval", "room", "workspace", "message")     # what changes a card on the front page
-TABS = ["work", "chat", "changes", "docs", "progress", "tasks", "approvals", "twin", "live", "locks", "audit"]
+TABS = ["overview", "work", "chat", "changes", "docs", "progress", "tasks", "approvals", "twin", "live", "locks",
+        "audit"]
 # The board: its columns, which column a task's status puts it in, and how many tasks a column shows.
 BOARD = (("todo", "To do"), ("doing", "In progress"), ("review", "In review"), ("blocked", "Blocked"),
          ("done", "Done"))
@@ -322,8 +326,12 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             f = fleet_of.get(a["name"])
             a["can_start"] = bool(mine) and may_run(me, a)
             a["can_stop"] = bool(f) and (may_run(me, a) or me["decides"] or owner_of.get(f["machine"]) == me["name"])
+        from .sdlc import STAGES
+        tree = treeview.build(store.list_rooms(), store.list_workspaces(), store.list_tasks(), agents, waiting(me),
+                              {st["key"]: st["title"] for st in STAGES})
         return {"fleet_of": fleet_of, "side_error": side_error, "machines_online": mine, "agents": agents,
-                "people": {p["name"]: p for p in store.people()}, "faces": faces(everyone)}
+                "people": {p["name"]: p for p in store.people()}, "faces": faces(everyone),
+                "tree": tree, "faces_of": FACES}
 
     def side(me: dict, room: str, side_error: str | None = None) -> HTMLResponse:
         return HTMLResponse(render("sidebar.html", me=me, room=room, rooms=store.list_rooms(),
@@ -367,6 +375,10 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
     async def work_ctx(request: Request, me: dict, room: str, ws: str | None) -> dict:
         tasks = store.list_tasks(room=room)
         by_id = {t["id"]: t for t in tasks}
+        role_by = {a["name"]: treeview.role_of(a) for a in store.list_agents() if a["kind"] == "agent"}
+        for t in tasks:     # which roles a card is for: the board shows one role's cards when the tree asks
+            t["roles"] = ["architect"] if t["kind"] == "plan" else treeview.roles_of_task(
+                t, role_by.get(t.get("claimed_by") or "") or role_by.get(t.get("assignee") or ""))
         for t in tasks:     # an open task that waits for another one says so on its strip
             t["after"] = [d for d in t["depends_on"] if t["status"] == "open"
                           and (by_id.get(d) or store.get_task(d) or {}).get("status") not in ("done", "merged")]
@@ -390,14 +402,37 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                 "stage": (await api(request, "GET", f"/api/workspaces/{ws}/stage"))[1] if ws else None,
                 "team": (await api(request, "GET", f"/api/workspaces/{ws}/team"))[1] if ws else None}
 
+    async def overview_ctx(request: Request, me: dict, room: str, ws: str | None) -> dict:
+        """A project at a glance, for whoever runs it: its stage and gate, how far it is, what waits for you,
+        what is stuck, each role's work, the last merges and what it has cost."""
+        if not ws:
+            raise HTTPException(404, "the overview is a project's: this room is not one")
+        from .sdlc import STAGES
+        tasks = store.list_tasks(room=room)
+        members = [a for a in store.list_agents() if a["kind"] == "agent" and ws in (a.get("workspaces") or [])]
+        needs = waiting(me, room)
+        p = treeview.project(store.require_room(room), store.require_workspace(ws), tasks, members, len(needs),
+                             {st["key"]: st["title"] for st in STAGES})
+        work = [t for t in tasks if t["kind"] != "review"]
+        merged = sorted((t for t in work if t["status"] in ("done", "merged")), key=lambda t: -t["updated_at"])
+        stuck = [t for t in work if t["status"] in treeview.STUCK
+                 or (t.get("ci_status") == "failure" and t["status"] not in treeview.FINISHED)]
+        plans = [t for t in tasks if t["kind"] == "plan"]
+        return {"p": p, "needs": needs, "stuck": stuck, "merged": merged[:5], "plan": plans[-1] if plans else None,
+                "stage": (await api(request, "GET", f"/api/workspaces/{ws}/stage"))[1],
+                "tokens": store.token_report(ws), "faces_of": FACES}
+
     async def panel_ctx(request: Request, me: dict, tab: str, room: str, error: str | None = None) -> dict:
         ws = room_ws(room)
         pending = waiting(me)       # what this person may answer: the numbers beside Work and Approvals
         everyone = store.list_agents()
-        ctx: dict = {"me": me, "tab": tab, "tabs": TABS, "room": room, "error": error, "agents": everyone,
+        ctx: dict = {"me": me, "tab": tab, "tabs": TABS if ws else TABS[1:], "room": room, "error": error,
+                     "agents": everyone,
                      "pending": len(pending), "here": sum(1 for a in pending if a["room"] == room), "ws": ws,
                      "faces": faces(everyone), "rail": rail(ws)}
-        if tab == "work":
+        if tab == "overview":
+            ctx.update(await overview_ctx(request, me, room, ws))
+        elif tab == "work":
             ctx.update(await work_ctx(request, me, room, ws))
         elif tab == "chat":
             ctx.update(room_obj=store.require_room(room), messages=store.list_messages(room, limit=200),
@@ -626,6 +661,10 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         me = need(request)
         return HTMLResponse(render("modal_task.html", t=store.require_task(tid), me=me, room=room, back=back))
 
+    def why_stuck(t: dict) -> str:
+        lines = (t.get("result") or "").strip().splitlines()
+        return lines[-1][:160] if lines else t["status"]
+
     def q_look(me: dict, room: str) -> dict:
         """What Agent Q sees: the room's tasks when a room is open, else every room's; what waits for this person."""
         room = room if room and store.get_room(room) else ""
@@ -636,8 +675,12 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
     async def q_mood(request: Request, room: str = ""):
         """Agent Q's mood and the one line beside her, for the corner of every page."""
         s = q_look(need(request), room)
+        oldest = min(s["waiting"], key=lambda a: a["created_at"], default=None)     # what has waited longest
         return JSONResponse({"mood": s["mood"], "line": agentq.headline(s), "waiting": len(s["waiting"]),
-                             "stuck": len(s["stuck"]) + len(s["red"])})
+                             "stuck": len(s["stuck"]) + len(s["red"]),
+                             "oldest": {"id": oldest["id"], "action": oldest["action"], "room": oldest["room"],
+                                        "minutes": int((time.time() - oldest["created_at"]) // 60)} if oldest else None,
+                             "blocked": {str(t["id"]): why_stuck(t) for t in s["stuck"]}})
 
     @app.get("/ui/q/ask", include_in_schema=False)
     async def q_ask(request: Request, text: str = "", room: str = ""):

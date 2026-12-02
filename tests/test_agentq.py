@@ -61,3 +61,22 @@ def test_she_reads_only_the_room_she_is_in(hub, admin):
 def httpx_status(hub):
     import httpx
     return httpx.get(f"{hub}/ui/q").status_code
+
+
+def test_she_knows_what_has_waited_longest_and_why_a_task_is_stuck(hub, admin, agent):
+    qwen = agent("qwen", "qwen-code", ["code"])
+    admin.create_workspace("shop", "mahi80/shop")
+    t = admin.create_task("shop", "Cart API")["id"]
+    qwen.claim(task_id=t)
+    qwen.complete(t, "tried twice\nCredit balance is too low", "blocked")
+    qwen.request_approval("shop", "Merge PR #9")
+    s = signed_in(hub).get("/ui/q?room=shop").json()
+    assert s["oldest"]["action"] == "Merge PR #9" and s["oldest"]["room"] == "shop" and s["oldest"]["minutes"] == 0
+    assert s["blocked"] == {str(t): "Credit balance is too low"} and s["mood"] == "worried"
+
+
+def test_her_suggestions_stay_in_the_browser_and_can_be_turned_off(hub, admin):
+    page = signed_in(hub).get("/?room=general").text
+    assert 'id="q-nudge"' in page and 'id="q-hush"' in page and 'store.get("agentq.hush")' in page
+    assert "nothing about your clicks" in page and "180000" in page          # one suggestion every three minutes
+    assert page.index('<dialog id="modal">') < page.index('id="q-nudge"')     # her script finds the dialog

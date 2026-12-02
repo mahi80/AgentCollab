@@ -60,6 +60,10 @@ EDIT_FLAGS: dict[str, tuple[list[str], tuple[str, ...]]] = {
 }
 
 
+def _text(x: str | bytes) -> str:
+    return x.decode("utf-8", "replace") if isinstance(x, bytes) else x
+
+
 def edit_flags(command: list[str]) -> list[str]:
     """The flags that let this command's CLI edit files unattended. None for a program the worker does not know,
     and none when the command already says how far the CLI may go."""
@@ -322,14 +326,19 @@ class Worker:
         try:
             # argv is the operator-configured agent CLI; the prompt is one argument (no shell)
             # an agent's output is for reading: a byte that is not UTF-8 shows as U+FFFD, it does not stop the task
+            # stdin is empty: a CLI that reads its input when it has no terminal must not wait for typing nobody does
             p = subprocess.run(argv, cwd=cwd or self.cwd, env=env, capture_output=True, encoding="utf-8",  # noqa: S603 # nosec B603
-                               creationflags=NO_WINDOW, errors="replace", timeout=self.timeout, check=False)
+                               creationflags=NO_WINDOW, errors="replace", timeout=self.timeout, check=False,
+                               stdin=subprocess.DEVNULL)
         except FileNotFoundError:
             return 127, f"command not found: {argv[0]}"
         except OSError as e:   # there, but not something this machine starts: no permission, not a program
             return 126, f"could not start {argv[0]}: {e.strerror or e}"
-        except subprocess.TimeoutExpired:
-            return 124, f"timed out after {self.timeout:.0f}s"
+        except subprocess.TimeoutExpired as e:      # what it printed before it was stopped says where it hung
+            said = "\n".join(_text(x) for x in (e.stdout, e.stderr) if x).strip()
+            tail = "\n".join(said.splitlines()[-15:])[-1500:]
+            return 124, f"timed out after {self.timeout:.0f}s" + (
+                f"; its last output:\n{tail}" if tail else "; it printed nothing (waiting for a sign-in or a prompt?)")
         out = (p.stdout or "").strip()
         if p.returncode != 0:
             out = (out + "\n" + (p.stderr or "").strip()).strip()

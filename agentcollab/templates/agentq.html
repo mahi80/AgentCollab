@@ -1,7 +1,8 @@
 <div id="q" class="q" data-mood="resting">
   <p class="q-line" id="q-line" hidden></p>
+  <div class="q-nudge" id="q-nudge" role="status" hidden><p></p><div class="q-acts"></div></div>
   <section class="q-chat" id="q-chat" hidden aria-label="Agent Q">
-    <header><b>Agent Q</b><span class="sub" id="q-sub">keeps an eye on the board</span><button type="button" class="quiet q-mute" id="q-mute" aria-pressed="false" aria-label="Mute Agent Q's voice" title="Voice on: tap to mute">🔊</button><button type="button" class="quiet" id="q-close" aria-label="Close Agent Q">✕</button></header>
+    <header><b>Agent Q</b><span class="sub" id="q-sub">keeps an eye on the board</span><button type="button" class="quiet q-mute" id="q-hush" aria-pressed="false" aria-label="Stop Agent Q's suggestions" title="Suggestions on: tap to stop them">💡</button><button type="button" class="quiet q-mute" id="q-mute" aria-pressed="false" aria-label="Mute Agent Q's voice" title="Voice on: tap to mute">🔊</button><button type="button" class="quiet" id="q-close" aria-label="Close Agent Q">✕</button></header>
     <div class="q-log" id="q-log" aria-live="polite"></div>
     <div class="q-chips">{% for ask in ["What's going on?", "What's stuck?", "What needs me?", "Who's working?", "How's the plan?"] %}<button type="button" data-ask="{{ ask }}">{{ ask }}</button>{% endfor %}</div>
     <form id="q-form" autocomplete="off"><input id="q-text" name="text" maxlength="500" placeholder="Ask Q, or type #12" aria-label="Ask Agent Q"><button type="button" class="q-mic" id="q-mic" aria-pressed="false" aria-label="Talk to Agent Q" title="Tap and speak" hidden>🎤</button><button class="primary" aria-label="Send">➤</button></form>
@@ -122,12 +123,14 @@
   // Browsers let a page speak only after the person has touched it: until then she stays quiet.
   ["pointerdown", "keydown"].forEach((e) => addEventListener(e, () => { woke = true; }, { once: true, capture: true }));
   let lastLine = "", hideLine = 0, lastMood = "";
-  const mood = (m) => { if (m) q.dataset.mood = m; };
+  const asking = () => !document.getElementById("q-nudge").hidden;
+  const mood = (m) => { if (m) q.dataset.mood = asking() && m !== "worried" ? "waving" : m; };   // she asks: she waves
   async function look() {
     try {
       const r = await fetch("/ui/q?room=" + encodeURIComponent(room()), { credentials: "same-origin" });
       if (!r.ok) return;
       const s = await r.json();
+      seen = s; if (typeof longWait === "function") longWait();
       if (lastMood && s.mood !== lastMood && (s.mood === "worried" || s.mood === "waving") && s.line !== lastLine) speak(s.line);
       lastMood = s.mood;
       mood(s.mood);
@@ -223,6 +226,109 @@
     store.set("agentq.at", at.join(",")); aim();
   });
   addEventListener("resize", () => { const b = face.getBoundingClientRect(); put(b.left, b.top); aim(); });
+  // ---- When you seem unsure, she asks. Everything she notices stays in this browser tab: nothing about your clicks
+  // goes to the hub. At most one suggestion every three minutes, and 💡 turns them off (remembered).
+  const modal = document.getElementById("modal");
+  const nudgeBox = document.getElementById("q-nudge"), hushBtn = document.getElementById("q-hush");
+  let hushed = store.get("agentq.hush") === "1", lastNudge = 0, seen = null, activeAt = Date.now();
+  const showHush = () => {
+    hushBtn.textContent = hushed ? "💤" : "💡"; hushBtn.setAttribute("aria-pressed", hushed);
+    hushBtn.title = hushed ? "Suggestions off: tap to turn them on" : "Suggestions on: tap to stop them";
+    hushBtn.setAttribute("aria-label", hushed ? "Turn Agent Q's suggestions on" : "Stop Agent Q's suggestions");
+  };
+  hushBtn.addEventListener("click", () => { hushed = !hushed; store.set("agentq.hush", hushed ? "1" : "0"); showHush(); if (hushed) nudgeBox.hidden = true; });
+  showHush();
+  const once = new Set();                    // the same suggestion is not made twice in a page's life
+  function nudge(key, words, acts, force) {
+    if (hushed || once.has(key) || (!force && Date.now() - lastNudge < 180000) || !chat.hidden) return false;
+    once.add(key); lastNudge = Date.now();
+    nudgeBox.querySelector("p").textContent = words;
+    const box = nudgeBox.querySelector(".q-acts"); box.replaceChildren();
+    for (const [label, run] of [...acts, ["Not now", () => {}]]) {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = label;
+      b.addEventListener("click", () => { nudgeBox.hidden = true; run(); });
+      box.appendChild(b);
+    }
+    line.hidden = true; nudgeBox.hidden = false; aim(); mood("waving"); speak(words);
+    return true;
+  }
+  const askQ = (words) => { open(true); ask(words); };
+  // Remind me later: kept in this browser, so it comes back after a reload too.
+  const remind = (words, url, mins) => {
+    const due = Date.now() + mins * 60000;
+    store.set("agentq.remind", JSON.stringify({ due, words, url }));
+    say("q", "Okay, I'll remind you in " + mins + " minutes.");
+  };
+  setInterval(() => {
+    let r = null; try { r = JSON.parse(store.get("agentq.remind") || "null"); } catch (e) { r = null; }
+    if (r && Date.now() >= r.due) {
+      store.set("agentq.remind", "null");
+      nudge("remind" + r.due, "Reminder: " + r.words, [["Open it", () => { location.href = r.url; }]], true);
+    }
+  }, 30000);
+  ["pointermove", "keydown", "scroll"].forEach((e) => addEventListener(e, () => { activeAt = Date.now(); }, { passive: true }));
+  // 1. A plan or change review open a long time, or opened again without a decision.
+  let reviewTimer = 0;
+  const reviews = () => { try { return JSON.parse(sessionStorage.getItem("agentq.reviews") || "{}"); } catch (e) { return {}; } };
+  document.body.addEventListener("htmx:afterSettle", (e) => {
+    const d = e.detail || {}, url = (d.requestConfig || {}).path || "", m = url.match(/\/ui\/modal\/plan-review\/(\d+)/);
+    if (!m) return;
+    const r = reviews(); r[m[1]] = (r[m[1]] || 0) + 1;
+    try { sessionStorage.setItem("agentq.reviews", JSON.stringify(r)); } catch (err) { /* not kept */ }
+    const red = document.querySelectorAll("#modal-body .flag.red").length, amber = document.querySelectorAll("#modal-body .flag.amber").length;
+    const what = red ? red + " red item" + (red > 1 ? "s" : "") : amber ? amber + " to look at" : "nothing flagged";
+    clearTimeout(reviewTimer);
+    const offer = (words) => nudge("review" + m[1] + "-" + r[m[1]], words, [
+      ...(red || amber ? [["Show me what's flagged", () => { const f = document.querySelector("#modal-body .flag.red, #modal-body .flag.amber"); if (f) f.scrollIntoView({ block: "center" }); }]] : []),
+      ["Remind me in 30 min", () => remind("the review is still waiting for your decision.", location.href, 30)]], true);
+    if (r[m[1]] >= 2) offer("Back on this one? It has " + what + ". Want me to point at it, or come back to it later?");
+    else reviewTimer = setTimeout(() => { if (modal.open) offer("Taking a while on this review? It has " + what + "."); }, 90000);
+  });
+  // 2. An approval closed without a decision.
+  let decided = false;
+  document.body.addEventListener("htmx:beforeRequest", (e) => { if (/\/decide\b/.test(((e.detail || {}).requestConfig || {}).path || "")) decided = true; });
+  modal.addEventListener("close", () => {
+    clearTimeout(reviewTimer);
+    const asked = !!modal.querySelector("[hx-post*='/decide']");
+    if (asked && !decided) nudge("closed" + Math.floor(Date.now() / 600000), "Not sure yet? I can remind you about it, or tell you what else is waiting.",
+      [["Remind me in 30 min", () => remind("an approval is still waiting for you.", location.href, 30)], ["What's waiting?", () => askQ("what needs me?")]]);
+    decided = false;
+  });
+  // 3. Moves the board refused, or a task that keeps being sent back.
+  const moves = {};
+  let refused = 0;
+  document.body.addEventListener("htmx:afterRequest", (e) => {
+    const d = e.detail || {}, path = (d.requestConfig || {}).path || "", m = path.match(/\/ui\/task\/(\d+)\/(move|reopen|pause|resume)/);
+    if (!m) return;
+    const tid = m[1], body = (d.xhr && d.xhr.responseText) || "";
+    if (body.includes("stays where it is")) {
+      refused += 1;
+      if (refused >= 2) nudge("refused" + tid, "Trying to get #" + tid + " moving? Drop it on an agent to hand it over, or I can tell you what's holding it.",
+        [["What's holding #" + tid + "?", () => askQ("#" + tid)]]);
+      return;
+    }
+    const now = Date.now(); moves[tid] = (moves[tid] || []).filter((t) => now - t < 600000).concat(now);
+    if (moves[tid].length >= 2) nudge("again" + tid, "#" + tid + " keeps going back and forth. Want its last error and who had it?",
+      [["Tell me about #" + tid, () => askQ("#" + tid)]]);
+  });
+  // 4. Lingering over a stuck card.
+  const hovers = {};
+  document.addEventListener("pointerover", (e) => {
+    const card = e.target.closest && e.target.closest(".board .lane.blocked .strip[data-id]");
+    if (!card || !seen) return;
+    const tid = card.dataset.id, now = Date.now();
+    hovers[tid] = (hovers[tid] || []).filter((t) => now - t < 60000).concat(now);
+    const why = seen.blocked && seen.blocked[tid];
+    if (hovers[tid].length >= 3 && why) nudge("hover" + tid, "#" + tid + " is stuck: " + why + ".", [["What can I do?", () => askQ("#" + tid)]]);
+  });
+  // 5. Something has waited long for you while you work on other things.
+  const longWait = () => {
+    const o = seen && seen.oldest;
+    if (!o || o.minutes < 15 || Date.now() - activeAt > 120000) return;
+    nudge("wait" + o.id, "“" + o.action + "” has waited " + o.minutes + " minutes for you.",
+      [["Open it", () => { location.href = "/?room=" + encodeURIComponent(o.room) + "&tab=work"; }],
+       ["Remind me in 30 min", () => remind("“" + o.action + "” is still waiting.", "/?room=" + encodeURIComponent(o.room) + "&tab=work", 30)]]);
+  };
   look();
   setInterval(() => { if (!document.hidden) look(); }, 20000);
   let soon = 0;

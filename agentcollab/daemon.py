@@ -87,7 +87,8 @@ class Daemon:
     def start(self, r: Running, want: dict) -> None:
         if r.agent not in self.tokens:          # its own token for this machine: nobody else holds it
             self.tokens[r.agent] = self.client.machine_agent_token(self.name, r.agent)
-        env = {**os.environ, "AGENTCOLLAB_URL": self.client.url, "AGENTCOLLAB_TOKEN": self.tokens[r.agent]}
+        env = {**os.environ, "AGENTCOLLAB_URL": self.client.url, "AGENTCOLLAB_TOKEN": self.tokens[r.agent],
+               "PYTHONUNBUFFERED": "1"}     # its log is a file: written line by line, readable while it runs
         r.proc = self.spawn(self.argv(want, r.workspace, r.command), env, self.log_path(r))
         r.since, r.state = self.clock(), "running"
         what = "" if r.command == "worker" else " as supervisor"

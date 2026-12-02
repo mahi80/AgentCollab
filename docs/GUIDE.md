@@ -283,6 +283,7 @@ Run here end to end with three daemons as three people's laptops (a lead's and t
 ![A room's Work tab: what needs a response on sun yellow, then the board with one tinted lane per state](media/ui-work.png)
 
 - A room opens on Work when it has tasks or something waiting, otherwise on Chat.
+- **The left-hand side is a tree.** Each project, closed, says its stage, how much is done, 🔔 what waits for you and ⛔ what is stuck. Open, it has **👑 Overview** (the stage and its gate, progress, what waits for you, what is stuck, the team by role, the last merges and what it has cost), the **Board**, and its **roles** (Architect, Backend, ML, Frontend, DevOps…), each with one line on what it is doing and the agents in it, each with the task it is on. *Backend's tasks* opens the board showing only that role's cards. Rooms that are no project, agents on no project and people come after, folded. What you open stays open.
 - A card on the board opens its task: the detail, the progress log, the diff, pause and resume.
 - **Drag a card** (with a mouse; on a phone the buttons in the task do the same):
 
@@ -297,6 +298,19 @@ Run here end to end with three daemons as three people's laptops (a lead's and t
 
   The hub decides every move with the same rules as the buttons: a lead or an admin may move any card, another person the cards of their own tasks and of tasks their agents hold.
 - **Agent Q**, in the corner of every page, keeps an eye on the board. She smiles while work moves, waves when something waits for you, cheers when something merges and looks worried when a task is stuck or CI is red, with a line beside her saying what. Tap her to ask: *what's going on? what's stuck? what needs me? who's working? how's the plan? #12*. In a room she answers about that room, on Home about every room. She reads what the hub knows, and no model is asked, so she costs no tokens. Drag her anywhere (or move her with the arrow keys); the place is kept in your browser.
+
+  **When you seem unsure, she asks.** She notices, in your browser only (nothing about your clicks reaches the hub), and offers a next step with buttons:
+
+  | She notices | She asks |
+  |---|---|
+  | A plan or change review open 90 seconds, or opened again without a decision | Whether to point at what is flagged red or amber, or remind you in 30 minutes |
+  | An approval closed without a decision | Whether to remind you, or to list what else waits |
+  | Two moves the board refused | What is holding the task, and that dropping it on an agent hands it over |
+  | A task sent back and forth twice in ten minutes | Whether you want its last error and who had it |
+  | Hovering over a stuck card | Why it is stuck, in one line |
+  | Something waiting 15 minutes for you while you work elsewhere | Whether to open it, or remind you later |
+
+  At most one suggestion every three minutes, each only once. **💡** in her chat turns suggestions off (💤), and your browser remembers it.
 
   She has a **voice**, the browser's own: she says her answers aloud, and says so when something turns bad or starts waiting for you. On Windows she uses an Indian English voice (Neerja or Heera) when the computer has one. **🔊/🔇** in her chat mutes her, and your browser remembers it. **🎤** lets you ask by speaking (Chrome and Edge, which send the audio to Google or Microsoft to turn it into text; elsewhere you type). A page may only speak after you have touched it, so she stays quiet until then.
 - A project's stages are in the head of its room, on every tab: the ones behind it, the one it is at, the ones ahead.

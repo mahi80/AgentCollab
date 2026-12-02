@@ -293,3 +293,18 @@ def test_every_program_an_agent_runs_is_started_hidden():
     for mod in (adapters, gitutil, runners, sandbox, worker):
         src = inspect.getsource(mod)
         assert src.count("subprocess.run(") == src.count("creationflags=NO_WINDOW"), mod.__name__
+
+
+def test_a_run_that_hangs_says_what_it_printed(tmp_path, agent):
+    """A CLI stopped at the time limit: its last lines, or that it printed nothing, are the task's note. And it is
+    given no input to wait for."""
+    import sys
+
+    from agentcollab.worker import Worker
+    w = Worker(agent("w", "custom", ["code"]), [sys.executable, "-c", "{prompt}"], cwd=str(tmp_path), timeout=2)
+    code, out = w._run_cli("import time; print('waiting for sign-in', flush=True); time.sleep(30)")
+    assert code == 124 and "its last output" in out and "waiting for sign-in" in out
+    code, out = w._run_cli("import sys; sys.stdin.read(); print('read it')")
+    assert code == 0 and "read it" in out                                   # no input to wait for: it goes on
+    code, out = w._run_cli("import time; time.sleep(30)")
+    assert code == 124 and "printed nothing" in out

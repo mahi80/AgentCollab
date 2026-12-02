@@ -1,0 +1,24 @@
+<section class="ov-tiles" aria-label="{{ ws }} at a glance">
+  <div class="ov-tile"><span class="sub">Stage</span><b>{{ p.stage|capitalize if p.stage else (plan and 'Build' or 'Not started') }}</b>
+    <span class="sub">{% if p.stage and stage and stage.blockers %}gate closed: {{ stage.blockers|length }} to go{% elif p.stage and stage and stage.next %}ready for {{ stage.next }}{% elif p.stage_title %}{{ p.stage_title }}{% elif plan %}plan {{ '✅ approved' if plan.status == 'done' else plan.status|replace('_', ' ') }}{% else %}no plan yet{% endif %}</span></div>
+  <div class="ov-tile"><span class="sub">Progress</span><b>{{ p.pct }}%</b><span class="bar" aria-hidden="true"><i style="width: {{ p.pct }}%"></i></span><span class="sub">{{ p.done }} of {{ p.total }} done · {{ p.working }} working</span></div>
+  <a class="ov-tile{{ ' wait' if needs else '' }}" href="/?room={{ room|urlencode }}&amp;tab=work"><span class="sub">Waiting for you</span><b>{{ needs|length }}</b><span class="sub">{{ needs[0].action|truncate(46) if needs else 'nothing right now' }}</span></a>
+  <div class="ov-tile{{ ' bad' if stuck else '' }}"><span class="sub">Stuck</span><b>{{ stuck|length }}</b><span class="sub">{{ ('#' ~ stuck[0].id ~ ' ' ~ stuck[0].title)|truncate(46) if stuck else 'nothing is stuck' }}</span></div>
+</section>
+{% if p.stage and stage and stage.blockers %}<article class="card"><header><b>🚦 Before the gate to {{ stage.next or 'the next stage' }}</b></header><ul class="todo">{% for b in stage.blockers[:6] %}<li>{{ b }}</li>{% endfor %}</ul></article>{% endif %}
+<h3>Team by role</h3>
+{% if p.roles %}<table class="ov-roles"><thead><tr><th scope="col">Role</th><th scope="col">Agents</th><th scope="col">Now</th><th scope="col" class="n">To do</th><th scope="col" class="n">Review</th><th scope="col" class="n">Stuck</th><th scope="col" class="n">Done</th></tr></thead><tbody>
+{% for g in p.roles %}<tr{% if g.stuck %} class="bad"{% endif %}><th scope="row"><a href="/?room={{ room|urlencode }}&amp;tab=work#role={{ g.role|urlencode }}"><span class="av sm {{ ('t-' ~ faces_of[g.role][1]) if g.role in faces_of else 't-plain' }}" aria-hidden="true">{{ faces_of[g.role][0] if g.role in faces_of else '🤖' }}</span> {{ g.title }}</a></th>
+  <td>{% for a in g.members %}<span class="who"><span class="dot {{ a.status }}"></span>{{ a.name }}</span>{% else %}<span class="sub">nobody yet</span>{% endfor %}</td>
+  <td>{{ g.line }}</td><td class="n">{{ g.todo|length }}</td><td class="n">{{ g.review|length }}</td><td class="n">{{ g.stuck|length or '' }}</td><td class="n">{{ g.done|length }}/{{ g.tasks }}</td></tr>{% endfor %}
+</tbody></table>{% else %}<p class="sub">No agents on this project yet. Add a team with + beside Agents, or approve a plan and the hub staffs it.</p>{% endif %}
+<section class="pair">
+  <div><h3>⛔ Stuck</h3>{% for t in stuck %}<button class="strip" hx-get="/ui/task/{{ t.id }}?room={{ room|urlencode }}" hx-target="#modal-body"><span class="top"><span class="no">#{{ t.id }}</span><span class="pill {{ t.status }}">{{ 'CI failed' if t.ci_status == 'failure' and t.status not in ('blocked', 'failed') else t.status }}</span></span><span class="t">{{ t.title }}</span>{% if t.result %}<span class="by">{{ t.result.strip().splitlines()[-1]|truncate(120) }}</span>{% endif %}</button>{% else %}<p class="sub">Nothing is stuck.</p>{% endfor %}</div>
+  <div><h3>🔔 Waiting for you</h3>{% for a in needs[:6] %}<p class="ov-need"><b>{{ a.word }}</b> {{ a.action }}{% if a.task_id %} <span class="sub">#{{ a.task_id }}</span>{% endif %}</p>{% else %}<p class="sub">Nothing waits for you.</p>{% endfor %}
+    {% if needs %}<a class="btn" href="/?room={{ room|urlencode }}&amp;tab=work">Answer on the board</a>{% endif %}</div>
+</section>
+<section class="pair">
+  <div><h3>✅ Last merged</h3>{% for t in merged %}<p class="ov-need">#{{ t.id }} {{ t.title }} <span class="sub">{{ t.updated_at|since }}</span></p>{% else %}<p class="sub">Nothing merged yet.</p>{% endfor %}</div>
+  <div><h3>🪙 Spend</h3><p class="ov-need"><b>{{ '{:,}'.format(tokens.total_tokens) }}</b> tokens{% if tokens.waste_pct %} · {{ tokens.waste_pct }}% on failed runs and rework{% endif %}{% if tokens.estimated %} <span class="sub">(some estimated)</span>{% endif %}</p>
+    <a class="btn" href="/?room={{ room|urlencode }}&amp;tab=progress">Progress and spend</a></div>
+</section>
