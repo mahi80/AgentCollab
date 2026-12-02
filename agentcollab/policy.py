@@ -57,7 +57,10 @@ def _match(path: str, patterns: list[str]) -> bool:
     open `claude.md` when a program asks for `CLAUDE.md`, and the hub answers the same on every system."""
     path = path.lower()
     name = path.rsplit("/", 1)[-1]
-    return any(fnmatch.fnmatchcase(path, pat.lower()) or fnmatch.fnmatchcase(name, pat.lower()) for pat in patterns)
+    # a folder ("tests/", "src/app") covers everything in it
+    pats = [q for pat in patterns for q in ([pat.lower()] + ([pat.lower().rstrip("/") + "/*"]
+                                                            if pat.endswith("/") or "*" not in pat else []))]
+    return any(fnmatch.fnmatchcase(path, pat) or fnmatch.fnmatchcase(name, pat) for pat in pats)
 
 
 def parse_diff(diff: str) -> dict:

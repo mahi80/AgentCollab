@@ -499,6 +499,9 @@ class Worker:
             try:
                 self.client.open_pr(t["id"], t["title"], out[:8000])
             except HubError as e:   # most often the hub's GitHub token: missing, or without the right to open one
+                if "orchestrator blocked this PR" in str(e):    # paused for a person, who decides: not a failure
+                    self.log(f"task #{t['id']}: the PR waits for a person ({e})")
+                    return
                 self.client.complete(t["id"], f"{out[:15000]}\n\nThe branch `{t['branch']}` is pushed, but the hub "
                                      f"could not open the pull request: {e}", "failed")
         else:

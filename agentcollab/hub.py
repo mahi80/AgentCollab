@@ -1602,6 +1602,12 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if before["kind"] == "change" and body.status == "done" and not over(me, before):
             raise StoreError("a change request is finished with submit_change (its changes, or none), so that a "
                              "person sees what it changes", 409)
+        paused = before["status"] == "blocked" and any(
+            a["task_id"] == tid and a["kind"] == "policy" for a in store.list_approvals("pending"))
+        if paused and not over(me, before) and body.status in ("done", "failed", "blocked"):
+            # paused for a person: what the agent says is kept, the decision stays the person's
+            store.note(tid, f"{me['name']}: {(body.result or '')[-1500:]}")
+            return store.require_task(tid)
         t = store.complete_task(tid, me["name"], body.result, body.status, is_human=over(me, before))
         if body.status == "open" and over(me, before):        # a person gives it another go: a new token budget
             t = store.update_task(tid, tokens_base=store.task_tokens(tid))

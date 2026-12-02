@@ -205,6 +205,19 @@ def test_pr_blocked_when_branch_touches_protected_files(admin, agent, fake_githu
     with pytest.raises(HubError, match="orchestrator blocked this PR"):
         dev.open_pr(t["id"])
     assert fake_github.prs == {}
+    # CardFlow's #76: the worker took the refusal for a failure, and the person's decision went with it
+    dev.complete(t["id"], "the hub could not open the pull request: 409: orchestrator blocked this PR", "failed")
+    assert admin.task(t["id"])["status"] == "blocked"
+    pause = admin.approvals("pending")[0]
+    assert pause["kind"] == "policy" and pause["task_id"] == t["id"]
+
+
+def test_a_folder_scope_covers_what_is_in_it():
+    diff = ("diff --git a/tests/test_config.py b/tests/test_config.py\n+x = 1\n"
+            "diff --git a/src/app/deep/m.py b/src/app/deep/m.py\n+y = 2\n")
+    found = check_diff(diff, DEFAULT_POLICY, ["tests/", "src/app"])
+    assert not [v for v in found if v["rule"] == "out_of_scope"], found
+    assert [v for v in check_diff(diff, DEFAULT_POLICY, ["docs/"]) if v["rule"] == "out_of_scope"]
 
 
 def test_token_budget_and_waste_report(admin, agent):
