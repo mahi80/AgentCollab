@@ -23,9 +23,11 @@ _PATCH_FORMAT = ("--binary", "--full-index", "--no-color", "--no-ext-diff", "--n
 
 def git(*args: str, cwd: str | None = None, check: bool = True) -> str:
     # git from PATH with list args (no shell); args come from the worker, not from model output.
+    # stdin is empty, never inherited: in the MCP server stdin is the pipe Claude Code talks on, and on Windows a
+    # child handed a pipe another thread is reading from hangs before it starts (every permission request did).
     # Output is for reading: bytes that are not UTF-8 show as U+FFFD instead of stopping the worker.
     p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, encoding="utf-8",  # noqa: S603, S607 # nosec B603 B607
-                       creationflags=NO_WINDOW, errors="replace", check=False)
+                       creationflags=NO_WINDOW, errors="replace", check=False, stdin=subprocess.DEVNULL)
     if check and p.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {p.stderr.strip() or p.stdout.strip()}")
     return p.stdout.strip()
@@ -34,7 +36,7 @@ def git(*args: str, cwd: str | None = None, check: bool = True) -> str:
 def git_bytes(*args: str, cwd: str | None = None) -> bytes:
     """Output exactly as git wrote it. A patch that lost a trailing blank line, a CR or a byte no longer applies."""
     p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, check=False,  # noqa: S603, S607 # nosec B603 B607
-                       creationflags=NO_WINDOW)
+                       creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
     if p.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {p.stderr.decode('utf-8', 'replace').strip()}")
     return p.stdout
@@ -238,7 +240,7 @@ def cherry_pick(wt: str, sha: str) -> tuple[bool, str]:
     git("fetch", "origin", cwd=wt, check=False)
     p = subprocess.run(["git", "cherry-pick", "-x", "--mainline", "1", sha] if _is_merge(wt, sha)  # noqa: S603, S607 # nosec B603 B607
                        else ["git", "cherry-pick", "-x", sha], cwd=wt, capture_output=True, encoding="utf-8",
-                       creationflags=NO_WINDOW, errors="replace", check=False)
+                       creationflags=NO_WINDOW, errors="replace", check=False, stdin=subprocess.DEVNULL)
     return p.returncode == 0, (p.stdout + p.stderr).strip()
 
 

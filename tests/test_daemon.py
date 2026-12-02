@@ -406,3 +406,30 @@ def test_one_daemon_per_machine(tmp_path, hub, admin, monkeypatch):
             cli.main(["--url", hub, "--token", ADMIN, "daemon", "--repo", f"shop={tmp_path}", "--once"])
     with winproc.only_one(lock) as again:                 # let go: the next one may start
         assert again
+
+
+def test_git_in_the_tool_server_does_not_inherit_the_pipe_claude_talks_on(tmp_path):
+    """Claude Code talks to the hub's tool server on its stdin. On Windows, a git started with that pipe as its
+    own stdin, while the server reads from it, hung before it started: every permission request did, 30 minutes."""
+    import subprocess
+    script = tmp_path / "server.py"
+    script.write_text(
+        "import sys, threading\n"
+        "from agentcollab import gitutil\n"
+        "threading.Thread(target=sys.stdin.read, daemon=True).start()     # like the MCP server, always reading\n"
+        f"print('slug', gitutil.repo_slug(r'{tmp_path}'), flush=True)\n")
+    p = subprocess.Popen([sys.executable, str(script)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        out, _ = p.communicate(timeout=30)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        raise AssertionError("git hung on the inherited pipe") from None
+    assert out.startswith("slug")
+
+
+def test_the_tool_server_is_told_its_project(tmp_path):
+    import json
+
+    from agentcollab.worker import mcp_config_path
+    cfg = json.loads(open(mcp_config_path("http://hub", "ac_x", "be-1", "cardflow"), encoding="utf-8").read())
+    assert cfg["mcpServers"]["agentcollab"]["env"]["AGENTCOLLAB_WORKSPACE"] == "cardflow"

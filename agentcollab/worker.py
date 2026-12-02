@@ -158,14 +158,18 @@ def _extract_json(text: str) -> dict | None:
     return None
 
 
-def mcp_config_path(url: str, token: str, name: str) -> str:
-    """Write an MCP config that points the CLI back at the hub, so it can use the collaboration tools itself."""
+def mcp_config_path(url: str, token: str, name: str, workspace: str | None = None) -> str:
+    """Write an MCP config that points the CLI back at the hub, so it can use the collaboration tools itself.
+    The project is named, so the tool server need not ask git which clone it was started in."""
+    env = {"AGENTCOLLAB_URL": url, "AGENTCOLLAB_TOKEN": token}
+    if workspace:
+        env["AGENTCOLLAB_WORKSPACE"] = workspace
     cfg = {
         "mcpServers": {
             "agentcollab": {
                 "command": sys.executable,
                 "args": ["-m", "agentcollab.mcp_server"],
-                "env": {"AGENTCOLLAB_URL": url, "AGENTCOLLAB_TOKEN": token},
+                "env": env,
             }
         }
     }
@@ -242,7 +246,7 @@ class Worker:
         for r in self.rooms:
             self.client.join(r)
         if self.mcp or self.ask_permission:
-            path = mcp_config_path(self.client.url, self.client.token, self.name)
+            path = mcp_config_path(self.client.url, self.client.token, self.name, self.workspace)
             if self.command and Path(self.command[0]).name == "claude":
                 self.command = self.command + ["--mcp-config", path]
                 if self.ask_permission and "--permission-prompt-tool" not in self.command:
