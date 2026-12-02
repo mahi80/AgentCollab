@@ -282,3 +282,39 @@ def test_worker_parallel_slots(admin, agent, tmp_path):
     assert len(admin.tasks(status="done")) == 3
     runs = [tuple(map(float, f.read_text(encoding="utf-8").split())) for f in notes.iterdir()]
     assert len(runs) == 3 and max(began for began, _ in runs) < min(ended for _, ended in runs)
+
+
+def test_agents_review_and_merge_without_a_person(admin, agent, fake_github):
+    """A project with no reviewer: its architect reviews, and a reviewed, green PR is merged by the hub."""
+    admin.create_workspace("app", "mahi80/app", ci_required=False, merge_by="agents")
+    arch = agent("app-architect", "claude-code", ["plan", "role:architect"], workspaces=["app"])
+    dev = agent("app-backend", "claude-code", ["code"], workspaces=["app"])
+    t = admin.create_task("app", "Add CSV export", requires=["code"])
+    dev.claim(task_id=t["id"])
+    dev.open_pr(t["id"])
+    review = [x for x in admin.tasks(room="app") if x["kind"] == "review"][0]
+    assert (review["assignee"], review["requires"]) == ("app-architect", ["plan"])
+    arch.claim(task_id=review["id"])
+    arch.diff(review["id"])
+    arch.review(review["id"], "approve", "fits the plan, tests cover it")
+    assert admin.task(t["id"])["status"] == "merged" and fake_github.merged == [1]
+    assert not admin.approvals("pending")                                    # nobody was asked
+    assert any("reviewed and green: merging it" in m["text"] for m in admin.messages("app"))
+
+
+def test_a_person_may_keep_the_merge(admin, agent, fake_github):
+    admin.create_workspace("app", "mahi80/app", ci_required=False, merge_by="agents")
+    admin.workspace_settings("app", merge_by="people")
+    rev = agent("rev", "codex-cli", ["review"], workspaces=["app"])
+    dev = agent("dev", "claude-code", ["code"], workspaces=["app"])
+    t = admin.create_task("app", "Add JSON export", requires=["code"])
+    dev.claim(task_id=t["id"])
+    dev.open_pr(t["id"])
+    review = [x for x in admin.tasks(room="app") if x["kind"] == "review"][0]
+    assert review["assignee"] == "rev" and review["requires"] == ["review"]
+    rev.claim(task_id=review["id"])
+    rev.diff(review["id"])
+    rev.review(review["id"], "approve", "ok")
+    assert admin.task(t["id"])["status"] != "merged" and admin.approvals("pending")[0]["kind"] == "merge"
+    with pytest.raises(Exception, match="merge_by is agents or people"):
+        admin.workspace_settings("app", merge_by="nobody")

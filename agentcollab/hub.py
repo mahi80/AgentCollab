@@ -217,6 +217,7 @@ class ArchitectDecisionIn(BaseModel):
 class WorkspaceSettingsIn(BaseModel):
     pre_push_review: bool | None = None   # internal MR: another agent approves before anything is pushed
     routine_by: str | None = None         # who answers routine permission requests: architect | people
+    merge_by: str | None = None           # who merges a reviewed, green PR: agents | people
     merge_method: str | None = None
     ci_required: bool | None = None
     review_required: bool | None = None
@@ -1004,6 +1005,14 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         existing = store.pending_merge_approval(t["id"])
         if existing:
             return existing
+        ws = store.get_workspace(t["workspace"]) if t["workspace"] else None
+        if ws and ws.get("merge_by", "agents") == "agents" and t["review_verdict"] == "approve":
+            # an agent reviewed it and CI passed; a protected path or a policy finding would have paused it for a
+            # person already, so nobody else needs to say yes
+            await log("hub", "merge.auto", f"task:{t['id']}", {"pr": t["pr_number"]})
+            await say(t["room"], f"🤝 PR #{t['pr_number']} is reviewed and green: merging it")
+            await do_merge(t, "hub")
+            return None
         a = store.request_approval(
             t["room"], requester, f"Merge PR #{t['pr_number']}: {t['title']}",
             f"{t['pr_url']}\nbranch {t['branch']} → {t['base']} · review ✅ · CI ✅", kind="merge", task_id=t["id"])
@@ -1207,6 +1216,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         return (f"{size}{plan}: ask for anything the task does not need to be removed (unused code, extra layers, "
                 "options nobody asked for), and name every file it changes outside its scope. ")
 
+    def review_needs(reviewer: str) -> list[str]:
+        """A reviewer agent takes a review by its 'review' skill; a project's architect standing in, by 'plan'."""
+        a = store.get_agent(reviewer) if reviewer != "any" else None
+        return ["plan"] if a and "review" not in a["capabilities"] and "plan" in a["capabilities"] else ["review"]
+
     async def start_review(parent: dict, by: str, reviewer: str | None = None) -> dict:
         reviewer = reviewer or store.pick_reviewer(parent["claimed_by"], parent["workspace"])
         r = store.create_task(
@@ -1214,7 +1228,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             f"{parent['pr_url']}\nRead the diff (get_pr_diff), check correctness, tests, security and style. "
             + size_check(parent)
             + "Then submit_review with verdict 'approve' or 'changes' and concrete comments.",
-            by, assignee=reviewer, requires=["review"], workspace=parent["workspace"], kind="review",
+            by, assignee=reviewer, requires=review_needs(reviewer), workspace=parent["workspace"], kind="review",
             parent_id=parent["id"], exclude_agent=parent["claimed_by"], branch=parent["branch"])
         await task_changed(r)
         who = f"@{reviewer}" if reviewer != "any" else "any reviewer"
@@ -1666,7 +1680,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                               f"Pre-push review (nothing is on GitHub yet). {body.summary}\nRead it with get_pr_diff "
                               f"/ view_changes({tid}). {size_check(t, diff)}Then submit_review approve|changes.",
                               me["name"],
-                              assignee=reviewer, requires=["review"], workspace=t["workspace"], kind="review",
+                              assignee=reviewer, requires=review_needs(reviewer), workspace=t["workspace"],
+                              kind="review",
                               parent_id=tid, exclude_agent=t["claimed_by"])
         await task_changed(r)
         await task_changed(t)

@@ -242,3 +242,16 @@ def agent(hub, admin):
         token = admin.register(name, runtime, caps or [], workspaces=workspaces)["token"]
         return Client(hub, token, workspace=workspace)
     return make
+
+
+@pytest.fixture(autouse=True)
+def _a_person_merges(monkeypatch):
+    """Most tests walk the merge gate a person answers (merge_by=people); a project's default is that the agents
+    merge what they reviewed. A test that wants the default passes merge_by="agents"."""
+    from agentcollab.sdk import Client as _C
+    made = _C.create_workspace
+
+    def create(self, name, *a, merge_by="people", **kw):
+        ws = made(self, name, *a, **kw)
+        return self.workspace_settings(name, merge_by=merge_by) if merge_by != "agents" else ws
+    monkeypatch.setattr(_C, "create_workspace", create)

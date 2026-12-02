@@ -450,6 +450,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         plans = [t for t in tasks if t["kind"] == "plan"]
         return {"p": p, "needs": needs, "stuck": stuck, "merged": merged[:5], "plan": plans[-1] if plans else None,
                 "routine_by": store.require_workspace(ws).get("routine_by") or "architect",
+                "merge_by": store.require_workspace(ws).get("merge_by") or "agents",
                 "decided": answered_without_people(room),
                 "stage": (await api(request, "GET", f"/api/workspaces/{ws}/stage"))[1],
                 "tokens": store.token_report(ws), "faces_of": FACES}
@@ -724,6 +725,13 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             t = store.get_task(tid)
             return t if t and (not here or t["room"] == here) else None
         return JSONResponse({"mood": s["mood"], "reply": agentq.answer(text[:500], s, task_of)})
+
+    @app.post("/ui/project/{ws}/merging", include_in_schema=False)
+    async def merge_by(request: Request, ws: str, by: str, room: str = "general"):
+        """Who merges a project's reviewed, green pull requests: the agents, or its people."""
+        me = need(request, mutate=True)
+        status, body = await api(request, "PUT", f"/api/workspaces/{ws}", json={"merge_by": by})
+        return await back_to(request, me, "overview", room, err(status, body), "overview")
 
     @app.post("/ui/project/{ws}/routine", include_in_schema=False)
     async def routine_by(request: Request, ws: str, by: str, room: str = "general"):

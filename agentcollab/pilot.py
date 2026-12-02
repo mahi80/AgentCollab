@@ -350,6 +350,7 @@ class Pilot:
     def start_agents(self, url: str, plan: dict, clone: Path) -> None:
         a, admin, info = self.args, self.admin, plan["info"]
         admin.create_workspace("pilot", info["full_name"], info["default_branch"], ci_required=False)
+        admin.workspace_settings("pilot", merge_by="people")    # the pilot walks the gate a person answers
         if a.pre_push_review:
             admin.workspace_settings("pilot", pre_push_review=True)
         twin = {}

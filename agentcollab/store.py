@@ -153,6 +153,7 @@ create table if not exists workspaces(
     deploy text not null default '{}',            -- {"mode": "github", "workflow": "deploy.yml"} or command mode
     pre_push_review integer not null default 0,   -- internal MR: another agent approves before anything is pushed
     routine_by text not null default 'architect',  -- who answers routine permission requests: architect | people
+    merge_by text not null default 'agents',       -- who merges a reviewed, green PR: agents (the hub) | people
     twin text not null default '{}',              -- mirrors in real systems: {"jira": {...}, "confluence": {...}}
     sandbox text not null default '{}',           -- per-task Docker environment: {"compose": ..., "test": [...]}
     staffing text not null default '{}',          -- the architect's team and how many the hub may run (staffing.py)
@@ -810,8 +811,12 @@ class Store:
         cands = [x for x in self.list_agents()
                  if x["kind"] == "agent" and x["name"] != author and "review" in x["capabilities"]
                  and not x["disabled"] and (not workspace or not x["workspaces"] or workspace in x["workspaces"])]
-        if not cands:
-            return "any"
+        if not cands:   # no reviewer in the project: its architect reviews, never a person by default
+            arch = [x for x in self.list_agents()
+                    if x["kind"] == "agent" and x["name"] != author and "plan" in x["capabilities"]
+                    and not x["disabled"] and (not workspace or workspace in (x["workspaces"] or [workspace]))]
+            arch.sort(key=lambda x: ("role:architect" not in x["capabilities"], x["name"]))
+            return arch[0]["name"] if arch else "any"
         rank = {"online": 0, "idle": 0, "busy": 1, "offline": 2}
         from .people import HUB
         own = a["owner"] if a["owner"] not in ("", HUB) else None       # the hub's own agents are nobody's pair
@@ -1357,9 +1362,11 @@ class Store:
 
     def update_workspace(self, name: str, **fields) -> dict:
         allowed = {"deploy", "pre_push_review", "merge_method", "ci_required", "review_required", "policy",
-                   "required_checks", "rules", "twin", "sandbox", "staffing", "routine_by"}
+                   "required_checks", "rules", "twin", "sandbox", "staffing", "routine_by", "merge_by"}
         if fields.get("routine_by") not in (None, "architect", "people"):
             raise StoreError("routine_by is architect or people")
+        if fields.get("merge_by") not in (None, "agents", "people"):
+            raise StoreError("merge_by is agents or people")
         bad = set(fields) - allowed
         if bad:
             raise StoreError(f"cannot change {sorted(bad)}")

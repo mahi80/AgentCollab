@@ -27,6 +27,13 @@
   {% set auto = decided|selectattr('action', 'equalto', 'permission.auto')|list %}{% set arch = decided|rejectattr('action', 'equalto', 'permission.auto')|list %}
   <p class="sub">Lately the hub allowed {{ auto|length }} safe request{{ '' if auto|length == 1 else 's' }}{% if arch %} and the architect answered {{ arch|length }}{% endif %} without asking you.</p>
 </article>
+<article class="card ov-perm"><header><b>🔀 Pull requests</b></header>
+  <p>Another agent reviews every pull request (the architect, if the project has no reviewer), and CI checks it.
+  A protected path or a policy finding always pauses it for a person. Once reviewed and green, it is merged by
+  <span class="seg" role="group" aria-label="Who merges reviewed pull requests">{% for by, word in [('agents', 'the agents'), ('people', 'a person')] %}<button
+    hx-post="/ui/project/{{ ws|urlencode }}/merging?by={{ by }}&amp;room={{ room|urlencode }}" hx-target="#panel" hx-swap="outerHTML"
+    aria-pressed="{{ 'true' if merge_by == by else 'false' }}" class="{{ 'on' if merge_by == by else '' }}">{{ word }}</button>{% endfor %}</span></p>
+</article>
 <section class="pair">
   <div><h3>✅ Last merged</h3>{% for t in merged %}<p class="ov-need">#{{ t.id }} {{ t.title }} <span class="sub">{{ t.updated_at|since }}</span></p>{% else %}<p class="sub">Nothing merged yet.</p>{% endfor %}</div>
   <div><h3>🪙 Spend</h3><p class="ov-need"><b>{{ '{:,}'.format(tokens.total_tokens) }}</b> tokens{% if tokens.waste_pct %} · {{ tokens.waste_pct }}% on failed runs and rework{% endif %}{% if tokens.estimated %} <span class="sub">(some estimated)</span>{% endif %}</p>
