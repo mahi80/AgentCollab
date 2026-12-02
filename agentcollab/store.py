@@ -64,8 +64,11 @@ def account_problem(text: str) -> str | None:
                     "runs the agent (its login, its API key or its credit), then press Resume.")
     return None
 TASK_STATUSES = ("open", "claimed", "mr_review", "review", "changes_requested", "approved", "merged", "done", "failed",
-                 "blocked")
+                 "blocked", "dropped")
 FINISHED = ("done", "merged")
+SETTLED = ("done", "merged", "dropped")    # nothing more will happen to it: what waits for it goes on
+IN_PROGRESS = ("claimed", "mr_review", "review", "changes_requested", "approved", "blocked", "failed")
+CHANGE_OPS = ("add", "follow_up", "change", "drop")
 LEASE_SECONDS = 15 * 60
 MAX_ATTEMPTS = 3
 LOGIN_PREFIX = "ac_login_"          # a browser session token, as opposed to an agent's or a person's own
@@ -156,7 +159,7 @@ create table if not exists tasks(
     room text not null,
     title text not null,
     detail text not null default '',
-    kind text not null default 'work',            -- work | review | fix | plan | doc
+    kind text not null default 'work',            -- work | review | fix | plan | doc | change
     stage text,                                   -- SDLC stage that created it
     deliverable text,                             -- doc tasks: project document name it must produce
     parent_id integer,
@@ -964,8 +967,8 @@ class Store:
         self.require_room(room)
         if not title.strip():
             raise StoreError("task title required")
-        if kind not in ("work", "review", "fix", "plan", "doc", "cherry-pick"):
-            raise StoreError("kind must be work, review, fix, plan, doc or cherry-pick")
+        if kind not in ("work", "review", "fix", "plan", "doc", "cherry-pick", "change"):
+            raise StoreError("kind must be work, review, fix, plan, doc, cherry-pick or change")
         room_ws = self.require_room(room)["workspace"]
         workspace = workspace or room_ws  # tasks in a project room belong to that project
         if assignee not in ("any", "") and not self.get_agent(assignee):
@@ -1069,7 +1072,7 @@ class Store:
     def _deps_done(self, task: dict) -> bool:
         for d in task["depends_on"]:
             dt = self.get_task(d)
-            if not dt or dt["status"] not in FINISHED:
+            if not dt or dt["status"] not in SETTLED:
                 return False
         return True
 
@@ -1414,6 +1417,87 @@ class Store:
                         "paths": [str(x) for x in t.get("paths") or []], "budget": budget,
                         "skills": list(dict.fromkeys(str(x) for x in t.get("skills") or []))})
         return out
+
+    def validate_change(self, changes: list[dict], workspace: str | None) -> tuple[list[dict], list[str]]:
+        """Check what a change request proposes for a project's planned work. Returns the changes as they will be
+        applied, and what was set aside and why. An agent wrote it: what cannot apply as written is turned into what
+        can (a change to finished work becomes a follow-up) or set aside and said, rather than refused whole."""
+        if not changes:
+            raise StoreError("a change request needs at least one change")
+        if len(changes) > 50:
+            raise StoreError("too many changes (max 50); split the change request")
+        out: list[dict] = []
+        notes: list[str] = []
+        keys: set[str] = set()
+        for i, c in enumerate(changes, 1):
+            op = str(c.get("op") or "").strip()
+            if op not in CHANGE_OPS:
+                raise StoreError(f"change {i}: op is one of {', '.join(CHANGE_OPS)}")
+            target = None
+            if op != "add":
+                tid = c.get("task")
+                if isinstance(tid, str) and tid.lstrip("#").isdigit():
+                    tid = int(tid.lstrip("#"))
+                target = self.get_task(tid) if isinstance(tid, int) and not isinstance(tid, bool) else None
+                if not target or target["workspace"] != workspace or target["kind"] not in ("work", "doc", "fix"):
+                    notes.append(f"change {i} ({op}) names task {c.get('task')!r}, which is not planned work of this "
+                                 "project: set aside")
+                    continue
+            if op == "change" and target["status"] in FINISHED:
+                op = "follow_up"
+                notes.append(f"#{target['id']} is already {target['status']}: its change becomes a follow-up task")
+                c = {"title": f"Follow-up to #{target['id']}: {target['title']}", **c}
+            if op == "drop" and target["status"] in SETTLED:
+                notes.append(f"#{target['id']} is already {target['status']}: nothing to drop")
+                continue
+            why = str(c.get("why") or "").strip()
+            row: dict = {"op": op, "why": why}
+            if target:
+                row["task"] = target["id"]
+            if op in ("add", "follow_up"):
+                key = str(c.get("key") or (f"follows-{target['id']}" if target else f"new-{i}"))
+                if key in keys:
+                    raise StoreError(f"change {i}: key {key} is used twice")
+                title = str(c.get("title") or "").strip()
+                if not title:
+                    raise StoreError(f"change {i} ({op}): title required")
+                deps = []
+                for d in c.get("depends_on") or []:
+                    if isinstance(d, int) and not isinstance(d, bool):
+                        if not self.get_task(d):
+                            raise StoreError(f"change {key}: depends_on #{d}, which does not exist")
+                        deps.append(d)
+                    elif str(d) in keys:
+                        deps.append(str(d))
+                    elif str(d).lstrip("#").isdigit() and self.get_task(int(str(d).lstrip("#"))):
+                        deps.append(int(str(d).lstrip("#")))
+                    else:
+                        raise StoreError(f"change {key}: depends_on {d!r} is neither a task number nor an "
+                                         "earlier new task's key")
+                keys.add(key)
+                row.update({"key": key, "title": title, "detail": str(c.get("detail") or ""), "depends_on": deps,
+                            "requires": [str(r) for r in c.get("requires") or ["code"]]})
+            if op in ("add", "follow_up", "change"):
+                for field in ("title", "detail"):
+                    if op == "change" and c.get(field) is not None:
+                        row[field] = str(c[field]).strip()
+                if c.get("paths") is not None or op != "change":
+                    row["paths"] = [str(x) for x in c.get("paths") or []]
+                if c.get("skills") is not None or op != "change":
+                    row["skills"] = list(dict.fromkeys(str(x) for x in c.get("skills") or []))
+                budget = c.get("budget")
+                if budget is not None and (isinstance(budget, bool) or not isinstance(budget, int)
+                                           or not 1 <= budget <= MAX_BUDGET):
+                    raise StoreError(f"change {i}: budget is a whole number of changed lines, 1 to {MAX_BUDGET}")
+                if budget is not None or op != "change":
+                    row["budget"] = budget
+            if op == "change" and not any(k in row for k in ("title", "detail", "paths", "skills", "budget")):
+                notes.append(f"change {i} to #{target['id']} changes nothing: set aside")
+                continue
+            out.append(row)
+        if not out:
+            raise StoreError("nothing in the change request can apply: " + "; ".join(notes))
+        return out, notes
 
     # ---------- artifacts ----------
     ARTIFACT_KINDS = ("brd", "review", "email", "notes", "slides", "spec", "doc", "skill", "other")

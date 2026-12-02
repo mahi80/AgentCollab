@@ -407,6 +407,8 @@ class Worker:
             return self.do_code_task(t)
         if t["kind"] == "plan":
             return self.do_plan(t)
+        if t["kind"] == "change":
+            return self.do_change(t)
         if t["kind"] == "doc":
             return self.do_doc(t)
         prompt = (self.preamble(t["room"], t) + f"\nYou claimed task #{t['id']}: {t['title']}\n\n{t['detail']}\n"
@@ -691,6 +693,39 @@ class Worker:
             return
         team = plan.get("team") if isinstance(plan.get("team"), list) else None
         self.client.submit_plan(t["id"], plan.get("summary", ""), plan["tasks"], team or None)
+
+    def do_change(self, t: dict) -> None:
+        """Change request: a new version of a project document. Propose what it changes in the planned work; a
+        person approves it before anything changes."""
+        work = [x for x in self.client.tasks() if x.get("workspace") == t.get("workspace")
+                and x["kind"] in ("work", "doc", "fix")]
+        listed = "\n".join(f"- #{x['id']} [{x['status']}] {x['title']}"
+                           + (f" (paths: {', '.join(x['paths'])})" if x.get("paths") else "")
+                           + (f" (budget: {x['budget']})" if x.get("budget") else "") for x in work)
+        prompt = (self.preamble(t["room"], t) + f"\nChange request (task #{t['id']}): {t['title']}\n\n{t['detail']}\n\n"
+                  f"The planned work of this project now:\n{listed or '(none)'}\n\n"
+                  "Decide what the new version changes, and only that. Reply with ONLY a JSON object:\n"
+                  '{"summary": "what changed in the document and what it means for the work", "changes": ['
+                  '{"op": "add", "key": "c1", "title": "...", "detail": "acceptance criteria", "paths": [], '
+                  '"budget": 120, "skills": [], "depends_on": [12, "c2"], "why": "..."}, '
+                  '{"op": "change", "task": 12, "detail": "the new acceptance criteria", "why": "..."}, '
+                  '{"op": "drop", "task": 13, "why": "..."}, '
+                  '{"op": "follow_up", "task": 9, "title": "...", "detail": "...", "paths": [], "budget": 80, '
+                  '"why": "..."}]}\n'
+                  "add: new work. change: a task not finished yet (give only the fields that change: title, detail, "
+                  "paths, budget, skills). drop: a task no longer needed. follow_up: new work on a task already "
+                  "merged. depends_on: task numbers, or keys of new tasks listed before it. A change to work in "
+                  "progress or a drop of it interrupts an agent: propose it only when the document needs it. "
+                  'If the new version changes nothing in the work, reply {"summary": "why", "changes": []}.')
+        code, out = self.run_cli(prompt, task_id=t["id"], purpose="plan")
+        got = _extract_json(out) if code == 0 else None
+        if not isinstance(got, dict) or not isinstance(got.get("changes"), list):
+            self.client.complete(t["id"], f"could not produce a valid change request: {out[-2000:]}", "open")
+            return
+        try:
+            self.client.submit_change(t["id"], str(got.get("summary") or ""), got["changes"])
+        except HubError as e:     # what the hub could not apply: tried again with what was wrong
+            self.client.complete(t["id"], f"the change request was not accepted: {e}", "open")
 
     def team_note(self, workspace: str | None) -> str:
         """What a planner is told about the team: who decides its shape (it does) and who starts it."""

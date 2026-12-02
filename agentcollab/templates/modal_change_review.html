@@ -1,0 +1,46 @@
+{% set q = 'room=' ~ (room|urlencode) ~ '&back=' ~ back %}{% set tgt = '#home' if back == 'home' else '#panel' %}
+<div class="review">
+<p class="sub">✏️ Change request #{{ a.task_id }} from {{ a.requester }}</p>
+<h2 class="rv-title" tabindex="-1" autofocus>{{ title }}</h2>
+<div class="rv-stats">
+  {% for op, label in ops.items() if r.counts[op] %}<span><b>{{ r.counts[op] }}</b> {{ label }}</span>{% endfor %}
+  {% if r.total %}<span><b>{{ '{:,}'.format(r.total) }}</b> new lines planned</span>{% endif %}
+  <span class="flag red"><b>{{ r.red }}</b> {{ 'interrupts' if r.red == 1 else 'interrupt' }} work in progress</span>
+  <span class="flag amber"><b>{{ r.amber }}</b> to look at</span>
+</div>
+{% if r.summary %}<p class="rv-summary">{{ r.summary }}</p>{% endif %}
+
+<h3>Before you approve</h3>
+<ul class="rv-flags">
+  {% for c in r.rows %}{% for lvl, what in c.checks if lvl == 'red' %}<li class="flag red"><b>{{ c.label }}</b> {{ what }}</li>{% endfor %}{% endfor %}
+  {% for c in r.rows %}{% for lvl, what in c.checks if lvl == 'amber' %}<li class="flag amber"><b>{{ c.key or ('#' ~ c.task) }}</b> {{ what }}</li>{% endfor %}{% endfor %}
+  {% for x in r.set_aside %}<li class="flag amber">Set aside from what the architect proposed: {{ x }}</li>{% endfor %}
+  {% if r.risks %}<li class="rv-risks"><p class="rv-who">The architect's own risks and notes ({{ r.risks|length }})</p><ol>{% for x in r.risks %}<li>{{ x }}</li>{% endfor %}</ol></li>{% endif %}
+  {% if not r.red and not r.amber and not r.risks %}<li class="flag green">Nothing here interrupts work in progress</li>{% endif %}
+</ul>
+
+<h3>The changes</h3>
+<table class="grid rv-tasks">
+  <colgroup><col style="width:12%"><col style="width:30%"><col style="width:6%"><col style="width:22%"><col style="width:30%"></colgroup>
+  <tr><th>Change</th><th>Task</th><th>Size</th><th>May change</th><th>Checks</th></tr>
+  {% for c in r.rows %}<tr class="{{ c.worst }}">
+    <td><b>{{ c.label }}</b>{% if c.key %}<p class="sub">{{ c.key }}</p>{% endif %}</td>
+    <td>{% if c.target %}<b>#{{ c.target.id }}</b> {{ c.target.title }} <span class="pill {{ c.target.status }}">{{ c.target.status }}</span>{% endif %}
+      {% if c.op in ('add', 'follow_up') or c.title %}<p>{% if c.op == 'change' %}New title: {% endif %}{{ c.title }}</p>{% endif %}
+      {% if c.why %}<p class="sub">Why: {{ c.why }}</p>{% endif %}
+      {% if c.detail %}<details><summary>{{ 'New acceptance' if c.op == 'change' else 'Acceptance' }}</summary><p>{{ c.detail }}</p></details>{% endif %}
+      {% if c.depends_on %}<p class="sub">Waits for {% for d in c.depends_on %}{{ '#' ~ d if d is number else d }}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}</td>
+    <td class="num">{{ c.budget if c.budget is not none else '–' }}</td>
+    <td>{% if c.paths is defined %}{% for p in c.paths or [] %}<code>{{ p }}</code> {% else %}<span class="sub">anything</span>{% endfor %}{% else %}<span class="sub">as before</span>{% endif %}</td>
+    <td>{% for lvl, what in c.checks if lvl != 'green' %}<div class="flag {{ lvl }}">{{ what }}</div>{% endfor %}{% set ok = c.checks|selectattr(0, 'equalto', 'green')|map(attribute=1)|list %}{% if ok %}<p class="rv-ok">{% for what in ok %}<span>✓ {{ what }}</span>{% endfor %}</p>{% endif %}</td>
+  </tr>{% endfor %}
+</table>
+
+{% if r.diff %}<h3>What changed in “{{ r.doc.name }}”{% if r.doc.to %}, v{{ r.doc.from }} → v{{ r.doc.to }}{% endif %}</h3>
+<div class="rv-diff">{% for kind, line in r.diff %}<div class="{{ kind }}">{{ '+ ' if kind == 'add' else '− ' if kind == 'del' else '  ' }}{{ line }}</div>{% endfor %}</div>{% endif %}
+
+<div class="rv-acts">
+  <button class="primary" hx-post="/ui/approval/{{ a.id }}/decide?approve=1&{{ q }}" hx-target="{{ tgt }}" hx-swap="outerHTML" hx-on::after-request="document.getElementById('modal').close()">Approve changes</button>
+  <button class="bad" hx-post="/ui/approval/{{ a.id }}/decide?approve=0&{{ q }}" hx-prompt="What should the architect change?" hx-target="{{ tgt }}" hx-swap="outerHTML" hx-on::after-request="document.getElementById('modal').close()">Send back</button>
+</div>
+</div>

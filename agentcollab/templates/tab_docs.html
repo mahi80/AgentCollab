@@ -2,5 +2,6 @@
 {% for a in docs %}<div class="card"><div class="title">{{ '🧩 ' if a.kind == 'skill' else '' }}{{ a.name }} <span class="pill">{{ a.kind }}</span></div>
   <span class="sub">v{{ a.current_version or '-' }} current{% if a.pending %} · <span class="pill pending">{{ a.pending }} proposed</span>{% endif %}</span>
   <div class="row"><button hx-get="/ui/doc/{{ a.id }}" hx-target="#modal-body">Read</button>
-  <button hx-get="/ui/doc/{{ a.id }}/history" hx-target="#modal-body">History</button></div></div>
+  <button hx-get="/ui/doc/{{ a.id }}/history" hx-target="#modal-body">History</button>
+  {% if planned and me and me.decides and a.kind in change_docs and a.current_version %}<button hx-post="/ui/doc/{{ a.id }}/change-request?room={{ room|urlencode }}" hx-target="#panel" hx-swap="outerHTML" title="Ask the architect what this version changes in the planned work">✏️ What does it change?</button>{% endif %}</div></div>
 {% else %}<p class="sub">No documents yet. Add the BRD, kickoff deck, notes or emails, or a skill (a SKILL.md) for the agents to work by.</p>{% endfor %}

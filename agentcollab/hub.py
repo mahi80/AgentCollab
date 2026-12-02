@@ -26,7 +26,7 @@ from .people import decides, is_admin, is_person, may_decide, may_run, owns, tru
 from .signin import Google
 from .staffing import MAX_RUNNING, Staffing, check_team, team_for
 from .staffing import words as team_words
-from .store import MAX_BUDGET, Store, StoreError, check_name
+from .store import IN_PROGRESS, MAX_BUDGET, SETTLED, Store, StoreError, check_name
 from .twin import Twin, check_config
 
 STATIC = Path(__file__).parent / "static"
@@ -183,6 +183,12 @@ class PlanIn(BaseModel):
     summary: str = ""
     tasks: list[dict]
     team: list[dict] | None = None        # the agents the plan needs: [{"role": "backend", "count": 2}]
+
+
+class ChangeIn(BaseModel):
+    """What a new version of a project document changes in its planned work. No changes: nothing to change."""
+    summary: str = ""
+    changes: list[dict] = Field(default_factory=list, max_length=50)
 
 
 class StaffingIn(BaseModel):
@@ -1024,7 +1030,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if not parent:
             return
         kids = [k for k in store.list_tasks(parent_id=parent["id"]) if k["kind"] == "work"]
-        if kids and all(k["status"] in ("merged", "done") for k in kids):
+        if kids and all(k["status"] in SETTLED for k in kids):
             if parent["kind"] == "plan":    # a plan's tasks each went in by themselves: there is no branch to finish
                 await say(parent["room"], f"🏁 All {len(kids)} tasks of plan #{parent['id']} are done: "
                                           f"{parent['title'].removeprefix('Plan: ')} @here")
@@ -1501,6 +1507,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         before = store.require_task(tid)
         if before["workspace"] and before["kind"] == "work" and body.status == "done" and before["pr_number"]:
             raise StoreError("this task has a PR: it finishes when the PR is merged", 409)
+        if before["kind"] == "change" and body.status == "done" and not over(me, before):
+            raise StoreError("a change request is finished with submit_change (its changes, or none), so that a "
+                             "person sees what it changes", 409)
         t = store.complete_task(tid, me["name"], body.result, body.status, is_human=over(me, before))
         await log(me["name"], f"task.{body.status}", f"task:{tid}")
         await task_changed(t)
@@ -1978,6 +1987,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if human_author:
             await say(room, f"📎 {me['name']} added {art['kind'].upper()} “{art['name']}” v{v['version']}"
                             + (f": {summary}" if summary else ""), sender=me["name"])
+            await doc_changed(store.get_artifact(art["id"]), v["version"], me["name"])
         else:  # agents' changes to project documents need a human's OK
             a = store.request_approval(room, me["name"], f"Update {art['kind'].upper()} “{art['name']}” → "
                                        f"v{v['version']}", summary or "(no summary)", kind="artifact",
@@ -2308,6 +2318,154 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await plan_approval(t, me["name"])
         return t
 
+    # ---------- change requests: what a new version of a project document changes in its planned work ----------
+    CHANGE_DOCS = ("brd", "spec", "email", "notes", "doc")
+
+    def project_has_plan(ws_name: str) -> bool:
+        return any(t["kind"] == "plan" and t["status"] == "done" and t["workspace"] == ws_name
+                   for t in store.list_tasks())
+
+    async def doc_changed(art: dict, version: int, by: str) -> dict | None:
+        """A new current version of a project's requirements, once the project has approved work: ask the
+        architect what it changes. Before a plan is approved there is nothing to change; the plan reads it."""
+        if art["kind"] not in CHANGE_DOCS or not art["workspace"] or not project_has_plan(art["workspace"]):
+            return None
+        return await open_change(art, version, by)
+
+    async def open_change(art: dict, version: int, by: str) -> dict:
+        import difflib
+        ws_name = art["workspace"]
+        for t in store.list_tasks():        # one change request per document version
+            doc = (t["plan"] or {}).get("doc") or {}
+            if t["kind"] == "change" and doc.get("artifact") == art["id"] and doc.get("to") == version:
+                return t
+        new = store.get_version(art["id"], version)["text"]
+        old = store.get_version(art["id"], version - 1)["text"] if version > 1 else ""
+        if old:
+            diff = "".join(difflib.unified_diff(old.splitlines(True), new.splitlines(True),
+                                                f"v{version - 1}", f"v{version}", n=2))
+        else:
+            diff = new
+        if len(diff) > 12000:
+            diff = diff[:12000] + "\n… (cut: read the whole document with get_artifact)"
+        since = f"after v{version - 1}" if version > 1 else "a new document"
+        detail = (f"The project document “{art['name']}” ({art['kind'].upper()}) has a new current version: "
+                  f"v{version}, {since}. Work out what it changes in the planned work of {ws_name}: tasks to add, "
+                  "tasks to change, tasks to drop, and follow-ups to work already merged. Then submit_change; "
+                  "if it changes nothing, submit_change with no changes and say why.\n\n"
+                  f"What changed in the document:\n{diff}")
+        room = ws_name if store.get_room(ws_name) else "general"
+        t = store.create_task(room, f"Change request: {art['name']} v{version}", detail, by, "any", [], ["plan"],
+                              ws_name, kind="change")
+        t = await task_changed(store.update_task(t["id"], plan=json.dumps({"doc": {
+            "artifact": art["id"], "name": art["name"], "kind": art["kind"], "from": version - 1, "to": version}})))
+        await log(by, "change.opened", f"task:{t['id']}", {"artifact": art["id"], "version": version})
+        await say(room, f"✏️ “{art['name']}” v{version} is current: #{t['id']} asks the architect what it changes in "
+                        "the planned work. You approve what it proposes.", sender=HUB)
+        return t
+
+    @app.post("/api/artifacts/{aid}/change-request")
+    async def request_change(aid: int, me: dict = Depends(human)):
+        """Ask the architect what the current version of this document changes, for one the hub did not ask about
+        by itself (an older version, a document added before the plan was approved)."""
+        art = store.require_artifact(aid)
+        fence(me, art["workspace"])
+        if not decides(me):
+            raise HTTPException(403, "a lead or an admin asks for a change request")
+        if not art["workspace"] or not art["current_version"]:
+            raise StoreError("only a project's document with a current version can change its planned work")
+        if not project_has_plan(art["workspace"]):
+            raise StoreError(f"{art['workspace']} has no approved plan yet: the plan reads its documents itself")
+        return await open_change(art, art["current_version"], me["name"])
+
+    @app.post("/api/tasks/{tid}/change")
+    async def submit_change(tid: int, body: ChangeIn, me: dict = Depends(principal)):
+        """The architect's answer to a change request: what to add, change, drop or follow up. A person approves."""
+        t = store.require_task(tid)
+        if t["kind"] != "change":
+            raise StoreError(f"task {tid} is not a change request")
+        if t["claimed_by"] != me["name"] and not over(me, t):
+            raise HTTPException(403, f"claim change request {tid} first")
+        plan = {**(t["plan"] or {}), "summary": body.summary}
+        if not body.changes:        # the new version changes nothing in the planned work: said, and done
+            t = await task_changed(store.update_task(tid, plan=json.dumps(plan), status="done",
+                                                     result=f"no change to the planned work: {body.summary}",
+                                                     lease_expires=None))
+            await say(t["room"], f"✏️ #{tid}: “{plan['doc']['name'] if plan.get('doc') else t['title']}” changes "
+                                 f"nothing in the planned work. {body.summary}".strip(), sender=me["name"])
+            return t
+        changes, notes = store.validate_change(body.changes, t["workspace"])
+        known = {x["name"] for x in skills_of(t["workspace"])}
+        for c in changes:
+            left = [n for n in c.get("skills") or [] if n not in known]
+            if left:
+                c["skills"] = [n for n in c["skills"] if n in known]
+                notes.append(f"{c.get('key') or '#' + str(c['task'])}: no approved skill {', '.join(left)}: left out")
+        plan.update({"changes": changes, "set_aside": notes})
+        t = await task_changed(store.update_task(tid, plan=json.dumps(plan), status="review", lease_expires=None))
+        await log(me["name"], "change.submitted", f"task:{tid}", {"changes": len(changes)})
+        for a in store.list_approvals("pending"):
+            if a["kind"] == "change" and a["task_id"] == tid:
+                store.decide_approval(a["id"], HUB, False, "superseded by a newer proposal")
+        counts = {op: sum(1 for c in changes if c["op"] == op) for op in ("add", "follow_up", "change", "drop")}
+        words = ", ".join(f"{n} {w}" for w, n in (("new", counts["add"]), ("follow-up", counts["follow_up"]),
+                                                   ("changed", counts["change"]), ("dropped", counts["drop"])) if n)
+        a = store.request_approval(t["room"], me["name"], f"Approve change request: {t['title'].split(': ', 1)[-1]}",
+                                   f"{body.summary}\n\n{words}".strip(), kind="change", task_id=tid)
+        await events.emit("approval", a)
+        await say(t["room"], f"✏️ Change request #{tid}: {words}. Review it before it goes to the agents @here",
+                  sender=me["name"])
+        return t
+
+    async def apply_change(ct: dict, changes: list[dict], by: str) -> dict:
+        """An approved change request goes to the work: new tasks, changed ones (their agent told), dropped ones."""
+        ids: dict[str, int] = {}
+        done = {"add": [], "follow_up": [], "change": [], "drop": []}
+        ws_ = store.get_workspace(ct["workspace"]) if ct["workspace"] else None
+        doc = (ct["plan"] or {}).get("doc") or {}
+        where = f"change request #{ct['id']}" + (f" ({doc['name']} v{doc['to']})" if doc else "")
+        for c in changes:
+            why = f": {c['why']}" if c.get("why") else ""
+            if c["op"] in ("add", "follow_up"):
+                detail = c["detail"]
+                if c["op"] == "follow_up":
+                    was = store.require_task(c["task"])
+                    detail = f"Follows #{was['id']} {was['title']} ({was['status']}){why}\n\n{detail}".strip()
+                k = store.create_task(ct["room"], c["title"], detail, by, "any",
+                                      [ids[d] if isinstance(d, str) else d for d in c["depends_on"]], c["requires"],
+                                      ct["workspace"], parent_id=ct["id"], paths=c.get("paths"),
+                                      budget=c.get("budget"), skills=c.get("skills"),
+                                      stage=(ws_ or {}).get("stage") or None)
+                ids[c["key"]] = k["id"]
+                done[c["op"]].append(await task_changed(k))
+                continue
+            t = store.require_task(c["task"])
+            if c["op"] == "change":
+                fields = {k: c[k] for k in ("title", "detail", "budget") if k in c}
+                fields.update({k: json.dumps(c[k]) for k in ("paths", "skills") if k in c})
+                t = store.update_task(t["id"], **fields)
+                store.note(t["id"], f"✏️ changed by {where}{why}")
+                if t["status"] in IN_PROGRESS and t["claimed_by"]:
+                    await say(ct["room"], f"@{t['claimed_by']} #{t['id']} changed{why}. Read the task again before "
+                                          "you go on.", sender=by)
+            else:
+                working = t["status"] in IN_PROGRESS and t["claimed_by"]
+                t = store.update_task(t["id"], status="dropped", result=f"dropped by {where}{why}",
+                                      claimed_by=None, claimed_instance=None, lease_expires=None)
+                store.note(t["id"], f"⛔ dropped by {where}{why}")
+                if working:
+                    await say(ct["room"], f"@{working} stop work on #{t['id']}: it was dropped{why}"
+                                          + (f". Its pull request {t['pr_url']} is left for a person to close"
+                                             if t["pr_url"] else ""), sender=by)
+            done[c["op"]].append(await task_changed(t))
+        words = ", ".join(f"{len(v)} {w}" for w, v in (("new", done["add"]), ("follow-up", done["follow_up"]),
+                                                       ("changed", done["change"]), ("dropped", done["drop"])) if v)
+        ct = store.update_task(ct["id"], status="done", result=f"change request approved: {words}", lease_expires=None)
+        await task_changed(ct)
+        await say(ct["room"], f"✅ Change request #{ct['id']} approved: {words}. "
+                  + " ".join(f"#{k['id']}" for k in done["add"] + done["follow_up"]) + " @here", sender=by)
+        return ct
+
     async def apply_plan(t: dict, tasks: list[dict], by: str) -> list[dict]:
         ids: dict[str, int] = {}
         created = []
@@ -2585,7 +2743,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         tasks = [t for t in store.list_tasks() if t["workspace"] == ws_name and t["stage"] == key
                  and t["kind"] in ("work", "doc", "plan")]
         for t in tasks:
-            if t["status"] not in ("done", "merged"):
+            if t["status"] not in SETTLED:
                 blockers.append(f"task #{t['id']} {t['title']} is {t['status']}")
         if _stage(key).get("plan") and not any(t["kind"] == "work" for t in tasks):
             blockers.append("build plan not approved yet")
@@ -2674,7 +2832,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         rows = []
         for rid in requirement_ids(req_text):
             pat = __import__("re").compile(rf"\b{rid}\b")
-            covering = [t for t in tasks if pat.search(t["title"] + " " + t["detail"])]
+            covering = [t for t in tasks if pat.search(t["title"] + " " + t["detail"]) and t["status"] != "dropped"]
             rows.append({"id": rid, "tasks": [t["id"] for t in covering],
                          "prs": [t["pr_url"] for t in covering if t["pr_url"]],
                          "built": bool(covering) and all(t["status"] in ("done", "merged") for t in covering),
@@ -3095,11 +3253,20 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         pending = store.get_approval(aid)
         if pending and not can_decide(me, pending):
             raise HTTPException(403, f"{who_decides(pending)} decides this, not a developer")
-        plan_tasks = None
+        plan_tasks = change_set = None
         if pending and pending["kind"] == "plan" and pending["status"] == "pending" and body.approve:
             pt = store.require_task(pending["task_id"])
             plan_tasks = store.validate_plan(body.plan if body.plan is not None else pt["plan"]["tasks"])
             need_skills(pt["workspace"], [n for x in plan_tasks for n in x["skills"]])
+        if pending and pending["kind"] == "change" and pending["status"] == "pending" and body.approve:
+            ct = store.require_task(pending["task_id"])
+            if body.plan is not None:      # a person's edit: checked as strictly as a plan's, and nothing set aside
+                change_set, aside = store.validate_change(body.plan, ct["workspace"])
+                if aside:
+                    raise StoreError("; ".join(aside))
+                need_skills(ct["workspace"], [n for c in change_set for n in c.get("skills") or []])
+            else:
+                change_set = ct["plan"]["changes"]
         if pending and pending["kind"] == "merge" and body.approve and pending["status"] == "pending":
             t = store.require_task(pending["task_id"])
             blockers = merge_blockers(t)
@@ -3151,6 +3318,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             if row:
                 v = store.decide_version(row["artifact_id"], row["version"], body.approve)
                 await events.emit("artifact", store.get_artifact(row["artifact_id"]))
+                if body.approve:
+                    await doc_changed(store.get_artifact(row["artifact_id"]), v["version"], me["name"])
                 await log(me["name"], f"artifact.{'approved' if body.approve else 'rejected'}",
                           f"artifact:{row['artifact_id']}", {"version": v["version"]})
         if a["kind"] == "plan" and a["decided_by"] != HUB:
@@ -3164,6 +3333,18 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 pt = await task_changed(store.require_task(pt["id"]))
                 who = f"@{pt['claimed_by']}" if pt["claimed_by"] else "@here"
                 await say(pt["room"], f"↩️ Plan #{pt['id']} needs changes {who}: {body.reason}", sender=me["name"])
+        if a["kind"] == "change" and a["decided_by"] != HUB:
+            ct = store.require_task(a["task_id"])
+            if body.approve:
+                await apply_change(ct, change_set, me["name"])
+            else:  # back to the architect with what the person wants different
+                store.update_task(ct["id"], status="claimed" if ct["claimed_by"] else "open",
+                                  lease_expires=store_lease())
+                store.note(ct["id"], f"{me['name']} sent the change request back: {body.reason or 'no reason given'}")
+                ct = await task_changed(store.require_task(ct["id"]))
+                who = f"@{ct['claimed_by']}" if ct["claimed_by"] else "@here"
+                await say(ct["room"], f"↩️ Change request #{ct['id']} needs another look {who}: {body.reason}",
+                          sender=me["name"])
         return store.get_approval(aid)
 
     # ---------- memory ----------

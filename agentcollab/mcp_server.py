@@ -213,6 +213,15 @@ def build(client: Client | None = None) -> _Server:
         return out(c().submit_plan(task_id, summary, tasks, team))
 
     @tool
+    def submit_change(task_id: int, summary: str, changes: list[dict]) -> str:
+        """Answer a change request (a task of kind 'change': a project document has a new version). changes, each
+        with a 'why': {"op": "add", "key", "title", "detail", "paths", "budget", "skills", "depends_on": [task
+        numbers or earlier keys]}; {"op": "change", "task": N, and only the fields that change}; {"op": "drop",
+        "task": N}; {"op": "follow_up", "task": N (already merged), "title", "detail", …}. An empty list: the new
+        version changes nothing in the planned work. A person approves before anything changes."""
+        return out(c().submit_change(task_id, summary, changes))
+
+    @tool
     def list_skills(workspace: str = "") -> str:
         """The skills this project's people approved for its agents (and those kept for every project): name,
         description and files. A skill is instructions for one kind of work; read it before doing that work."""

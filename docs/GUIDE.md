@@ -143,6 +143,7 @@ A lead or an admin decides what follows, except the last three rows: a tool call
 | Each stage gate | The next stage's tasks |
 | The build plan | Every build task |
 | How to read a plan | **🔍 Review plan** on its approval: what pauses for a person in red, what is worth a look in amber, what is covered in green, and the order of work in waves. Approve, send it back with what to change, or edit it |
+| A new version of a requirements document, once the plan is approved | ✏️ **A change request**: the architect proposes what it changes (new tasks, changed ones, dropped ones, follow-ups to merged work); nothing changes until you approve it |
 | How many agents the hub may run for a project at once (0: none) | Every agent the hub would start. A team that needs more waits for you once work is held up by the limit |
 | A skill an agent proposes | It is nobody's instructions until you approve it |
 | Every merge to `main` | Agents cannot merge. The hub merges after your approval, once the project's review and CI rules are met |
@@ -754,6 +755,19 @@ Upload docx, pptx, xlsx, pdf, eml, md… in the **Docs** tab or with `ac artifac
 
 Tune per project: `ac workspace add app owner/app` then set `policy` (`max_diff_lines`, `protected_paths`, `max_tokens_per_task`, `max_sandbox_failures`, `budget_slack`…) via the API.
 
+**When the requirements change.** A project's plan is approved, and then the client sends an email, or the BRD has a new version. Add it as a project document (Docs → Add document; a lead's or an admin's version counts at once, anyone else's when a lead approves it). For a BRD, spec, email, notes or other document, the hub then opens a **change request** and asks the architect what the new version changes in the planned work:
+
+| The architect proposes | When you approve it |
+|---|---|
+| ➕ **New** tasks | They join the board, with their scope, size budget, skills and what they wait for |
+| ✏️ **Changed** tasks (only the fields that change) | A task nobody started simply changes. A task in progress changes too, and its agent is told in the room to read it again |
+| ❌ **Dropped** tasks | The task is marked dropped: nobody takes it, and what waited for it goes on. An agent working on it is told to stop; its pull request is left for a person to close |
+| ↩️ **Follow-ups** to merged work | New tasks that say which merged task they follow |
+
+**🔍 Review changes** opens it on one page: what interrupts work in progress (red), what is worth a look (amber: a task changed before it starts, a size budget that grows, a task dropped, a task left waiting on a dropped one, and the architect's own notes), what is covered (green), and the document's own changes, with added lines in green and removed ones in red. Approve it, or send it back with what to change. A change the architect proposes that cannot apply as written is turned into what can (a change to merged work becomes a follow-up) or set aside, and the page says which. If the new version changes nothing in the work, the architect says so and the change request closes by itself.
+
+A document added before the plan was approved needs none of this: the plan reads it. For an older version, or a document the hub did not ask about, **✏️ What does it change?** on the Docs tab asks for one (a lead or an admin).
+
 **A size budget and skills for each task.** When the architect plans, it gives every task the files it may change (`paths`), about how many lines it should change (`budget`, tests included) and the project's skills it needs (`skills`). You can set them yourself too: `ac task general "Fix date parsing" --path "src/reports/*" --budget 40 --skill api-review`, or the size box under Add a task. Every agent starts from [Ponytail](#10-code-quality-ponytail--sonarqube-style-gates), which asks for the least code that does the job; the budget is what holds it:
 
 | | |
@@ -850,9 +864,9 @@ It is written to version 1 of the protocol and tested against a stand-in agent t
 
 Give headless CLIs the narrowest permissions that work, and avoid skip-all/yolo modes outside a sandbox. `examples/run_team.sh` starts a hub plus two workers in tmux.
 
-## MCP tools (65)
+## MCP tools (66)
 
-Identity & projects: `whoami` `list_workspaces` `use_workspace` `list_agents` `list_sessions` · Shared state: `get_brief` `record_decision` `checkpoint` `progress_report` · Rooms: `list_rooms` `create_room` `join_room` `send_message` `read_messages` `check_inbox` · Planning: `new_requirement` `submit_plan` · Tasks: `create_task` `list_tasks` `start_task` `claim_task` `complete_task` `split_task` `release_task` · Docs: `list_artifacts` `read_artifact` `analyze_artifact` `propose_artifact_update` `add_artifact` · Skills: `list_skills` `get_skill` · GitHub: `open_pr` `submit_internal_mr` `sync_pr` `get_pr_diff` `view_changes` `submit_review` `merge_gates` `request_merge` `deploy` · Sandbox: `sandbox_up` `sandbox_run` `sandbox_down` `sandbox_verify` `sandbox_starter` · Twin: `twin_status` `twin_sync` · Orchestrator: `pause_task` `resume_task` `team_status` `propose_team` `assign_task` · Architect mode: `list_roles` `project_stage` `advance_stage` `traceability` · Coordination: `lock_resource` `unlock_resource` `list_locks` `request_approval` `ask_human` `get_answer` `remember` `recall` · For Claude Code's `--permission-prompt-tool`: `permission_prompt`
+Identity & projects: `whoami` `list_workspaces` `use_workspace` `list_agents` `list_sessions` · Shared state: `get_brief` `record_decision` `checkpoint` `progress_report` · Rooms: `list_rooms` `create_room` `join_room` `send_message` `read_messages` `check_inbox` · Planning: `new_requirement` `submit_plan` `submit_change` · Tasks: `create_task` `list_tasks` `start_task` `claim_task` `complete_task` `split_task` `release_task` · Docs: `list_artifacts` `read_artifact` `analyze_artifact` `propose_artifact_update` `add_artifact` · Skills: `list_skills` `get_skill` · GitHub: `open_pr` `submit_internal_mr` `sync_pr` `get_pr_diff` `view_changes` `submit_review` `merge_gates` `request_merge` `deploy` · Sandbox: `sandbox_up` `sandbox_run` `sandbox_down` `sandbox_verify` `sandbox_starter` · Twin: `twin_status` `twin_sync` · Orchestrator: `pause_task` `resume_task` `team_status` `propose_team` `assign_task` · Architect mode: `list_roles` `project_stage` `advance_stage` `traceability` · Coordination: `lock_resource` `unlock_resource` `list_locks` `request_approval` `ask_human` `get_answer` `remember` `recall` · For Claude Code's `--permission-prompt-tool`: `permission_prompt`
 
 ## Security
 

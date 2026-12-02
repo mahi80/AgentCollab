@@ -29,7 +29,7 @@ from .atlassian import AtlassianError, Confluence, Jira, category, from_storage,
 from .store import Store, StoreError, slug
 
 TASK_KINDS = ("work", "plan", "doc", "cherry-pick")       # reviews and fixes are activity on their parent's issue
-FINAL = ("done", "merged", "failed")
+FINAL = ("done", "merged", "failed", "dropped")
 PLAN_TYPES = ("epic", "story", "feature", "initiative")   # issue types that arrive as a requirement (plan first)
 REVIEWING = ("mr_review", "review", "approved")           # work that waits for its reviewer or for the merge
 REVIEW_STATUS = re.compile(r"review", re.I)               # a workflow's status for such work: "In Review"
@@ -42,7 +42,7 @@ SPACE_RE = re.compile(r"^~?[A-Za-z0-9_.\-]{1,200}$")
 
 def desired_category(status: str) -> str:
     """The Jira status category that matches a hub task status."""
-    return {"open": "new", "merged": "done", "done": "done"}.get(status, "indeterminate")
+    return {"open": "new", "merged": "done", "done": "done", "dropped": "done"}.get(status, "indeterminate")
 
 
 def check_config(new: dict, old: dict | None = None) -> dict:
@@ -265,7 +265,7 @@ class Twin:
         """The Jira status category a task should be in. A requirement's issue stays in progress until the work
         planned for it is finished: its approved plan is the start of the work, not the end."""
         if t["kind"] == "plan" and t["status"] == "done" and any(
-                c["status"] not in ("done", "merged") for c in self._planned(t)):
+                c["status"] not in ("done", "merged", "dropped") for c in self._planned(t)):
             return "indeterminate"
         return desired_category(t["status"])
 

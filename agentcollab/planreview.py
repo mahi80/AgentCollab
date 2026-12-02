@@ -127,3 +127,69 @@ def review(plan: dict, policy: dict) -> dict:
         "skills_left_out": plan.get("skills_left_out") or [],
         "team": plan.get("team") or [],
     }
+
+
+OPS = {"add": "➕ New", "follow_up": "↩️ Follow-up", "change": "✏️ Changed", "drop": "❌ Dropped"}
+
+
+def doc_diff(detail: str) -> list[tuple[str, str]]:
+    """The document's own changes, from the change request's text: (kind, line), kind add | del | same."""
+    _, _, diff = (detail or "").partition("What changed in the document:\n")
+    out = []
+    for line in diff.splitlines():
+        if line.startswith(("+++", "---", "@@")):
+            continue
+        kind = "add" if line.startswith("+") else "del" if line.startswith("-") else "same"
+        out.append((kind, line[1:] if kind != "same" and line else line))
+    return out
+
+
+def review_change(ct: dict, plan: dict, policy: dict, tasks: dict[int, dict]) -> dict:
+    """A change request as the person who approves it sees it: each change with what it touches now."""
+    rank = {"red": 0, "amber": 1, "green": 2}
+    changes = plan.get("changes") or []
+    dropping = {c["task"] for c in changes if c["op"] == "drop"}
+    rows = []
+    for c in changes:
+        found: list[tuple[str, str]] = []
+        target = tasks.get(c.get("task")) if c.get("task") else None
+        if c["op"] in ("add", "follow_up"):
+            found += checks(c, policy)
+            if target:
+                found.append(("amber", f"Adds work after #{target['id']} {target['title']}, which is "
+                                       f"{target['status']}"))
+        elif target and c["op"] == "change":
+            if target["status"] == "open":
+                found.append(("amber", f"Changes #{target['id']} before anyone starts it"))
+            else:
+                who = target.get("claimed_by") or "an agent"
+                found.append(("red", f"#{target['id']} is {target['status']} ({who}): approving changes its work "
+                                     "mid-way, and the agent is told to read it again"))
+            if "paths" in c:
+                found += [x for x in checks({**target, **c}, policy) if x[0] == "red"]
+            if "budget" in c and target.get("budget"):
+                found.append(("amber", f"Size budget {target['budget']} → {c['budget']} lines"))
+        elif target and c["op"] == "drop":
+            if target["status"] == "open":
+                found.append(("amber", f"Drops #{target['id']}; nobody has started it"))
+            else:
+                who = target.get("claimed_by") or "an agent"
+                found.append(("red", f"Drops #{target['id']} while it is {target['status']} ({who}): approving "
+                                     "stops that work" + (", and its pull request is left for a person to close"
+                                                          if target.get("pr_url") else "")))
+            waiting = [t for t in tasks.values() if target["id"] in (t.get("depends_on") or [])
+                       and t["id"] not in dropping and t["status"] not in ("done", "merged", "dropped")]
+            for t in waiting:
+                found.append(("amber", f"#{t['id']} {t['title']} waits for it: it will go on without it"))
+        found.sort(key=lambda x: rank[x[0]])
+        rows.append({**c, "label": OPS[c["op"]], "target": target, "checks": found,
+                     "worst": found[0][0] if found else "green"})
+    summary, risks = architect_risks(plan.get("summary", ""))
+    return {
+        "rows": rows, "summary": summary, "risks": risks, "doc": plan.get("doc") or {},
+        "diff": doc_diff(ct.get("detail", "")), "set_aside": plan.get("set_aside") or [],
+        "counts": {op: sum(1 for c in changes if c["op"] == op) for op in OPS},
+        "red": sum(1 for r in rows for x in r["checks"] if x[0] == "red"),
+        "amber": sum(1 for r in rows for x in r["checks"] if x[0] == "amber") + len(plan.get("set_aside") or []),
+        "total": sum(c.get("budget") or 0 for c in changes if c["op"] in ("add", "follow_up")),
+    }

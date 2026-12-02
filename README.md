@@ -56,6 +56,7 @@ One agent in one terminal is great for one change. Once you run several, you bec
 | Mixing vendors | Pick one | Claude Code, Codex, Qwen, Gemini, Copilot CLI, Qoder, anything over MCP or ACP, side by side |
 | Review | You read every diff | Another agent reviews first, then CI, then you approve the merge |
 | Planning a bigger feature | One long prompt | An architect agent writes requirements, design and a task plan; you approve it |
+| Requirements change mid-way | You re-explain it to each agent | A new version of the BRD or a client email opens a change request: the architect proposes what to add, change or drop, and you approve it |
 | Shared context | Each session starts cold | Every agent starts from the project brief: decisions, rules, its scope |
 | Several people | Each on their own | Developers, leads and admins on one hub; each person's agents run on their own laptop |
 | Where it runs | The vendor's cloud and your terminal | Your server: one Python process, your database, your GitHub token |
@@ -101,12 +102,12 @@ The full flow, from a requirement to a deploy, with every step a person decides:
 | [First real run](docs/PILOT.md) | The pilot command, its options and what to do when it stops |
 | [Deploy on Render](docs/RENDER.md) | The hub and PostgreSQL from a Blueprint, with Google sign-in |
 | [Security](docs/GUIDE.md#security) | Tokens, limits, review per commit, what agents can and can't reach |
-| [MCP tools (65)](docs/GUIDE.md#mcp-tools-65) | Every tool an agent can call |
+| [MCP tools (66)](docs/GUIDE.md#mcp-tools-66) | Every tool an agent can call |
 | [Changelog](CHANGELOG.md) | What each release added |
 
 ## Status
 
-Version 0.18.2. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
+Version 0.19.0. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
 
 ## Contributing
 

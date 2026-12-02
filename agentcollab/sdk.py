@@ -298,6 +298,14 @@ class Client:
             f.write(r.content)
         return dest
 
+    def submit_change(self, task_id: int, summary: str, changes: list[dict]) -> dict:
+        """What a change request changes: [{"op": "add"|"change"|"drop"|"follow_up", …}]; none: nothing changes."""
+        return self._call("POST", f"/api/tasks/{task_id}/change", json={"summary": summary, "changes": changes})
+
+    def request_change(self, artifact_id: int) -> dict:
+        """Ask the architect what the current version of a project document changes in the planned work."""
+        return self._call("POST", f"/api/artifacts/{artifact_id}/change-request")
+
     def submit_plan(self, task_id: int, summary: str, tasks: list[dict], team: list[dict] | None = None) -> dict:
         """The breakdown, and (optionally) the agents it needs: [{"role": "backend", "count": 2}, …]."""
         return self._call("POST", f"/api/tasks/{task_id}/plan", json={"summary": summary, "tasks": tasks,

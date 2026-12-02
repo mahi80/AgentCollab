@@ -455,3 +455,10 @@ a.btn { display: flex; align-items: center; justify-content: center; text-decora
 .rv-tasks details summary { cursor: pointer; color: var(--link); font-size: 12.5px; margin-top: 4px; }
 .rv-acts { position: sticky; bottom: -24px; background: var(--panel); display: flex; gap: 10px; padding: 14px 0 4px; margin-top: 16px; border-top: 1px solid var(--well); }
 @media (max-width: 700px) { .review { width: 100%; } .rv-tasks th:nth-child(2), .rv-tasks td:nth-child(2) { display: none; } }
+.rv-diff { background: var(--bg); border-radius: var(--card); padding: 10px 0; max-height: 360px; overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rv-diff div { padding: 1px 14px; }
+.rv-diff .add { background: var(--green-soft); color: #11603a; }
+.rv-diff .del { background: var(--red-soft); color: #8c1d18; text-decoration: line-through; text-decoration-color: rgba(140, 29, 24, .35); }
+.rv-diff .same { color: var(--muted); }
+.pill.dropped { background: var(--red-soft); color: #8c1d18; }

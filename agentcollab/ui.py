@@ -46,9 +46,10 @@ BOARD = (("todo", "To do"), ("doing", "In progress"), ("review", "In review"), (
          ("done", "Done"))
 LANE = {"open": "todo", "claimed": "doing", "mr_review": "review", "review": "review",
         "changes_requested": "review", "approved": "review", "blocked": "blocked", "failed": "blocked",
-        "done": "done", "merged": "done"}
+        "done": "done", "merged": "done", "dropped": "done"}
 SHOWN = {"done": 6}
-KIND_WORDS = {"question": "❓ Question", "merge": "🔀 Merge", "plan": "🗺️ Plan", "stage": "🚦 Stage gate",
+KIND_WORDS = {"question": "❓ Question", "merge": "🔀 Merge", "plan": "🗺️ Plan", "change": "✏️ Change request",
+              "stage": "🚦 Stage gate",
               "policy": "⚠️ Policy", "artifact": "📄 Document", "generic": "🛂 Approval",
               "permission": "🔐 Permission", "team": "👥 Team"}
 RUNTIMES = ["claude-code", "claude-desktop", "claude-code-ide", "codex-cli", "codex-app", "codex-ide", "qwen-code",
@@ -389,6 +390,9 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             _, ctx["changes"] = await api(request, "GET", "/api/changes", params={"workspace": ws} if ws else {})
         elif tab == "docs":
             ctx["docs"] = store.list_artifacts(ws)
+            ctx["change_docs"] = ("brd", "spec", "email", "notes", "doc")
+            ctx["planned"] = bool(ws) and any(t["kind"] == "plan" and t["status"] == "done" and t["workspace"] == ws
+                                              for t in store.list_tasks())
         elif tab == "progress":
             from .sdlc import STAGE_KEYS
             ctx["p"] = store.progress(ws)
@@ -922,20 +926,33 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         return HTMLResponse(render("modal_plan.html", a=a, room=room, summary=(t["plan"] or {}).get("summary", ""),
                                    plan=json.dumps((t["plan"] or {}).get("tasks", []), indent=2)))
 
+    @app.post("/ui/doc/{aid}/change-request", include_in_schema=False)
+    async def doc_change_request(request: Request, aid: int, room: str = "general"):
+        """A lead asks the architect what the current version of a document changes in the planned work."""
+        me = need(request, mutate=True)
+        status, body = await api(request, "POST", f"/api/artifacts/{aid}/change-request")
+        return await back_to(request, me, "docs", room, err(status, body), "docs")
+
     @app.get("/ui/modal/plan-review/{aid}", include_in_schema=False)
     async def plan_review_modal(request: Request, aid: int, room: str = "general", back: str = "work"):
         """The whole plan on one wide page: what pauses for a person, what is worth a look, the order of work."""
-        from .planreview import review
+        from .planreview import OPS, review, review_change
         need(request)
         a = store.get_approval(aid)
-        if not a or a["kind"] != "plan":
-            raise HTTPException(404, "no plan approval")
+        if not a or a["kind"] not in ("plan", "change"):
+            raise HTTPException(404, "no plan or change request to approve")
         t = store.require_task(a["task_id"])
         ws = store.get_workspace(t["workspace"]) if t.get("workspace") else None
-        r = review(t["plan"] or {}, merged_policy((ws or {}).get("policy")))
+        policy = merged_policy((ws or {}).get("policy"))
+        back = "home" if back == "home" else "work"
+        if a["kind"] == "change":
+            work = {x["id"]: x for x in store.list_tasks() if x["workspace"] == t["workspace"]}
+            r = review_change(t, t["plan"] or {}, policy, work)
+            return HTMLResponse(render("modal_change_review.html", a=a, r=r, ops=OPS, room=room, back=back,
+                                       title=t["title"].removeprefix("Change request: ")))
+        r = review(t["plan"] or {}, policy)
         title = t["title"].removeprefix("Plan: ")
-        return HTMLResponse(render("modal_plan_review.html", a=a, r=r, title=title, room=room,
-                                   back="home" if back == "home" else "work"))
+        return HTMLResponse(render("modal_plan_review.html", a=a, r=r, title=title, room=room, back=back))
 
     @app.get("/ui/diff/task/{tid}", include_in_schema=False)
     async def task_diff(request: Request, tid: int, source: str = "auto"):
