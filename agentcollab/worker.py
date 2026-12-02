@@ -170,6 +170,8 @@ def mcp_config_path(url: str, token: str, name: str, workspace: str | None = Non
                 "command": sys.executable,
                 "args": ["-m", "agentcollab.mcp_server"],
                 "env": env,
+                # a permission request may wait for an answer this long (milliseconds), plus a margin
+                "timeout": int(float(os.environ.get("AGENTCOLLAB_PERMISSION_WAIT", "900")) + 120) * 1000,
             }
         }
     }
@@ -313,7 +315,11 @@ class Worker:
                     LOG.debug("recording run for task %s failed: %r", task_id, e)
 
     def _env(self, cwd: str | None = None) -> dict:
-        return {"PONYTAIL_DEFAULT_MODE": "full", **os.environ, "AGENTCOLLAB_URL": self.client.url,
+        # Claude Code sends an MCP call still running after 2 minutes to the background, and stops one that stays
+        # quiet: either makes a permission answer that waits for somebody "an invalid result", and the tool call
+        # fails. The hub's permission tool may wait as long as AGENTCOLLAB_PERMISSION_WAIT.
+        return {"PONYTAIL_DEFAULT_MODE": "full", "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS": "0",
+                "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "0", **os.environ, "AGENTCOLLAB_URL": self.client.url,
                 "AGENTCOLLAB_TOKEN": self.client.token, "AGENTCOLLAB_AGENT": self.name,
                 **self._task_env.get(cwd or "", {})}
 

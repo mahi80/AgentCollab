@@ -195,3 +195,38 @@ def test_people_see_routine_requests_only_if_the_architect_does_not_answer(hub, 
     arch.architect_permission(a["id"], True, "a folder for the database layer")
     task = [x for x in admin.tasks(room="cardflow") if x["kind"] == "permission"][0]
     assert admin.task(task["id"])["status"] == "done"
+
+
+def test_a_routine_request_the_busy_architect_does_not_take_up_goes_to_people(fast_hub, monkeypatch):
+    """CardFlow's #70: the architect was on a long review, the request waited, and Claude Code gave up on it."""
+    import time
+
+    from agentcollab import hub as hubmod
+    from agentcollab.sdk import Client
+
+    from .conftest import ADMIN
+    monkeypatch.setattr(hubmod, "ARCHITECT_GRACE", 0.5)
+    admin = Client(fast_hub, ADMIN)
+
+    def make(name, runtime, caps, workspaces):
+        return Client(fast_hub, admin.register(name, runtime, caps, workspaces=workspaces)["token"])
+    arch, be, t = _project(admin, make)
+    a = be.request_permission("Bash", {"command": "mkdir src/cardflow/db"}, task_id=t["id"])
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        task = [x for x in admin.tasks(room="cardflow") if x["kind"] == "permission"][0]
+        if task["status"] == "dropped":
+            break
+        time.sleep(0.2)
+    assert task["status"] == "dropped" and "handed to people" in task["result"]
+    assert admin.approvals("pending")[0]["id"] == a["id"]          # still waiting, now for a person
+    assert any("the architect is busy" in m["text"] for m in admin.messages("cardflow"))
+
+
+def test_the_worker_keeps_a_waiting_permission_in_the_foreground(tmp_path, monkeypatch):
+    import json
+
+    from agentcollab.worker import mcp_config_path
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    cfg = json.loads(open(mcp_config_path("http://hub", "t", "x", "cardflow"), encoding="utf-8").read())
+    assert cfg["mcpServers"]["agentcollab"]["timeout"] == (900 + 120) * 1000

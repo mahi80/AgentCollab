@@ -7,8 +7,10 @@ import collections
 import contextlib
 import json
 import os
+import re
 import secrets
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +33,8 @@ from .twin import Twin, check_config
 
 STATIC = Path(__file__).parent / "static"
 HUB = "agentcollab"  # sender name for pipeline messages
+ARCHITECT_GRACE = float(os.environ.get("AGENTCOLLAB_ARCHITECT_GRACE", "90"))  # seconds a routine request waits
+                                                                               # for the architect to take it up
 
 
 # ---------- request bodies ----------
@@ -501,9 +505,26 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                                      f"open again (attempt {t['attempts'] + 1} next).{note} @here")
         return changed
 
+    async def hand_unclaimed_permissions(now: float | None = None) -> None:
+        """A routine request the architect has not taken up in time (it is busy with a long task) goes to people:
+        the agent that asked is waiting, and an agent CLI does not wait for ever."""
+        now = now or time.time()
+        for t in store.list_tasks():
+            if t["kind"] != "permission" or t["status"] != "open" or now - t["created_at"] < ARCHITECT_GRACE:
+                continue
+            await task_changed(store.update_task(t["id"], status="dropped",
+                                                 result="the architect was busy: handed to people"))
+            m = re.match(r"Permission #(\d+):", t["title"])
+            await say(t["room"], f"🔐 Permission #{m.group(1) if m else '?'} @here: the architect is busy, so a "
+                                 f"person answers this one: {t['title'].split(': ', 1)[-1]}")
+
     async def tend_projects() -> None:
         """What a project needs done without anybody asking: its team kept in step with its work, and the next
         stage gate put in front of a person as soon as nothing holds it up."""
+        try:
+            await hand_unclaimed_permissions()
+        except Exception as e:      # pylint: disable=broad-exception-caught
+            print(f"handing permission requests to people: {e!r}", flush=True)
         for ws in store.list_workspaces():
             try:
                 if staffing.config(ws)["max_agents"]:
