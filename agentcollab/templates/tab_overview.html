@@ -17,6 +17,16 @@
   <div><h3>🔔 Waiting for you</h3>{% for a in needs[:6] %}<p class="ov-need"><b>{{ a.word }}</b> {{ a.action }}{% if a.task_id %} <span class="sub">#{{ a.task_id }}</span>{% endif %}</p>{% else %}<p class="sub">Nothing waits for you.</p>{% endfor %}
     {% if needs %}<a class="btn" href="/?room={{ room|urlencode }}&amp;tab=work">Answer on the board</a>{% endif %}</div>
 </section>
+<article class="card ov-perm"><header><b>🔐 Permission requests</b></header>
+  <p>Safe ones (reading, the project's checks) the hub allows by itself; critical ones (network, pushes, protected
+  paths, anything outside the worktree) always come to a person. <b>Routine</b> ones, changes inside an agent's own
+  worktree, are answered by
+  <span class="seg" role="group" aria-label="Who answers routine requests">{% for by, word in [('architect', 'the architect'), ('people', 'people')] %}<button
+    hx-post="/ui/project/{{ ws|urlencode }}/routine?by={{ by }}&amp;room={{ room|urlencode }}" hx-target="#panel" hx-swap="outerHTML"
+    aria-pressed="{{ 'true' if routine_by == by else 'false' }}" class="{{ 'on' if routine_by == by else '' }}">{{ word }}</button>{% endfor %}</span></p>
+  {% set auto = decided|selectattr('action', 'equalto', 'permission.auto')|list %}{% set arch = decided|rejectattr('action', 'equalto', 'permission.auto')|list %}
+  <p class="sub">Lately the hub allowed {{ auto|length }} safe request{{ '' if auto|length == 1 else 's' }}{% if arch %} and the architect answered {{ arch|length }}{% endif %} without asking you.</p>
+</article>
 <section class="pair">
   <div><h3>✅ Last merged</h3>{% for t in merged %}<p class="ov-need">#{{ t.id }} {{ t.title }} <span class="sub">{{ t.updated_at|since }}</span></p>{% else %}<p class="sub">Nothing merged yet.</p>{% endfor %}</div>
   <div><h3>🪙 Spend</h3><p class="ov-need"><b>{{ '{:,}'.format(tokens.total_tokens) }}</b> tokens{% if tokens.waste_pct %} · {{ tokens.waste_pct }}% on failed runs and rework{% endif %}{% if tokens.estimated %} <span class="sub">(some estimated)</span>{% endif %}</p>

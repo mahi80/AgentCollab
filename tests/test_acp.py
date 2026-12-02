@@ -60,7 +60,7 @@ def test_an_agent_over_acp_works_and_what_it_asks_goes_to_the_hub(admin, agent, 
     asked = [a for a in admin.approvals() if a["kind"] == "permission"]
     assert len(asked) == 1                                  # reading and, in its own worktree, editing: not asked
     assert (asked[0]["action"], asked[0]["ref"], asked[0]["room"], asked[0]["task_id"], asked[0]["requester"]) == (
-        "execute: git push origin t1", "execute", "shop", t["id"], "gemini")
+        "execute: make release t1", "execute", "shop", t["id"], "gemini")
     assert "gemini: Write feature.txt (1/3 done)" in admin.task(t["id"])["progress"]     # its plan, as a step
     # "always" was the person's answer: the same command is not asked about again
     code, text, _ = Acp(agent_cmd(), wait=20).run("Again", str(tmp_path), env_for(gemini, tmp_path, t), 30)
@@ -85,7 +85,7 @@ def test_where_it_may_not_edit_an_edit_is_asked_too(admin, agent, tmp_path):
     code, text, _ = Acp(agent_cmd(), wait=20).run("Review it", str(tmp_path), env, 30)
     p.finish()
     assert code == 0 and text == "was not allowed to write feature.txt; push not allowed"
-    assert asked == ["edit: feature.txt", "execute: git push origin t1"] and not (tmp_path / "feature.txt").exists()
+    assert asked == ["edit: feature.txt", "execute: make release t1"] and not (tmp_path / "feature.txt").exists()
     seen = json.loads((tmp_path / "seen.json").read_text())
     assert seen["asked"] == {"read": "yes", "edit": "no", "execute": "no"}
     # nobody answers: a denial after the wait, not a hang

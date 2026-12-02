@@ -209,8 +209,14 @@ class TeamProposalIn(BaseModel):
     reason: str = Field(default="", max_length=500)
 
 
+class ArchitectDecisionIn(BaseModel):
+    allow: bool
+    reason: str = Field(default="", max_length=1000)
+
+
 class WorkspaceSettingsIn(BaseModel):
     pre_push_review: bool | None = None   # internal MR: another agent approves before anything is pushed
+    routine_by: str | None = None         # who answers routine permission requests: architect | people
     merge_method: str | None = None
     ci_required: bool | None = None
     review_required: bool | None = None
@@ -3219,19 +3225,78 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         task = store.require_task(body.task_id) if body.task_id is not None else None
         room = store.require_room(body.room or (task["room"] if task else "general"))["name"]
         line = permissions.summary(body.tool, body.input)
-        rule = store.find_rule(me["name"], room, body.tool, permissions.command_of(body.input))
+        ws = store.get_workspace(task["workspace"]) if task and task.get("workspace") else None
+        from .policy import merged_policy
+        protected = permissions.fragments(merged_policy(ws["policy"] if ws else None)["protected_paths"])
+        level, why = permissions.tier(body.tool, body.input, protected)
+        # a critical request goes to a person every time: no standing answer covers it
+        rule = None if level == permissions.CRITICAL else store.find_rule(
+            me["name"], room, body.tool, permissions.command_of(body.input), protected)
+        if not rule and level == permissions.SAFE:      # it only reads, or runs the project's checks
+            await log(me["name"], "permission.auto", f"room:{room}", {"what": line[:200], "why": why})
+            return {"id": None, "kind": "permission", "room": room, "action": line, "rule": None,
+                    "status": "approved", "decided_by": "hub", "tier": level,
+                    "reason": f"allowed by the hub: {why}"}
         if rule:
             await log(me["name"], f"permission.{rule['behavior']}", f"rule:{rule['id']}", {"what": line[:200]})
             return {"id": None, "kind": "permission", "room": room, "action": line, "rule": rule["id"],
                     "status": "approved" if rule["behavior"] == "allow" else "rejected",
                     "decided_by": rule["created_by"],
                     "reason": f"standing answer #{rule['id']}: {rule['behavior']} {rule['pattern'] or body.tool}"}
-        a = store.request_approval(room, me["name"], line, permissions.detail(body.input), kind="permission",
-                                   task_id=body.task_id, ref=body.tool, options=[permissions.scope(body.input)])
-        await log(me["name"], "permission.asked", f"approval:{a['id']}", {"what": line[:200]})
+        mark = "⚠️ critical: " if level == permissions.CRITICAL else ""
+        a = store.request_approval(room, me["name"], line, f"{mark or 'routine: '}{why}\n\n"
+                                   + permissions.detail(body.input), kind="permission", task_id=body.task_id,
+                                   ref=body.tool, options=permissions.scopes(body.input, protected))
+        await log(me["name"], "permission.asked", f"approval:{a['id']}", {"what": line[:200], "tier": level})
         await events.emit("approval", a)
-        await say(room, f"🔐 Permission #{a['id']} @here: {me['name']} wants to use {line}", sender=me["name"])
-        return a
+        await say(room, f"🔐 Permission #{a['id']} @here: {me['name']} wants to use {line} ({mark}{why})",
+                  sender=me["name"])
+        if level == permissions.ROUTINE and ws and ws.get("routine_by", "architect") == "architect":
+            # the project's architect answers it; a person still may, and whoever answers first decides
+            await task_changed(store.create_task(
+                room, f"Permission #{a['id']}: {line[:90]}", architect_brief(a, task, why), "hub", kind="permission",
+                requires=["plan"], workspace=ws["name"], parent_id=task["id"] if task else None))
+        return {**a, "tier": level}
+
+    def architect_brief(a: dict, task: dict | None, why: str) -> str:
+        """What the architect reads to answer a routine request: the request, why it is routine, and the work."""
+        work = (f"The agent is working on task #{task['id']}: {task['title']}\n{(task['detail'] or '')[:2500]}\n"
+                if task else "The agent named no task.\n")
+        return (f"permission: {a['id']}\n{a['requester']} asks to run:\n{a['action']}\n\n{a['detail'][:4000]}\n\n"
+                f"The hub judged it routine ({why}): a change inside the agent's own worktree, nothing that reaches "
+                f"outside it.\n\n{work}")
+
+    @app.post("/api/permissions/{aid}/architect")
+    async def architect_decides(aid: int, body: ArchitectDecisionIn, me: dict = Depends(principal)):
+        """A project's architect answers a routine permission request of that project (never a critical one)."""
+        a = store.get_approval(aid)
+        if not a or a["kind"] != "permission":
+            raise StoreError(f"no permission request {aid}", 404)
+        ws = workspace_of_room(a["room"])
+        mine = store.get_agent(me["name"]) or {}
+        if "plan" not in (mine.get("capabilities") or []) or (ws and ws not in (mine.get("workspaces") or [ws])):
+            raise HTTPException(403, "only the project's architect answers its routine requests")
+        if not (a["detail"] or "").startswith("routine: "):
+            raise HTTPException(403, "this request is not routine: a person answers it")
+        if a["status"] != "pending":
+            raise StoreError(f"permission request {aid} is already {a['status']}", 409)
+        decided, _ = store.decide_permission(aid, me["name"], "allow_once" if body.allow else "deny_once",
+                                             body.reason.strip() or ("allowed" if body.allow else "denied"))
+        await log(me["name"], f"permission.architect_{'allow' if body.allow else 'deny'}", f"approval:{aid}",
+                  {"reason": body.reason[:300]})
+        await events.emit("approval", decided)
+        verdict = "allowed ✅" if body.allow else "denied ⛔"
+        await say(decided["room"], f"🔐 Permission #{aid} {verdict} by {me['name']} @{decided['requester']}: "
+                                   f"{body.reason.strip()[:300]}", sender=me["name"])
+        await close_permission_task(aid, f"{'allowed' if body.allow else 'denied'}: {body.reason.strip()[:300]}")
+        return decided
+
+    async def close_permission_task(aid: int, result: str) -> None:
+        """The architect's task for a request ends when the request is answered, by it or by a person."""
+        for t in store.list_tasks():
+            if t["kind"] == "permission" and t["title"].startswith(f"Permission #{aid}:") \
+                    and t["status"] not in ("done", "merged", "dropped"):
+                await task_changed(store.update_task(t["id"], status="done", result=result[:2000]))
 
     @app.post("/api/permissions/{aid}/decide")
     async def decide_permission(aid: int, body: PermissionDecideIn, me: dict = Depends(human)):
@@ -3241,6 +3306,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                                      f"{who_decides(asked)} answers this")
         a, rule = store.decide_permission(aid, me["name"], body.decision, body.message)
         await log(me["name"], f"permission.{body.decision}", f"approval:{aid}", {"rule": rule["id"] if rule else None})
+        said = permissions.SAID.get(body.decision, body.decision)
+        await close_permission_task(aid, f"answered by {me['name']}: {said}")
         await events.emit("approval", a)
         always = f" from now on ({rule['pattern'] or rule['tool']})" if rule else ""
         await say(a["room"], f"🔐 Permission #{aid} {'allowed ✅' if a['status'] == 'approved' else 'denied ⛔'}"

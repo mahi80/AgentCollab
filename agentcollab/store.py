@@ -16,7 +16,7 @@ from typing import Any
 
 from .db import add_missing_columns, connect, schema_columns
 from .people import ACCESS, MACHINE_TOKEN, PERSON_TOKEN
-from .permissions import DECISIONS, SAID, allows, denies
+from .permissions import DECISIONS, SAID, allows, covered, denies
 
 # runtime -> (vendor, surface). Desktop and terminal versions of one tool are separate agents.
 RUNTIMES: dict[str, tuple[str, str]] = {
@@ -152,6 +152,7 @@ create table if not exists workspaces(
     stage text not null default '',               -- architect mode: discovery … operate ('' = not used)
     deploy text not null default '{}',            -- {"mode": "github", "workflow": "deploy.yml"} or command mode
     pre_push_review integer not null default 0,   -- internal MR: another agent approves before anything is pushed
+    routine_by text not null default 'architect',  -- who answers routine permission requests: architect | people
     twin text not null default '{}',              -- mirrors in real systems: {"jira": {...}, "confluence": {...}}
     sandbox text not null default '{}',           -- per-task Docker environment: {"compose": ..., "test": [...]}
     staffing text not null default '{}',          -- the architect's team and how many the hub may run (staffing.py)
@@ -979,8 +980,8 @@ class Store:
         self.require_room(room)
         if not title.strip():
             raise StoreError("task title required")
-        if kind not in ("work", "review", "fix", "plan", "doc", "cherry-pick", "change"):
-            raise StoreError("kind must be work, review, fix, plan, doc, cherry-pick or change")
+        if kind not in ("work", "review", "fix", "plan", "doc", "cherry-pick", "change", "permission"):
+            raise StoreError("kind must be work, review, fix, plan, doc, cherry-pick, change or permission")
         room_ws = self.require_room(room)["workspace"]
         workspace = workspace or room_ws  # tasks in a project room belong to that project
         if assignee not in ("any", "") and not self.get_agent(assignee):
@@ -1148,7 +1149,7 @@ class Store:
                 # direct assignments first, then fixes and reviews (they unblock others), then the order a person
                 # dragged To do into, then oldest
                 sql += (" order by case when assignee=? then 0 else 1 end,"
-                        " case kind when 'fix' then 0 when 'review' then 1 else 2 end,"
+                        " case kind when 'permission' then 0 when 'fix' then 1 when 'review' then 2 else 3 end,"
                         " case when priority is null then 1 else 0 end, priority, id")
                 args.append(agent_name)
                 candidates = [_row(r) for r in self._q(sql, tuple(args))]
@@ -1356,7 +1357,9 @@ class Store:
 
     def update_workspace(self, name: str, **fields) -> dict:
         allowed = {"deploy", "pre_push_review", "merge_method", "ci_required", "review_required", "policy",
-                   "required_checks", "rules", "twin", "sandbox", "staffing"}
+                   "required_checks", "rules", "twin", "sandbox", "staffing", "routine_by"}
+        if fields.get("routine_by") not in (None, "architect", "people"):
+            raise StoreError("routine_by is architect or people")
         bad = set(fields) - allowed
         if bad:
             raise StoreError(f"cannot change {sorted(bad)}")
@@ -1983,14 +1986,20 @@ class Store:
         return self.get_agent(name)
 
     # ---------- permissions ----------
-    def find_rule(self, agent: str, room: str, tool: str, command: str) -> dict | None:
-        """The standing answer that covers this tool call, if a person gave one. A deny wins over an allow."""
+    def find_rule(self, agent: str, room: str, tool: str, command: str,
+                  protected: tuple[str, ...] = ()) -> dict | None:
+        """The standing answer that covers this tool call, if a person gave one. A deny wins over an allow. A line
+        of several commands is allowed when standing allows cover each of its risky parts (its kinds: `git rm`),
+        so a look-around that differs in one flag does not ask again."""
         rows = [_row(r) for r in self._q(
             "select * from permission_rules where agent=? and room=? and tool=? order by id", (agent, room, tool))]
         for behavior, covers in (("deny", denies), ("allow", allows)):
             for r in rows:
                 if r["behavior"] == behavior and covers(r["pattern"], command):
                     return r
+        allows_ = [r for r in rows if r["behavior"] == "allow"]
+        if command and covered([r["pattern"] for r in allows_], command, protected):
+            return allows_[0]
         return None
 
     def list_rules(self) -> list[dict]:
@@ -2011,13 +2020,13 @@ class Store:
         if decision not in DECISIONS:
             raise StoreError(f"decision must be one of {', '.join(DECISIONS)}")
         allow, rule = decision.startswith("allow"), None
-        if decision.endswith("always"):
-            rid = self._insert(
-                "insert into permission_rules(agent, room, tool, pattern, behavior, created_by, created_at)"
-                " values(?,?,?,?,?,?,?)",
-                (a["requester"], a["room"], a["ref"] or "", (a["options"] or [""])[0], "allow" if allow else "deny",
-                 by, _now()))
-            rule = _row(self._q("select * from permission_rules where id=?", (rid,))[0])
+        if decision.endswith("always"):     # one standing answer per kind the request had (`git rm`, `mkdir`)
+            for pattern in a["options"] or [""]:
+                rid = self._insert(
+                    "insert into permission_rules(agent, room, tool, pattern, behavior, created_by, created_at)"
+                    " values(?,?,?,?,?,?,?)",
+                    (a["requester"], a["room"], a["ref"] or "", pattern, "allow" if allow else "deny", by, _now()))
+                rule = rule or _row(self._q("select * from permission_rules where id=?", (rid,))[0])
         self._x("update approvals set status=?, decided_by=?, reason=?, decided_at=? where id=?",
                 ("approved" if allow else "rejected", by, message.strip() or SAID[decision], _now(), aid))
         return self.get_approval(aid), rule

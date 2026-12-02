@@ -531,6 +531,10 @@ class Client:
         return self._call("POST", "/api/permissions", json={"tool": tool, "input": tool_input or {}, "room": room,
                                                             "task_id": task_id})
 
+    def architect_permission(self, request_id: int, allow: bool, reason: str) -> dict:
+        """A project's architect answers one of its routine permission requests (never a critical one)."""
+        return self._call("POST", f"/api/permissions/{request_id}/architect", json={"allow": allow, "reason": reason})
+
     def decide_permission(self, request_id: int, decision: str, message: str = "") -> dict:
         """decision: allow_once | allow_always | deny_once | deny_always."""
         return self._call("POST", f"/api/permissions/{request_id}/decide",

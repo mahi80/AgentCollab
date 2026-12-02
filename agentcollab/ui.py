@@ -402,6 +402,18 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                 "stage": (await api(request, "GET", f"/api/workspaces/{ws}/stage"))[1] if ws else None,
                 "team": (await api(request, "GET", f"/api/workspaces/{ws}/team"))[1] if ws else None}
 
+    def answered_without_people(room: str) -> list[dict]:
+        """The room's recent permission requests nobody was asked about: the hub's and the architect's answers."""
+        out = []
+        for e in store.list_audit(limit=500):
+            if e["action"] == "permission.auto" and e["target"] == f"room:{room}":
+                out.append(e)
+            elif e["action"].startswith("permission.architect") and e["target"].startswith("approval:"):
+                a = store.get_approval(int(e["target"].split(":")[1]))
+                if a and a["room"] == room:
+                    out.append(e)
+        return out
+
     async def overview_ctx(request: Request, me: dict, room: str, ws: str | None) -> dict:
         """A project at a glance, for whoever runs it: its stage and gate, how far it is, what waits for you,
         what is stuck, each role's work, the last merges and what it has cost."""
@@ -419,6 +431,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                  or (t.get("ci_status") == "failure" and t["status"] not in treeview.FINISHED)]
         plans = [t for t in tasks if t["kind"] == "plan"]
         return {"p": p, "needs": needs, "stuck": stuck, "merged": merged[:5], "plan": plans[-1] if plans else None,
+                "routine_by": store.require_workspace(ws).get("routine_by") or "architect",
+                "decided": answered_without_people(room),
                 "stage": (await api(request, "GET", f"/api/workspaces/{ws}/stage"))[1],
                 "tokens": store.token_report(ws), "faces_of": FACES}
 
@@ -692,6 +706,13 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             t = store.get_task(tid)
             return t if t and (not here or t["room"] == here) else None
         return JSONResponse({"mood": s["mood"], "reply": agentq.answer(text[:500], s, task_of)})
+
+    @app.post("/ui/project/{ws}/routine", include_in_schema=False)
+    async def routine_by(request: Request, ws: str, by: str, room: str = "general"):
+        """Who answers a project's routine permission requests: its architect, or its people."""
+        me = need(request, mutate=True)
+        status, body = await api(request, "PUT", f"/api/workspaces/{ws}", json={"routine_by": by})
+        return await back_to(request, me, "overview", room, err(status, body), "overview")
 
     @app.post("/ui/task/{tid}/move", include_in_schema=False)
     async def move_task(request: Request, tid: int, to: str, room: str = "general"):

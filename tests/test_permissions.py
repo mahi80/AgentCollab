@@ -42,13 +42,14 @@ def test_what_always_reaches():
 def test_a_person_allows_once_then_always_then_takes_it_back(admin, agent):
     qwen = agent("qwen", "qwen-code")
     t = admin.create_task("general", "Ship it", assignee="qwen")
-    a = qwen.request_permission("Bash", {"command": "git push origin t1", "description": "push the branch"},
+    a = qwen.request_permission("Bash", {"command": "make deploy t1", "description": "deploy the branch"},
                                 task_id=t["id"])
     assert (a["kind"], a["status"], a["action"], a["ref"], a["options"], a["room"], a["task_id"]) == (
-        "permission", "pending", "Bash: git push origin t1", "Bash", ["git push"], "general", t["id"])
-    assert "push the branch" in a["detail"]
+        "permission", "pending", "Bash: make deploy t1", "Bash", ["make deploy"], "general", t["id"])
+    assert "deploy the branch" in a["detail"] and a["detail"].startswith("routine: ")
     said = admin.messages("general")[-1]["text"]
-    assert said == f"🔐 Permission #{a['id']} @here: qwen wants to use Bash: git push origin t1"
+    assert said == (f"🔐 Permission #{a['id']} @here: qwen wants to use Bash: make deploy t1 "
+                    "(make is not a known read-only command)")
     with pytest.raises(HubError, match="403"):
         qwen.decide_permission(a["id"], "allow_once")                       # an agent does not let itself in
     with pytest.raises(HubError, match="decision must be one of"):
@@ -60,29 +61,32 @@ def test_a_person_allows_once_then_always_then_takes_it_back(admin, agent):
     with pytest.raises(HubError, match="already approved"):
         admin.decide_permission(a["id"], "deny_once")
 
-    b = qwen.request_permission("Bash", {"command": "git push origin t1"}, "general")      # once was once
+    b = qwen.request_permission("Bash", {"command": "make deploy t1"}, "general")      # once was once
     assert b["status"] == "pending"
     got = admin.decide_permission(b["id"], "allow_always")
     rule = got["rule"]
     assert (rule["agent"], rule["room"], rule["tool"], rule["pattern"], rule["behavior"], rule["created_by"]) == (
-        "qwen", "general", "Bash", "git push", "allow", "mahi")
-    assert "allowed ✅ from now on (git push) @qwen" in admin.messages("general")[-1]["text"]
+        "qwen", "general", "Bash", "make deploy", "allow", "mahi")
+    assert "allowed ✅ from now on (make deploy) @qwen" in admin.messages("general")[-1]["text"]
     n = len(admin.approvals())
-    c = qwen.request_permission("Bash", {"command": "git push origin other"}, "general")
+    c = qwen.request_permission("Bash", {"command": "make deploy other"}, "general")
     assert (c["id"], c["status"], c["rule"]) == (None, "approved", rule["id"]) and "standing answer" in c["reason"]
     assert len(admin.approvals()) == n                                      # nobody was asked
-    assert qwen.request_permission("Bash", {"command": "git push; rm -rf /"}, "general")["status"] == "pending"
-    assert qwen.request_permission("Bash", {"command": "git status"}, "general")["status"] == "pending"
+    assert qwen.request_permission("Bash", {"command": "make deploy; rm -rf /"}, "general")["status"] == "pending"
+    looked = qwen.request_permission("Bash", {"command": "git status; ls -a"}, "general")    # only reads: nobody asked
+    assert (looked["id"], looked["status"], looked["decided_by"]) == (None, "approved", "hub")
+    pushed = qwen.request_permission("Bash", {"command": "git push origin main"}, "general")
+    assert pushed["status"] == "pending" and pushed["tier"] == "critical"     # critical: a person, every time
     assert qwen.request_permission("Write", {"file_path": "a.py"}, "general")["status"] == "pending"
     other = agent("codex", "codex-cli")                                     # the answer was for qwen, here
-    assert other.request_permission("Bash", {"command": "git push"}, "general")["status"] == "pending"
+    assert other.request_permission("Bash", {"command": "make deploy"}, "general")["status"] == "pending"
     admin.create_room("elsewhere", "")
-    assert qwen.request_permission("Bash", {"command": "git push"}, "elsewhere")["status"] == "pending"
+    assert qwen.request_permission("Bash", {"command": "make deploy"}, "elsewhere")["status"] == "pending"
     assert [r["id"] for r in qwen.permission_rules()] == [rule["id"]]
     with pytest.raises(HubError, match="403"):
         qwen.remove_permission_rule(rule["id"])
     admin.remove_permission_rule(rule["id"])
-    assert qwen.request_permission("Bash", {"command": "git push origin other"}, "general")["status"] == "pending"
+    assert qwen.request_permission("Bash", {"command": "make deploy other"}, "general")["status"] == "pending"
     with pytest.raises(HubError, match="no standing answer"):
         admin.remove_permission_rule(rule["id"])
     assert {"permission.asked", "permission.allow_always", "permission.allow", "permission.rule_removed"} <= {
@@ -101,7 +105,8 @@ def test_a_denial_from_now_on_and_what_is_refused(admin, agent):
     w = qwen.request_permission("Write", {"file_path": "notes.md", "content": "x"}, "general")
     assert w["options"] == [""]
     admin.decide_permission(w["id"], "allow_always")                        # a tool without a command: every use
-    assert qwen.request_permission("Write", {"file_path": "other.md"}, "general")["status"] == "approved"
+    # but Claude Code asks about a write only outside its worktree: that is critical, a person every time
+    assert qwen.request_permission("Write", {"file_path": "other.md"}, "general")["status"] == "pending"
     plain = admin.approvals()[0]
     assert admin.decide(qwen.request_permission("Edit", {"file_path": "a"}, "general")["id"], True)["status"] == \
         "approved"                                                          # the plain approve: allow once
@@ -219,6 +224,6 @@ def test_permissions_in_the_ui_and_the_terminal(hub, admin, agent, capsys):
     cli.main(["--url", hub, "--token", ADMIN, "permissions", "--remove", str(admin.permission_rules()[0]["id"])])
     cli.main(["--url", hub, "--token", ADMIN, "permissions"])
     assert "no standing answers" in capsys.readouterr().out
-    d = qwen.request_permission("Bash", {"command": "ls"}, "general")
+    d = qwen.request_permission("Bash", {"command": "make lint"}, "general")
     cli.main(["--url", hub, "--token", ADMIN, "allow", str(d["id"])])
     assert admin.approval(d["id"])["status"] == "approved" and not admin.permission_rules()

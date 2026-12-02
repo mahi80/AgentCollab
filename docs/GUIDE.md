@@ -342,7 +342,17 @@ The answer is also posted in the room with an @mention of the agent that asked, 
 
 ### Agents ask before they act
 
-What an agent's CLI may not do on its own (a shell command, an edit outside its mode) can wait for you instead of being refused. It shows under 🔔 Needs you with the tool, the command or file, and four answers:
+What an agent's CLI may not do on its own (a shell command, an edit outside its mode) is not refused: the hub decides who answers it, by what it does. Every part of a command line is judged (split at `;`, `&&`, `||`, `|` and new lines, but not inside quotes or `{ }` blocks; wrappers such as `rtk`, `uv run` and `python -m` are seen through), and the line is as risky as its riskiest part:
+
+| What it does | Who answers | Examples |
+|---|---|---|
+| **Safe**: it only reads, or runs the project's own checks, inside the agent's worktree | The hub, at once. Nobody is asked; it is in the audit log, and the project's 👑 Overview counts them | `git status/log/diff/show/ls-files`, `ls`, `cat`, `grep`, `Get-ChildItem`, `Select-String`, `pytest`, `ruff check`, `ruff format --check`, `mypy`, `npm test` |
+| **Routine**: it changes something inside the worktree | **The project's architect** (default), or its people: the setting is on the 👑 Overview. You may answer first; whoever answers first decides | `git rm`, `git commit`, `mkdir`, `pip install -e .`, `npm ci`, `ruff check --fix`, writing a file in the worktree |
+| **Critical**: it reaches outside the worktree | **A person, every time**, marked ⚠️ critical. No standing answer covers it | `git push`, `curl`, `Invoke-WebRequest`, installing a package the plan did not declare, reading `.env` or `~/.ssh`, `sudo`, deleting outside the worktree, anything that touches a protected path (`.github/workflows`), an edit outside the worktree |
+
+The architect gets a small task, *Permission #14: …*, with the request, why it is routine and the task the agent is on, and answers allow or deny with one sentence for the log. It never sees a critical request: a command that talked its way past it could at worst change the agent's own worktree.
+
+What comes to a person shows under 🔔 Needs you with the tool, the command or file, why (routine or ⚠️ critical, and what it does), and four answers:
 
 | Answer | What happens |
 |---|---|
@@ -351,7 +361,7 @@ What an agent's CLI may not do on its own (a shell command, an edit outside its 
 | **Deny** | This call does not run. You can say what to do instead; the agent is told |
 | **Deny always** | Neither does any later one like it |
 
-“Like it” is narrow on purpose. For a command it is the program and its subcommand: allowing `git push origin main` always allows `git push …`, not `git …`. An allow never covers a command that chains another behind it (`git push; rm -rf /` asks again); a deny covers every part of a chained command. For any other tool it is every use of that tool. Your standing answers are listed in the Approvals tab and by `ac permissions`, and each can be removed.
+“Like it” is the kind of each risky part: its program and subcommand. Allowing `git rm -q config.py && pytest -q` always allows `git rm …` (the `pytest` needs no answer), so the next line that removes another file and runs other checks does not ask again; `git mv` still does. A deny covers every part of a chained command. For any other tool it is every use of that tool, but a critical request asks every time whatever stands. Your standing answers are listed in the Approvals tab and by `ac permissions`, and each can be removed.
 
 | Who | How |
 |---|---|

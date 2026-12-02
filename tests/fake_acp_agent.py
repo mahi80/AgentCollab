@@ -68,7 +68,7 @@ def prompt(session: str, cwd: str) -> str:
     else:
         update(session, {"sessionUpdate": "agent_message_chunk",
                          "content": {"type": "text", "text": "was not allowed to write feature.txt; "}})
-    pushed = permit(session, "c3", "execute", "git push origin t1", {"command": "git push origin t1"})
+    pushed = permit(session, "c3", "execute", "make release t1", {"command": "make release t1"})
     update(session, {"sessionUpdate": "agent_message_chunk",
                      "content": {"type": "text", "text": "push " + ("done" if pushed == "yes" else "not allowed")}})
     return "refusal" if MODE == "refuse" else "end_turn"
