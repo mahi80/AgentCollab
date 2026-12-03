@@ -59,6 +59,8 @@ def run(argv: list[str], *, timeout: float | None = None, **kw) -> subprocess.Co
     with subprocess.Popen(argv, **group, **kw) as p:  # noqa: S603 # nosec B603
         _live.add(p)
         try:
+            if stdin_text is not None and hasattr(p.stdin, "reconfigure"):
+                p.stdin.reconfigure(newline="\n")      # as it is: Windows would end each line of it with \r\n
             out, err = p.communicate(stdin_text, timeout=timeout)
         except subprocess.TimeoutExpired:
             kill_tree(p)

@@ -38,7 +38,7 @@ SIGNED_OUT = re.compile(r"not logged in|please run /login|not signed in|please s
                         r"failed to authenticate|oauth session expired|token has been revoked", re.I)
 # The oldest AgentCollab a laptop may run without missing a fix to what runs there (daemon, worker, MCP server).
 # Raised only when such a fix ships: a release that changes only the hub asks nobody to upgrade a laptop.
-LAPTOP_MIN = "0.27.0"
+LAPTOP_MIN = "0.27.1"
 # Below this a laptop's agents cannot do their work at all (before 0.25.5 not one of their commands ran), so the
 # hub has it run none until it is upgraded: work done blind costs more than work that waits. Raised only for a
 # fix of that weight.

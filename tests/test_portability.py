@@ -2,6 +2,8 @@
 prints bytes that are not UTF-8, a prompt longer than the operating system lets a program be started with."""
 
 import ast
+import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -119,6 +121,73 @@ def test_a_prompt_too_long_to_start_a_program_with_is_refused_before_anything_ru
     assert f"more than a program can be started with on this machine ({worker.PROMPT_LIMIT:,})" in why
     assert not ran.exists()
     assert w.run_cli("é" * (worker.PROMPT_LIMIT // 2 - 200))[0] == 0 and ran.exists()   # just under it: runs
+
+
+# A CLI that, like Claude Code in print mode, takes its prompt as an argument or reads it from standard input.
+# It notes what it was started with and what it read, and approves if asked for a verdict.
+READS_STDIN = """import hashlib, json, sys
+read = sys.stdin.buffer.read()
+json.dump({"argv": sys.argv[2:], "bytes": len(read), "sha": hashlib.sha256(read).hexdigest(),
+           "end": read[-40:].decode("utf-8", "replace")}, open(sys.argv[1], "w", encoding="utf-8"))
+print("read it\\nVERDICT: APPROVE")
+"""
+
+
+def test_a_prompt_too_long_for_a_command_line_goes_to_claude_on_stdin(agent, tmp_path):
+    """A pull request's whole diff is in the prompt of its review. On Windows a program can be started with
+    about 24,000 bytes: a change of a few hundred lines was too long for any reviewing agent there."""
+    saw, script = tmp_path / "saw.json", tmp_path / "cli.py"
+    script.write_text(READS_STDIN, encoding="utf-8")
+    cli_ = [sys.executable, str(script), str(saw), "-p", "{prompt}", "--output-format", "json"]
+    w = Worker(client=agent("claude-code", "claude-code", ["code"]), command=cli_, poll_wait=0, log=lambda *_: None,
+               stdin_prompt=True)
+    prompt = "+ a line of a diff, with an é in it\n" * (worker.PROMPT_LIMIT // 12)   # about three times the limit
+    raw = prompt.encode("utf-8")
+    assert len(raw) > 2 * worker.PROMPT_LIMIT
+    code, out = w.run_cli(prompt)
+    got = json.loads(saw.read_text(encoding="utf-8"))
+    assert code == 0 and "read it" in out
+    assert got["argv"] == ["-p", "--output-format", "json"]     # the prompt is no argument: nothing to refuse
+    # and it arrives as it is: every byte, each line ending as it was (Windows would have made them \r\n)
+    assert (got["bytes"], got["sha"]) == (len(raw), hashlib.sha256(raw).hexdigest())
+    saw.unlink()
+    assert w.run_cli("short")[0] == 0                           # a prompt that fits is an argument, as before
+    got = json.loads(saw.read_text(encoding="utf-8"))
+    assert got["argv"] == ["-p", "short", "--output-format", "json"] and got["bytes"] == 0
+    saw.unlink()
+    code, why = w.run_cli("x" * (worker.STDIN_LIMIT + 1))       # more than an agent is handed at once
+    assert code == worker.TOO_LONG and not saw.exists()
+    assert why == (f"the prompt is {worker.STDIN_LIMIT + 1:,} bytes, more than an agent is handed at once "
+                   f"({worker.STDIN_LIMIT:,})")
+    # which CLIs read their prompt there is known by their name, as what lets each edit files is
+    w.stdin_prompt = None
+    assert w.run_cli(prompt)[0] == worker.TOO_LONG and not saw.exists()      # python is not one of them
+    assert worker.takes_stdin(worker.PRESETS["claude"])
+    assert worker.takes_stdin([str(tmp_path / "Claude.EXE"), "-p", "{prompt}", "--permission-prompt-tool", "x"])
+    assert [name for name, command in worker.PRESETS.items() if worker.takes_stdin(command)] == ["claude"]
+    assert not worker.takes_stdin(["claude", "--prompt={prompt}"]) and not worker.takes_stdin(["claude", "-p"])
+    assert not worker.takes_stdin([])
+
+
+def test_a_change_too_long_for_a_command_line_is_reviewed_by_claude_all_the_same(admin, agent, tmp_path):
+    admin.create_workspace("app", "mahi80/app", ci_required=False)
+    admin.workspace_settings("app", pre_push_review=True)
+    coder = agent("qwen", "qwen-code", ["code"], workspaces=["app"])
+    reviewer = agent("claude-code", "claude-code", ["review"], workspaces=["app"])
+    t = admin.create_task("app", "Regenerate the fixtures", requires=["code"])
+    coder.claim(task_id=t["id"])
+    lines = (worker.PROMPT_LIMIT + 10_000) // 12
+    coder.mr(t["id"], "diff --git a/data.txt b/data.txt\nnew file mode 100644\n--- /dev/null\n+++ b/data.txt\n"
+                      f"@@ -0,0 +1,{lines} @@\n" + "+0123456789\n" * lines, "new fixtures", "0" * 40)
+    saw, script = tmp_path / "saw.json", tmp_path / "cli.py"
+    script.write_text(READS_STDIN, encoding="utf-8")
+    Worker(client=reviewer, command=[sys.executable, str(script), str(saw), "-p", "{prompt}"], workspace="app",
+           poll_wait=0, log=lambda *_: None, stdin_prompt=True).step(0)
+    got = json.loads(saw.read_text(encoding="utf-8"))
+    assert got["bytes"] > worker.PROMPT_LIMIT + 10_000 and got["argv"] == ["-p"]
+    assert got["end"].endswith("+0123456789\n\n```")            # all of the change, to its last line
+    review = [x for x in admin.tasks() if x["kind"] == "review"][0]
+    assert review["status"] == "done" and admin.task(t["id"])["mr_approved"]
 
 
 def test_a_change_too_long_for_one_prompt_is_not_approved_by_an_agent_that_read_part_of_it(admin, agent, tmp_path):

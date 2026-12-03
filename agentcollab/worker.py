@@ -196,9 +196,24 @@ def mcp_config_path(url: str, token: str, name: str, workspace: str | None = Non
 
 WINDOWS = os.name == "nt"
 # A program is started with its prompt as one argument, and an argument has a size limit: 128 KiB on Linux, and
-# 32,767 characters for the whole command line on Windows. Bytes of prompt a worker hands over at most.
+# 32,767 characters for the whole command line on Windows. Bytes of prompt a worker hands over that way at most.
 PROMPT_LIMIT = 24_000 if WINDOWS else 120_000
-TOO_LONG = 125                   # stands in for an exit code: no program was started, the prompt is over that limit
+# The CLIs that read their prompt from standard input when they get none as an argument. What a program reads
+# there has no such limit, so a prompt too long for the command line goes to these that way (a pull request's
+# whole diff is in the prompt of its review: on Windows the limit is reached by a change of a few hundred lines).
+# Claude Code: in print mode its prompt is "an argument or piped on stdin".
+STDIN_PROMPT = {"claude"}
+STDIN_LIMIT = 400_000            # bytes of prompt handed over on stdin at most: a change larger than that is split
+TOO_LONG = 125                   # stands in for an exit code: no program was started, the prompt is over the limit
+
+
+def takes_stdin(command: list[str]) -> bool:
+    """Does this command's CLI read its prompt from standard input when it gets none as an argument? Only for
+    a command that has the prompt as one argument of its own: that argument is then left out."""
+    if not command or "{prompt}" not in command:
+        return False
+    name = Path(command[0]).name.lower()
+    return (name[:-4] if name.endswith((".exe", ".cmd")) else name) in STDIN_PROMPT
 
 
 def batch_file(program: str) -> str | None:
@@ -280,6 +295,8 @@ class Worker:
     mr_poll: float = 5               # how often to check whether the internal MR was reviewed
     mr_wait: float = 3600            # how long to wait for that review
     check_again: float = 30          # a live check that failed is run once more after this long, before it is said
+    stdin_prompt: bool | None = None  # a prompt too long for a command line goes to the CLI on stdin (None: when
+    #                                   the CLI is one that is known to read it there)
     name: str = ""
     log: callable = print
 
@@ -355,7 +372,11 @@ class Worker:
         if self.rules:
             prompt = f"{self.rules}\n\n---\n\n{prompt}"
         size = len(prompt.encode("utf-8", "replace"))
-        if size > PROMPT_LIMIT:      # the operating system would refuse to start the program: say so instead
+        reads = takes_stdin(self.command) if self.stdin_prompt is None else self.stdin_prompt
+        on_stdin = size > PROMPT_LIMIT and reads and self.adapter is None
+        if on_stdin and size > STDIN_LIMIT:
+            return TOO_LONG, f"the prompt is {size:,} bytes, more than an agent is handed at once ({STDIN_LIMIT:,})"
+        if size > PROMPT_LIMIT and not on_stdin:    # the system would refuse to start the program: say so instead
             return TOO_LONG, (f"the prompt is {size:,} bytes, more than a program can be started with on this "
                               f"machine ({PROMPT_LIMIT:,})")
         stop = threading.Event()
@@ -382,7 +403,7 @@ class Worker:
                 code, raw, usage = self.adapter.run(prompt, cwd or self.cwd, env, self.timeout,
                                                     run_id=f"ac-t{task_id}-{int(time.time())}" if task_id else "")
             else:
-                code, raw = self._run_cli(prompt, cwd, edits)
+                code, raw = self._run_cli(prompt, cwd, edits, on_stdin)
             out = result_text(raw)
             return code, out
         finally:
@@ -408,8 +429,13 @@ class Worker:
                 "AGENTCOLLAB_TOKEN": self.client.token, "AGENTCOLLAB_AGENT": self.name,
                 **self._task_env.get(cwd or "", {})}
 
-    def _run_cli(self, prompt: str, cwd: str | None = None, edits: bool = False) -> tuple[int, str]:
-        if any("{prompt}" in a for a in self.command):
+    def _run_cli(self, prompt: str, cwd: str | None = None, edits: bool = False,
+                 on_stdin: bool = False) -> tuple[int, str]:
+        """`on_stdin`: the prompt is too long for a command line, and this CLI reads it from standard input
+        when it gets none as an argument."""
+        if on_stdin:
+            argv = [a for a in self.command if a != "{prompt}"]
+        elif any("{prompt}" in a for a in self.command):
             argv = [a.replace("{prompt}", prompt) for a in self.command]
         else:
             argv = self.command + [prompt]
@@ -422,9 +448,11 @@ class Worker:
         try:
             # argv is the operator-configured agent CLI; the prompt is one argument (no shell)
             # an agent's output is for reading: a byte that is not UTF-8 shows as U+FFFD, it does not stop the task
-            # stdin is empty: a CLI that reads its input when it has no terminal must not wait for typing nobody does
+            # stdin is empty (unless it carries the prompt): a CLI that reads its input when it has no terminal
+            # must not wait for typing nobody does
+            feed = {"stdin": subprocess.PIPE, "input": prompt} if on_stdin else {"stdin": subprocess.DEVNULL}
             p = winproc.run(argv, cwd=cwd or self.cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            encoding="utf-8", errors="replace", timeout=self.timeout, stdin=subprocess.DEVNULL)
+                            encoding="utf-8", errors="replace", timeout=self.timeout, **feed)
         except FileNotFoundError:
             return 127, f"command not found: {argv[0]}"
         except OSError as e:   # there, but not something this machine starts: no permission, not a program
