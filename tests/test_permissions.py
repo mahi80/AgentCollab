@@ -120,6 +120,32 @@ def test_a_denial_from_now_on_and_what_is_refused(admin, agent):
     assert plain["kind"] == "permission"
 
 
+def wire(res) -> tuple[list, dict | None]:
+    """A tool's result as it goes to the client: its content blocks, and the structured copy beside them (none
+    is what every tool of this server sends). mcp 1.x gives the blocks, or (blocks, structure); 2.x an object."""
+    if isinstance(res, tuple):
+        return list(res[0]), res[1]
+    if isinstance(res, list):
+        return res, None
+    return list(res.content), res.structured_content
+
+
+def test_no_tool_sends_a_structured_copy_of_its_answer(admin, agent):
+    """What a client makes of a structured copy differs: Claude Code hands the model that copy in place of the
+    text, so every answer of this server reached it as {"result": "..."} with its line breaks escaped, and the
+    permission answer not at all. Every tool here answers in text alone."""
+    server = build(agent("claude", "claude-code"))
+
+    async def run():
+        tools = await server.list_tools()
+        declared = [t.name for t in tools if getattr(t, "outputSchema", None) or getattr(t, "output_schema", None)]
+        assert len(tools) > 50 and declared == []
+        for name, args in (("whoami", {}), ("list_tasks", {}), ("check_inbox", {})):
+            content, structured = wire(await server.call_tool(name, args))
+            assert structured is None and content[0].type == "text" and "\\n" not in content[0].text, name
+    asyncio.run(run())
+
+
 def test_claude_codes_permission_tool_gets_an_answer_it_can_read(admin, agent, monkeypatch):
     claude = agent("claude", "claude-code")
     t = admin.create_task("general", "Deploy script", assignee="claude")
@@ -128,12 +154,14 @@ def test_claude_codes_permission_tool_gets_an_answer_it_can_read(admin, agent, m
     server = build(claude)
 
     async def call(**args):
-        res = await server.call_tool("permission_prompt", args)
-        content, structured = res if isinstance(res, tuple) else (res.content, res.structured_content)
+        content, structured = wire(await server.call_tool("permission_prompt", args))
+        # CardFlow's agents got "Permission prompt tool returned an invalid result" on every tool call. Claude
+        # Code takes the answer as ONE block of text, the decision as JSON, and nothing beside it: given a
+        # structured copy too ({"result": "<the text>"} around a string, or the decision as a dict), it reads
+        # that copy as a plain string and refuses it (Claude Code 2.1.335: jC() and the permission tool's check).
+        assert structured is None and len(content) == 1 and content[0].type == "text", (content, structured)
         decision = json.loads(content[0].text)
-        # CardFlow's agents got "Permission prompt tool returned an invalid result" on every tool call: the
-        # structured part was {"result": "<the decision as a string>"}. Both parts are the decision itself now.
-        assert structured == decision and decision["behavior"] in ("allow", "deny"), structured
+        assert decision["behavior"] in ("allow", "deny"), decision
         return decision
 
     def decide(decision, message="", kind="permission"):

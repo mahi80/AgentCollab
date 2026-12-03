@@ -391,16 +391,39 @@ def test_a_task_blocked_by_its_surroundings_is_tried_again_by_itself(fast_hub, m
     assert admin.task(signed_out["id"])["status"] == "blocked"
 
 
-def test_a_laptop_with_an_older_agentcollab_is_said(admin, hub):
+def test_a_laptop_with_an_older_agentcollab_is_said(admin, hub, monkeypatch):
     from agentcollab import __version__
+    monkeypatch.setattr("agentcollab.hub.LAPTOP_NEEDS", "0.0.1")       # behind on fixes, not unable to work
     laptop = Client(hub, admin.add_machine("desk")["token"])
     admin.create_workspace("shop", "mahi80/shop")
     for _ in range(2):
         laptop.machine_heartbeat("desk", "desk.local", "0.1.0", {"shop": "/code/shop"}, [], ["claude"], 0, [])
     said = [m["text"] for m in admin.messages("shop") + admin.messages("general") if "runs AgentCollab" in m["text"]]
-    assert said == ["💻 desk runs AgentCollab 0.1.0; laptops need 0.25.3 or later, or their agents lack fixes. "
+    assert said == ["💻 desk runs AgentCollab 0.1.0; laptops need 0.25.5 or later, or their agents lack fixes. "
                     "On that laptop: `python -m pip install -U \"git+https://github.com/mahi80/AgentCollab@main\"`, "
                     "then start its daemon again."]                                             # once, not each beat
     laptop.machine_heartbeat("desk", "desk.local", __version__, {"shop": "/code/shop"}, [], ["claude"], 0, [])
     from agentcollab.hub import older
-    assert older("0.25.2") and not older("0.25.3") and not older(__version__) and older("")
+    assert older("0.25.4") and not older("0.25.5") and not older(__version__) and older("")
+    assert older("0.25.5", "0.26.0") and not older("0.26.0", "0.26.0")
+
+
+def test_a_laptop_whose_agents_cannot_run_a_command_runs_none(admin, agent, hub):
+    """Before 0.25.5 not one command of an agent ran (Claude Code refused every answer of the hub's permission
+    tool), so CardFlow's agents wrote code for a day that nobody had run. A laptop that old is given nothing to
+    run until it is upgraded: work that waits costs less than work done blind."""
+    from agentcollab import __version__
+    laptop = Client(hub, admin.add_machine("desk")["token"])
+    admin.create_workspace("shop", "mahi80/shop")
+    agent("dev", "claude-code", ["code"], workspaces=["shop"])
+    beat = ("desk", "desk.local", {"shop": "/code/shop"}, [], ["claude"], 0, [])
+    laptop.machine_heartbeat(*beat[:2], __version__, *beat[2:])
+    admin.start_agent("dev", "desk", "claude")
+    assert [f["agent"] for f in laptop.machine_heartbeat(*beat[:2], __version__, *beat[2:])["agents"]] == ["dev"]
+    assert laptop.machine_heartbeat(*beat[:2], "0.25.4", *beat[2:])["agents"] == []
+    said = [m["text"] for m in admin.messages("shop") if "runs AgentCollab" in m["text"]]
+    assert said == ["💻 desk runs AgentCollab 0.25.4, with which agents cannot run a command (fixed in 0.25.5): they "
+                    "would write code nobody ran. So the hub runs no agent on desk until it is upgraded. On that "
+                    "laptop: `python -m pip install -U \"git+https://github.com/mahi80/AgentCollab@main\"`, then "
+                    "start its daemon again."]
+    assert [f["agent"] for f in laptop.machine_heartbeat(*beat[:2], __version__, *beat[2:])["agents"]] == ["dev"]

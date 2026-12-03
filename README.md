@@ -134,6 +134,7 @@ flowchart LR
 | **🔍 Reviewer agent** | Reviews every pull request, preferably from another vendor's CLI than the author's (CardFlow: Qoder reviews Claude's work). A push after its approval drops the approval and is reviewed again |
 | **Twin** | Keeps Jira and Confluence in step with the hub: a task is a Jira issue, an approved document is a Confluence page. A status someone sets in Jira is not pushed back; an edit made in Confluence comes back as a proposed version that waits for approval |
 | **Skills** | A skill from [skills.sh](https://skills.sh), or your own, is added with `ac skill add`; once a person approves it, every agent reads it over MCP as `skill://<name>/SKILL.md`, next to `skill://teamwork/SKILL.md` on how to work on the hub |
+| **Live check** | When a laptop's CLI or AgentCollab changes, and once a day, one worker there has the real CLI run one harmless command through the hub, and says in the project's room whether it could. A laptop too old to run commands is given no agents until it is upgraded |
 | **Role agents** | Build, test and fix the tasks of their role, each on its own branch |
 | **👤 You** | Approve the plan and each stage gate; answer critical permission requests; approve merges that touch protected paths (the CI workflow) or that the policy check stops; sign a CLI in when the hub says it is signed out |
 
@@ -155,7 +156,7 @@ The full flow, from a requirement to a deploy, with every step a person decides:
 
 ## Status
 
-Version 0.25.4. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
+Version 0.25.5. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
 
 ## Paid support from the author
 

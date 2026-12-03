@@ -38,14 +38,18 @@ SIGNED_OUT = re.compile(r"not logged in|please run /login|not signed in|please s
                         r"failed to authenticate|oauth session expired|token has been revoked", re.I)
 # The oldest AgentCollab a laptop may run without missing a fix to what runs there (daemon, worker, MCP server).
 # Raised only when such a fix ships: a release that changes only the hub asks nobody to upgrade a laptop.
-LAPTOP_MIN = "0.25.3"
+LAPTOP_MIN = "0.25.5"
+# Below this a laptop's agents cannot do their work at all (before 0.25.5 not one of their commands ran), so the
+# hub has it run none until it is upgraded: work done blind costs more than work that waits. Raised only for a
+# fix of that weight.
+LAPTOP_NEEDS = "0.25.5"
 
 
-def older(version: str | None) -> bool:
+def older(version: str | None, than: str | None = None) -> bool:
     """Whether a laptop's AgentCollab lacks fixes to what runs on laptops (a missing or odd version: yes)."""
     def parts(v: str) -> tuple[int, ...]:
         return tuple(int(x) for x in re.findall(r"\d+", v or "")[:3]) or (0,)
-    return parts(version or "") < parts(LAPTOP_MIN)
+    return parts(version or "") < parts(than or LAPTOP_MIN)
 
 
 ENV_RETRIES = int(os.environ.get("AGENTCOLLAB_ENV_RETRIES", "3"))
@@ -55,6 +59,14 @@ ENV_BLOCK = re.compile(r"attempts timed out|stopped responding|printed nothing|"
                        r"credit balance|rate.?limit|429|could not be reached|connection (?:refused|reset)", re.I)
 ARCHITECT_GRACE = float(os.environ.get("AGENTCOLLAB_ARCHITECT_GRACE", "300"))  # seconds a routine request waits
                                                                                # for the architect to take it up
+# An agent saying, in its own words, that it could not run commands: it worked blind, and what it pushed was
+# never run. CardFlow's agents said so in every result for a day ("Every Bash and PowerShell call failed with a
+# permission-prompt error", "shell is denied in this session") and nobody was told.
+BLIND = re.compile(r"permission[- ]prompt|permission[- ]tool|\bno (?:shell\b|approval surface)|"
+                   r"\b(?:shell|bash|powershell)\b[^.\n]{0,80}?\b(?:denied|rejected|blocked|unavailable|"
+                   r"fail\w*|errored|permission errors?)|"
+                   r"\b(?:denied|blocked|unavailable|rejected)\b[^.\n]{0,25}\bin this session", re.I)
+BLIND_SAID_EVERY = 3600.0       # seconds: said once an hour for an agent on a laptop
 
 
 # ---------- request bodies ----------
@@ -1358,6 +1370,29 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         elif status == "done":
             store.cli_signed_out(f["machine"], f["preset"], out=False)
 
+    blind_said: dict[tuple[str, str], float] = {}
+
+    async def note_blind(me: dict, text: str, room: str) -> None:
+        """An agent that reports it could not run commands: tell the people, with its own words. It goes by
+        what the agent wrote, so it only tells; it stops nothing."""
+        found = BLIND.search(text or "") if me["kind"] == "agent" else None
+        if not found:
+            return
+        where = (store.get_fleet(me["name"]) or {}).get("machine") or "its machine"
+        if time.time() - blind_said.get((me["name"], where), 0) < BLIND_SAID_EVERY:
+            return
+        blind_said[(me["name"], where)] = time.time()
+        start = max(text.rfind("\n", 0, found.start()), text.rfind(". ", 0, found.start())) + 1
+        end = min((x for x in (text.find("\n", found.end()), text.find(". ", found.end())) if x != -1),
+                  default=len(text))
+        line = " ".join(text[start:end + 1].split())[:240]
+        await log(HUB, "cli.blind", f"agent:{me['name']}", {"machine": where, "said": line})
+        await say(room, f"⚠️ {me['name']} on {where} says it could not run commands: “{line}” What it wrote "
+                        f"there was not run or tested. If other agents on {where} say the same, the CLI there "
+                        "cannot use the hub: upgrade AgentCollab on that laptop first "
+                        "(`python -m pip install -U \"git+https://github.com/mahi80/AgentCollab@main\"`, then "
+                        "start its daemon again).")
+
     warned_versions: dict[str, str] = {}
 
     async def review_outdated(t: dict, head: str | None) -> dict:
@@ -1692,6 +1727,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             raise StoreError("a change request is finished with submit_change (its changes, or none), so that a "
                              "person sees what it changes", 409)
         await note_sign_in(me, body.status, body.result or "")
+        await note_blind(me, body.result or "", before["room"])
         paused = before["status"] == "blocked" and any(
             a["task_id"] == tid and a["kind"] == "policy" for a in store.list_approvals("pending"))
         if paused and not over(me, before) and body.status in ("done", "failed", "blocked"):
@@ -2087,6 +2123,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             raise HTTPException(403, f"claim review task {tid} first")
         if body.verdict not in ("approve", "changes"):
             raise StoreError("verdict must be 'approve' or 'changes'")
+        await note_blind(me, body.comments or "", r["room"])
         parent = store.require_task(r["parent_id"])
         ws = store.require_workspace(parent["workspace"])
         author = store.get_agent(parent["claimed_by"] or "")
@@ -2827,13 +2864,19 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                                owner=who["owner"], accept=body.accept, accept_in=body.accept_in)
         if (name, json.dumps(m["report"], sort_keys=True)) not in before:   # only a change is news
             await events.emit("agent", {"machine": name})
+        blind = older(body.version, LAPTOP_NEEDS)
         if older(body.version) and warned_versions.get(name) != body.version:     # said once per version
             warned_versions[name] = body.version
             room = next((w for w in sorted(body.repos) if store.get_room(w)), "general")
-            await say(room, f"💻 {name} runs AgentCollab {body.version or 'of an unknown version'}; laptops need "
-                            f"{LAPTOP_MIN} or later, or their agents lack fixes. On that laptop: "
-                            "`python -m pip install -U \"git+https://github.com/mahi80/AgentCollab@main\"`, then "
-                            "start its daemon again.")
+            runs = f"💻 {name} runs AgentCollab {body.version or 'of an unknown version'}"
+            how = ("On that laptop: `python -m pip install -U \"git+https://github.com/mahi80/AgentCollab@main\"`, "
+                   "then start its daemon again.")
+            if blind:
+                await say(room, f"{runs}, with which agents cannot run a command (fixed in {LAPTOP_NEEDS}): they "
+                                f"would write code nobody ran. So the hub runs no agent on {name} until it is "
+                                f"upgraded. {how}")
+            else:
+                await say(room, f"{runs}; laptops need {LAPTOP_MIN} or later, or their agents lack fixes. {how}")
         for ws_name in sorted(body.repos):      # the work may have changed since this machine last asked
             ws = store.get_workspace(ws_name)
             try:
@@ -2841,7 +2884,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                     await staff(ws_name)
             except Exception as e:      # the machine still has to learn what it should run
                 print(f"staffing {ws_name}: {e!r}", flush=True)
-        wanted = store.list_fleet(name)
+        wanted = [] if blind else store.list_fleet(name)      # a laptop that cannot do the work runs none of it
         for f in wanted:        # which of this laptop's clones each agent may work in
             f["workspaces"] = (store.get_agent(f["agent"]) or {}).get("workspaces", [])
         return {"agents": wanted, "interval": 5, "owner": m["owner"]}
@@ -3412,7 +3455,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         ws = store.get_workspace(task["workspace"]) if task and task.get("workspace") else None
         from .policy import merged_policy
         protected = permissions.fragments(merged_policy(ws["policy"] if ws else None)["protected_paths"])
-        inside = (f"-worktrees/agent__{me['name']}__",)     # a full path into its own worktree is inside it
+        # a full path into its own worktree is inside it, and so is the checkout its worker makes it for a review
+        inside = (f"-worktrees/agent__{me['name']}__", f"-worktrees/review__{me['name']}__")
         level, why = permissions.tier(body.tool, body.input, protected, inside)
         line = (f"{body.tool}: {permissions.describe(body.tool, body.input, inside)}"   # what a person reads
                 if permissions.command_of(body.input) else permissions.summary(body.tool, body.input))

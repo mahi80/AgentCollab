@@ -6,22 +6,25 @@ and posts the answer back. Several workers on different CLIs = agents working in
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import re
 import shlex
 import shutil
+import socket
 import subprocess  # nosec B404
 import sys
 import tempfile
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import gitutil, skills, winproc
+from . import __version__, gitutil, skills, winproc
 from . import sandbox as sandboxes
 from .sdk import Client, HubError
 from .winproc import NO_WINDOW
@@ -92,6 +95,14 @@ Code quality rules (SonarQube / Pylint style):
 - Handle errors explicitly (no bare except/pass); close resources (with-blocks); set timeouts on network calls.
 - Add or update tests for new behaviour; keep coverage on changed code >= 80%.
 - Don't silence linters (no blanket noqa / pylint: disable) unless justified in a comment.
+"""
+
+# CardFlow's pull requests failed CI on a line two characters too long and on a signature the formatter wanted
+# on one line: nothing had been run before the push.
+CHECK_FIRST = """
+Before you finish, run what this project's CI runs (its tests, its linter, its formatter's check: the CI workflow
+or the README names the commands) and fix what they report. A push that fails CI comes back as one more task. If
+a command cannot be run here, say which one and why in your summary, in one line.
 """
 
 REVIEW_CHECKLIST = """Review checklist (block on any MUST):
@@ -201,6 +212,46 @@ def batch_file(program: str) -> str | None:
         return None
     return (f"{Path(found).name} is a batch file, and Windows cannot hand a prompt to one safely. Run the worker in "
             f"WSL, or give --cmd the program behind it (for example: node C:/path/to/cli.js)")
+
+
+# ---- the live check: can this CLI, on this laptop, run a command the way an agent at work runs every one? ----
+# Asked of the hub's permission tool, allowed by the hub, run by the CLI. Everything else in the tests stands in
+# for the CLI; this is the one run with the real one, and what it finds is said where people look. CardFlow's
+# agents could not run a command for a day (Claude Code refused every answer of the permission tool), and the
+# first anybody knew of it was pull requests failing CI on what no agent had been able to run.
+CHECK_COMMAND = "git rev-parse HEAD:"       # the hub allows it by itself (git, reading only); a model cannot guess it
+CHECK_PROMPT = ("This is a self-test of your tools, not a task. Run exactly this command with your shell tool, "
+                f"once: `{CHECK_COMMAND}`\nReply with the command's output and nothing else. If the command could "
+                "not be run, reply with the word FAILED and then the exact error text you were given.")
+CHECK_EVERY = 24 * 3600.0       # seconds: a CLI that updates itself is checked again by its new version at once
+CHECK_TAKES = 240.0             # seconds one check may take
+
+
+def checked_path() -> Path:
+    return Path.home() / ".agentcollab" / "checked.json"
+
+
+def cli_version(program: str) -> str:
+    """What `program --version` prints first (""  when it cannot be asked): a CLI that updates itself is a
+    different program the next morning."""
+    try:
+        p = winproc.run([program, "--version"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                        stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return ((p.stdout or "").strip().splitlines() or [""])[0][:60]
+
+
+def check_repo() -> tuple[str, str]:
+    """A scratch repository for the live check, and what the check's command prints in it: the id of a tree
+    that holds one file of random text. It is in no file a model could read instead of running the command."""
+    tmp = tempfile.mkdtemp(prefix="agentcollab-check-")
+    (Path(tmp) / "check.txt").write_text(uuid.uuid4().hex + "\n", encoding="utf-8")
+    for args in (("init", "-q"), ("add", "check.txt"),
+                 ("-c", "user.name=agentcollab", "-c", "user.email=check@agentcollab.invalid", "commit", "-q",
+                  "-m", "check")):
+        gitutil.git(*args, cwd=tmp)
+    return tmp, gitutil.git("rev-parse", "HEAD:", cwd=tmp).strip()
 
 
 @dataclass
@@ -460,7 +511,7 @@ class Worker:
                   + self.history(t) +
                   f"\nYou are in a git worktree on branch `{t['branch']}`. {what} Edit files and run tests as needed. "
                   + self.lay_out_skills(wt, t.get("workspace"))
-                  + (self.start_sandbox(t, wt, box, cfg) if box else "") + QUALITY_RULES +
+                  + (self.start_sandbox(t, wt, box, cfg) if box else "") + QUALITY_RULES + CHECK_FIRST +
                   "\nDo not push or open PRs yourself; the worker commits and pushes. End with a short summary.")
         try:
             code, out = self.run_cli(prompt, cwd=wt, task_id=t["id"], purpose=t["kind"])
@@ -856,7 +907,7 @@ class Worker:
         self.client.complete(t["id"], f"drafted “{name}”; waiting for human approval", "done")
 
     def do_review(self, t: dict) -> None:
-        """Review task: read the PR diff from the hub (no checkout needed), ask the CLI for a verdict."""
+        """Review task: the PR's diff from the hub, the PR's own files to read beside it, a verdict from the CLI."""
         d = self.client.diff(t["id"], with_patch=bool(self._sandbox_cfg(t).get("verify")))
         run = d.get("sandbox")
         evidence = ""
@@ -875,11 +926,18 @@ class Worker:
                          f"```\n{own['output'][-1500:]}\n```\n"
                          + ("" if own["status"] == "passed" else
                             "Because your own run did not pass, your verdict is CHANGES: say what failed.\n"))
+        wt = self.review_checkout(t, d)
         prompt = (self.preamble(t["room"], t) + f"\nReview PR #{d['pr']} ({d['url']}) for task: {t['title']}\n"
-                  + REVIEW_CHECKLIST + evidence + "Give concrete, actionable comments with file:line.\n"
+                  + REVIEW_CHECKLIST + evidence + self.review_ground(wt, d)
+                  + "Give concrete, actionable comments with file:line.\n"
                   "Your LAST line must be exactly `VERDICT: APPROVE` or `VERDICT: CHANGES`.\n\n"
                   f"```diff\n{d['diff']}\n```")
-        code, out = self.run_cli(prompt, task_id=t["id"], purpose="review")
+        try:
+            code, out = self.run_cli(prompt, cwd=wt, task_id=t["id"], purpose="review", edits=False)
+        finally:
+            if wt:      # the copy was for this review only
+                self._task_env.pop(wt, None)
+                gitutil.remove_worktree(self.repo, wt)
         if code == TOO_LONG:        # the next agent could not be handed it either: a person reviews it, or it is split
             self.client.complete(t["id"], f"this change is too long for a reviewing agent ({out}). A person "
                                  "reviews it, or it is split into smaller changes.", "blocked")
@@ -893,6 +951,50 @@ class Worker:
             comments = (f"The change did not pass in the reviewer's own sandbox run ({own['status']}):\n"
                         f"{own['output'][-2000:]}\n\n{comments}")
         self.client.review(t["id"], verdict, comments[:15000])
+
+    def review_checkout(self, t: dict, d: dict) -> str | None:
+        """The pull request's own files for its reviewer to read (and to run its checks in, where the CLI can):
+        a throwaway worktree at the commit the diff is of. Without it a reviewer sat in the project's clone,
+        which holds whatever was last checked out there (CardFlow's was from before there was any code), and
+        asked for changes over files it could not find."""
+        if not self.repo or not d.get("pr"):
+            return None
+        why = "the hub named no commit and no branch"
+        # the commit the diff is of; a clone that does not have it yet (just pushed) has its branch
+        for ref in filter(None, (d.get("head_sha"), f"origin/{d['branch']}" if d.get("branch") else None)):
+            try:
+                return gitutil.checkout_detached(self.repo, ref, f"review__{self.name}__t{t['id']}")
+            except Exception as e:      # pylint: disable=broad-exception-caught
+                why = str(e)
+        self.log(f"[{self.name}] reviewing task #{t['id']} without a copy of its files: {why[:300]}")
+        return None     # a review of the diff alone is still a review
+
+    # what an operator's own command may carry to let a CLI run anything unasked
+    RUNS_UNASKED = ("--dangerously-skip-permissions", "--yolo", "--full-auto", "--allow-all-tools", "--allow-all",
+                    "--dangerously-bypass-approvals-and-sandbox")
+
+    def can_run(self) -> bool:
+        """Whether this worker's CLI can run a command while it only reads: by asking the hub (its permission
+        tool), or because its operator lets it run anything. A headless CLI with neither refuses every command."""
+        return any(a in self.command for a in ("--permission-prompt-tool", *self.RUNS_UNASKED))
+
+    def review_ground(self, wt: str | None, d: dict) -> str:
+        """What a reviewer has to go on, said plainly. Reviewers that were not told looked for the code where
+        it was not, tried commands their CLI refuses, looked for a way to submit, and asked for changes over
+        what they could not check."""
+        at = str(d.get("head_sha") or d.get("branch") or "")[:12]
+        where = (f"Your directory is a copy of this pull request's files at {at}: read any file there for "
+                 "context. It is thrown away after the review, so change nothing in it.\n"
+                 if wt else
+                 "Your directory is not this pull request's code (it may be an older copy of the project): go by "
+                 "the diff below.\n")
+        runs = ("You may run the project's own checks there (its tests, its linter) to see for yourself.\n"
+                if wt and self.can_run() else
+                "You cannot run commands in this review, so do not try: review by reading. GitHub's CI runs the "
+                "tests and the linters on every push, and the hub sends a failure back to the author by itself.\n")
+        return ("\nHow this review works: your answer is the review. The worker posts it, with your verdict, so "
+                "there is nothing to submit and no pull request to fetch.\n" + where + runs
+                + "Ask for changes for what is wrong in the change, not for what you could not run or look up.\n")
 
     def verify_in_sandbox(self, t: dict, change: dict) -> dict | None:
         """In projects that ask for it, the reviewer does not take the author's word: it checks the change out
@@ -1001,6 +1103,91 @@ class Worker:
                 self.log(f"[{self.name}] orchestrator: {verb} {rest.strip()[:80]} was not done: {e}")
         return done
 
+    # ---------- the live check ----------
+    def live_check(self) -> tuple[bool, str]:
+        """One real run of this worker's CLI: (it ran the command, what it said). Nothing of a task is in it."""
+        tmp, expected = check_repo()
+        try:
+            argv = ([a.replace("{prompt}", CHECK_PROMPT) for a in self.command]
+                    if any("{prompt}" in a for a in self.command) else self.command + [CHECK_PROMPT])
+            p = winproc.run(argv, cwd=tmp, env=self._env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            encoding="utf-8", errors="replace", timeout=CHECK_TAKES, stdin=subprocess.DEVNULL)
+            said = result_text(((p.stdout or "").strip() or (p.stderr or "").strip()) or "(it printed nothing)")
+        except subprocess.TimeoutExpired:
+            said = f"it did not answer in {CHECK_TAKES:.0f} seconds"
+        except OSError as e:
+            said = f"could not start {self.command[0]}: {e.strerror or e}"
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        return expected in said and "FAILED" not in said, " ".join(said.split())[:400]
+
+    def check_once(self, now: float | None = None) -> bool | None:
+        """The live check, when it is due: this CLI's version or AgentCollab's changed since it last ran on
+        this laptop, or a day went by. One worker of a laptop runs it; the others read what it found. Its
+        outcome is said in the project's room when it is new. Returns it (None: not due, or not a CLI that
+        asks the hub before it runs a command, which is what the check is of)."""
+        if "--permission-prompt-tool" not in self.command:
+            return None
+        now = time.time() if now is None else now
+        program = Path(self.command[0]).name
+        key = f"{self.command[0]} {cli_version(self.command[0])} / agentcollab {__version__}"
+        path = checked_path()
+        try:
+            seen = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            seen = {}
+        last = seen.get(key) or {}
+        if last and now - last.get("at", 0) < CHECK_EVERY:
+            return None                 # checked lately
+        # a laptop's workers start together: the first one here checks, the others leave it to that one
+        lock = path.with_name(f"checking-{hashlib.sha256(key.encode()).hexdigest()[:12]}.lock")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        except FileExistsError:
+            if time.time() - lock.stat().st_mtime < 2 * CHECK_TAKES:
+                return None
+            os.utime(lock)              # left by a worker that was stopped mid-check
+        except OSError as e:
+            self.log(f"[{self.name}] no live check: cannot write in {path.parent}: {e}")
+            return None
+        try:
+            ok, said = self.live_check()
+            try:
+                keep = {k: v for k, v in seen.items() if now - v.get("at", 0) < 30 * 86400}
+                path.write_text(json.dumps({**keep, key: {"ok": ok, "at": now, "said": said}}, indent=1),
+                                encoding="utf-8")
+            except OSError as e:
+                self.log(f"[{self.name}] could not keep the live check's outcome: {e}")
+        finally:
+            lock.unlink(missing_ok=True)
+        where = os.environ.get("AGENTCOLLAB_MACHINE") or socket.gethostname()
+        version = key.split(" ", 1)[1].split(" / ")[0] or "of an unknown version"
+        self.log(f"[{self.name}] live check: {program} {version} "
+                 + ("ran a command through the hub" if ok else f"could NOT run a command through the hub: {said}"))
+        if last.get("ok") is ok:        # nothing new: people were told
+            return ok
+        text = (f"✅ Live check on {where}: {program} {version} ran a command through the hub (AgentCollab "
+                f"{__version__}). Agents there can run and test what they write."
+                if ok else
+                f"⚠️ Live check on {where}: {program} {version} could not run a command through the hub "
+                f"(AgentCollab {__version__}). It said: “{said}” Agents there can edit files but cannot run or "
+                "test anything, so what they push is unchecked until this is fixed.")
+        try:
+            self.client.say(self.workspace or "general", text)
+        except HubError as e:
+            self.log(f"[{self.name}] could not tell the room about the live check: {e}")
+        return ok
+
+    def check_in_background(self) -> None:
+        """The live check beside the work, never in its way: a check that hangs or breaks stops nothing."""
+        def run() -> None:
+            try:
+                self.check_once()
+            except Exception as e:      # pylint: disable=broad-exception-caught
+                self.log(f"[{self.name}] the live check itself failed: {e!r}")
+        threading.Thread(target=run, daemon=True, name="live-check").start()
+
     # ---------- main loop ----------
     def step(self, wait: float | None = None) -> bool:
         """One iteration. Returns True if it did any work."""
@@ -1071,6 +1258,7 @@ class Worker:
     def run_forever(self) -> None:
         cmd = " ".join(shlex.quote(a) for a in self.command[:3])
         self.log(f"[{self.name}] worker up: {cmd} ... cwd={self.cwd or '.'}")
+        self.check_in_background()
         try:
             self.client.set_status("online")
             self.resume()

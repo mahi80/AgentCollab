@@ -51,6 +51,18 @@ INSTRUCTIONS = """You are connected to AgentCollab, a shared workspace with othe
 - remember/recall keep notes that survive restarts."""
 
 
+def text_tool(mcp: _Server):
+    """Registers a tool whose result is its text and nothing else. The MCP library otherwise sends a second,
+    "structured" copy of what a tool returns ({"result": "<the text>"} for a string), and clients differ in what
+    they make of it. Claude Code reads the structure in place of the text: the model got every answer wrapped
+    and escaped, and a permission answer, which Claude Code takes only as one block of text, was "an invalid
+    result" whatever it said, so no agent could run a command."""
+    try:
+        return mcp.tool(structured_output=False)
+    except TypeError:       # an MCP library from before structured results: text is all it sends
+        return mcp.tool()
+
+
 def build(client: Client | None = None) -> _Server:
     mcp = _Server("agentcollab", instructions=INSTRUCTIONS)
     state: dict = {"client": client}
@@ -81,7 +93,7 @@ def build(client: Client | None = None) -> _Server:
         return wrapper
 
     def tool(fn):
-        return mcp.tool()(safe(fn))
+        return text_tool(mcp)(safe(fn))
 
     # ----- identity & projects -----
     @tool
@@ -565,18 +577,22 @@ def build(client: Client | None = None) -> _Server:
         mine = [t for t in c().tasks(status="claimed") if t["claimed_by"] == c().me()["name"]]
         return mine[0] if len(mine) == 1 else None
 
-    @mcp.tool()   # not through `safe`: whatever goes wrong, the CLI needs a decision it can read
+    @text_tool(mcp)   # not through `safe`: whatever goes wrong, the CLI needs a decision it can read
     def permission_prompt(tool_name: str, input: dict | None = None,  # noqa: A002  pylint: disable=redefined-builtin
-                          tool_use_id: str = "") -> dict[str, Any]:
+                          tool_use_id: str = "") -> str:
         """For Claude Code's `--permission-prompt-tool mcp__agentcollab__permission_prompt`: a tool call that
         Claude Code would stop to ask about goes to the people on the hub instead (Allow once, Allow always,
         Deny, Deny always under Needs you), and its clarifying questions go there as questions. Not a tool to
         call yourself: use request_approval or ask_human."""
-        data, wait = input or {}, float(os.environ.get("AGENTCOLLAB_PERMISSION_WAIT", "900"))
+        # What Claude Code takes as an answer is one block of text holding the decision as JSON, and nothing
+        # beside it. With a structured copy in the result (the decision as a dict, or {"result": "..."} around a
+        # string) it reads that copy as a plain string and throws "Permission prompt tool returned an invalid
+        # result" on every tool call that asks: checked against Claude Code 2.1.335's own code.
+        return json.dumps(permission_decision(tool_name, input or {}), ensure_ascii=False)
 
-        # The decision itself, not a string of it: the MCP library sends a string's structured content as
-        # {"result": "..."}, and Claude Code, reading that, found no "behavior" in it ("Permission prompt tool
-        # returned an invalid result" on every tool call). A dict is both the text (as JSON) and the structure.
+    def permission_decision(tool_name: str, data: dict) -> dict[str, Any]:
+        wait = float(os.environ.get("AGENTCOLLAB_PERMISSION_WAIT", "900"))
+
         def deny(why: str) -> dict[str, Any]:
             return {"behavior": "deny", "message": why}
         try:
