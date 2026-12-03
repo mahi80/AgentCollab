@@ -14,6 +14,8 @@ from agentcollab.mcp_server import build
 from agentcollab.sdk import Client, HubBlocked, HubError
 from agentcollab.worker import Worker
 
+from .test_nothing_waits_on_nobody import _fixes, _pr
+
 PAGE = "<!DOCTYPE html><html><head><title>Blocked</title></head><body>Sorry, you have been blocked</body></html>"
 
 
@@ -188,3 +190,65 @@ def test_a_step_the_host_turns_away_is_not_tried_three_times(admin, agent, tmp_p
     assert ran == [t["id"]] and now["status"] == "blocked" and now["attempts"] == 1
     assert "The hub's host turned a step of this task away before the hub saw it" in now["result"]
     assert "cf-ray a64109e89de43ef1" in now["result"] and "then reopen this task" in now["result"]
+
+
+# what a worker older than 0.26 hands a task back with: the page itself, two thousand characters of it
+OLD = ('handed back: the hub refused a step: 403: <!DOCTYPE html>\n<html lang="en">\n  <head>\n    '
+       '<meta charset="utf-8" />\n    <title>Blocked</title>\n    <style>@font-face {\n  font-family: "Roobert";\n  '
+       'src: url("data:font/woff2;base64,' + "d09GMk9UVE8AAKew" * 100)
+SAID = ("the hub's host answered with a web page titled “Blocked” (HTTP 403) in place of the hub, which never saw "
+        "the request")
+
+
+def test_an_older_workers_fix_is_taken_as_made_once_it_is_on_the_pull_request(admin, agent, fake_github):
+    """CardFlow's #166 and #178 on a 0.25.5 laptop: the fix was pushed, the hub's host turned the report away,
+    the worker handed the task back, and the fix was made again; three times, then blocked for a person."""
+    author, _, t, branch = _pr(admin, agent)
+    fake_github.ci[branch] = "failure"
+    admin.run_recovery()
+    fix = _fixes(admin)[0]
+    author.claim(task_id=fix["id"])
+    got = author.complete(fix["id"], OLD, "open")               # nothing was pushed: it is tried again, as before
+    assert got["status"] == "open" and f"handed back: the hub refused a step: {SAID}" in got["progress"]
+    assert "<html" not in got["progress"] + got["result"]       # and the page is said in a sentence
+    assert not any("<html" in m["text"] or "d09GMk9U" in m["text"] for m in admin.messages("app"))
+    author.claim(task_id=fix["id"])
+    head = fake_github.push(1)                                  # this time the fix is on the pull request
+    got = author.complete(fix["id"], OLD, "open")
+    assert got["status"] == "done"
+    assert got["result"].startswith(f"(The report of this fix did not reach the hub: {SAID}.")
+    assert "so the fix is taken as made" in got["result"] and got["attempts"] == 2
+    admin.run_recovery()                                        # CI is asked about the commit that was pushed
+    assert admin.task(t["id"])["ci_sha"] == head
+    again = [x for x in _fixes(admin) if x["status"] == "open"]
+    assert len(again) == 1 and f"failed on commit {head[:8]}" in again[0]["detail"]     # still red: its own fix
+
+
+def test_the_same_for_a_fix_a_review_asked_for(admin, agent, fake_github):
+    author, reviewer, t, _ = _pr(admin, agent)
+    review = [x for x in admin.tasks() if x["kind"] == "review"][0]
+    reviewer.claim(task_id=review["id"])
+    reviewer.diff(review["id"])
+    reviewer.review(review["id"], "changes", "x.py:1 prints the secret")
+    fix = _fixes(admin, "review changes")[0]
+    author.claim(task_id=fix["id"])
+    assert author.complete(fix["id"], OLD, "open")["status"] == "open"          # the commit the reviewer read: no push
+    author.claim(task_id=fix["id"])
+    fake_github.push(1)
+    assert author.complete(fix["id"], OLD, "open")["status"] == "done"
+    assert admin.task(t["id"])["status"] == "review"                            # and the push is reviewed again
+    assert len([x for x in admin.tasks() if x["kind"] == "review" and x["status"] == "open"]) == 1
+
+
+def test_only_the_workers_own_words_are_taken_for_a_page(admin, agent):
+    dev = agent("dev", "custom", ["code"])
+    dev.join("general")
+    t = admin.create_task("general", "Fix the 404 page", assignee="dev")
+    dev.claim(task_id=t["id"])
+    said = "Unknown ids returned 404: <html><body>Not Found</body></html>; the handler now answers in JSON."
+    assert dev.complete(t["id"], said)["result"] == said                        # an agent quoting a page: untouched
+    t2 = admin.create_task("general", "Open it", assignee="dev")
+    dev.claim(task_id=t2["id"])
+    got = dev.complete(t2["id"], "done.\n\nThe branch `x` is pushed, but the hub could not open the pull request: "
+                       + OLD.split(": ", 2)[2], "failed")
+    assert got["status"] == "failed" and got["result"].endswith(f"the hub could not open the pull request: {SAID}")

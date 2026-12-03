@@ -64,6 +64,26 @@ AWAY_TELL_AFTER = float(os.environ.get("AGENTCOLLAB_AWAY_TELL", "600"))    # sec
                                                                            # away before its person is told
 AWAY_TELL_AGAIN = 6 * 3600      # ... and how long until they are told again, if it still waits
 IDLE_HELD = 120     # seconds nothing has touched a task that its worker holds while it asks for other work
+# A worker older than 0.26 hands a task back with the whole page its hub's host answered one of its steps with:
+# "403: <!DOCTYPE html> ...", two thousand characters of it, in the room and under Stuck. Only where the worker
+# itself wrote the words before it: an agent's own report may quote a page
+HANDED_BACK = "handed back: the hub refused a step: "
+HOST_PAGE = re.compile(r"(?P<lead>^" + re.escape(HANDED_BACK) + r"|the hub could not open the pull request: )"
+                       r"(?P<status>\d{3}): \s*<(?:!doctype html|html)\b.*", re.I | re.S)
+
+
+def host_said(result: str) -> tuple[str, str]:
+    """What such a worker reported, with the page said in a sentence; and that sentence ("" when there was no
+    page)."""
+    m = HOST_PAGE.search(result)
+    if not m:
+        return result, ""
+    title = re.search(r"<title>\s*([^<]{1,80}?)\s*</title>", m.group(0), re.I)
+    page = ("the hub's host answered with a web page" + (f" titled “{title.group(1)}”" if title else "")
+            + f" (HTTP {m.group('status')}) in place of the hub, which never saw the request")
+    return result[:m.start()] + m.group("lead") + page, page
+
+
 # An agent saying, in its own words, that it could not run commands: it worked blind, and what it pushed was
 # never run. CardFlow's agents said so in every result for a day ("Every Bash and PowerShell call failed with a
 # permission-prompt error", "shell is denied in this session") and nobody was told.
@@ -1859,9 +1879,44 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             await task_changed(t)
         return t
 
+    def fix_is_on_the_pr(t: dict) -> bool:
+        """Whether the pull request a fix task is for has moved on from the commit the fix was asked for: the one
+        CI failed on, or the one the review that asked for changes had read. If it cannot be told, it has not."""
+        parent = store.get_task(t["parent_id"]) if t["kind"] == "fix" and t["parent_id"] else None
+        ws = store.get_workspace(parent["workspace"]) if parent and parent["workspace"] else None
+        if not parent or not parent["pr_number"] or not ws or not gh.enabled:
+            return False
+        ci = re.search(r"failed on commit ([0-9a-f]{7,40})", t["detail"] or "")
+        if ci:
+            was = {ci.group(1)}
+        elif "(review changes)" in t["title"]:
+            reviews = [r for r in store.list_tasks(parent_id=parent["id"]) if r["kind"] == "review" and r["read_by"]]
+            was = set((reviews[-1]["read_by"] or {}).values()) if reviews else set()
+        else:
+            was = set()
+        try:
+            head = pr_head(ws, parent) if was else ""
+        except GitHubError:
+            return False
+        return bool(head) and not any(head.startswith(sha[:7]) for sha in was)
+
     @app.post("/api/tasks/{tid}/complete")
     async def complete(tid: int, body: CompleteIn, me: dict = Depends(principal)):
         before = store.require_task(tid)
+        said, page = host_said(body.result or "")
+        if page:
+            # An older worker's words after the hub's host turned one of its steps away. Handed back, a fix was
+            # nearly always turned away at its report, sent after the push: the work is on the pull request and
+            # only the hub was not told. Opened again, the fix was made a second and a third time, each report
+            # was turned away as well, and the task ended blocked for a person (CardFlow's #166 and #178).
+            if (body.status == "open" and said.startswith(HANDED_BACK) and not over(me, before)
+                    and fix_is_on_the_pr(before)):
+                body = CompleteIn(status="done", result=(
+                    f"(The report of this fix did not reach the hub: {page}. The pull request has a newer commit "
+                    "than the one the fix was asked for, so the fix is taken as made: CI and the review check "
+                    "that commit. A worker of AgentCollab 0.26 or later gets such a report through.)"))
+            else:
+                body = CompleteIn(status=body.status, result=said)
         if before["workspace"] and before["kind"] == "work" and body.status == "done" and before["pr_number"]:
             # its pull request is open: the work goes back to review (the push is reviewed again) and finishes when
             # the PR is merged. Refusing it left the task held by an agent that had moved on, until its lease ran
