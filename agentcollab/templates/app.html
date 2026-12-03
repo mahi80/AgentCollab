@@ -85,6 +85,21 @@ if (window.Idiomorph) {
   Idiomorph.defaults.callbacks.beforeAttributeUpdated = (attr, el) =>
     !((attr === "open" && el.matches("details[data-key]")) || (attr === "hidden" && el.matches(".board .strip, .rolebar")));
 }
+// A live update that brings back exactly what is on the page changes nothing: it is not swapped at all, so the
+// page is not touched (no morph, no settling classes, no repaint). Agents' heartbeats ask for one every few
+// seconds while they work, and most bring nothing new: the slight flicker people still saw.
+const lastDrawn = new Map(), LIVE = new Set(["panel", "sidebar", "home"]);   // only what redraws itself
+document.body.addEventListener("htmx:beforeSwap", (e) => {
+  const d = e.detail, t = d.target, cfg = d.requestConfig || {};
+  if (!t || !LIVE.has(t.id) || (cfg.verb || "get").toLowerCase() !== "get" || !d.xhr || d.xhr.status !== 200) return;
+  const key = t.id, body = d.serverResponse;          // what this area shows now, whichever tab it was
+  if (lastDrawn.get(key) === body) { d.shouldSwap = false; return; }
+  lastDrawn.set(key, body);
+});
+document.body.addEventListener("htmx:beforeRequest", (e) => {   // what a person does draws afresh
+  const cfg = (e.detail || {}).requestConfig || {};
+  if ((cfg.verb || "get").toLowerCase() !== "get") lastDrawn.clear();
+});
 // One role's cards: the tree's "Backend's tasks" opens the board at #role=backend. The filter is the page's,
 // so it holds when the board is drawn again, and Show all (or another link) clears it.
 const roleFilter = () => {
