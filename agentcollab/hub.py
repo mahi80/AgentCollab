@@ -73,6 +73,7 @@ IDLE_HELD = 120     # seconds nothing has touched a task that its worker holds w
 # "403: <!DOCTYPE html> ...", two thousand characters of it, in the room and under Stuck. Only where the worker
 # itself wrote the words before it: an agent's own report may quote a page
 HANDED_BACK = "handed back: the hub refused a step: "
+NO_CHANGES = "(no changes were made)"      # how a worker ends the report of a task that changed no file
 HOST_PAGE = re.compile(r"(?P<lead>^" + re.escape(HANDED_BACK) + r"|the hub could not open the pull request: )"
                        r"(?P<status>\d{3}): \s*<(?:!doctype html|html)\b.*", re.I | re.S)
 
@@ -1906,7 +1907,10 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if ci:
             was = {ci.group(1)}
         elif "(review changes)" in t["title"]:
-            reviews = [r for r in store.list_tasks(parent_id=parent["id"]) if r["kind"] == "review" and r["read_by"]]
+            # the review that asked for it: the last one before the fix. A later review has read the fix itself,
+            # and counted, it said the pull request stood where the fix was asked for (CardFlow's #159)
+            reviews = [r for r in store.list_tasks(parent_id=parent["id"])
+                       if r["kind"] == "review" and r["read_by"] and r["id"] < t["id"]]
             was = set((reviews[-1]["read_by"] or {}).values()) if reviews else set()
         else:
             was = set()
@@ -1933,6 +1937,15 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                     "that commit. A worker of AgentCollab 0.26 or later gets such a report through.)"))
             else:
                 body = CompleteIn(status=body.status, result=said)
+        if (before["kind"] == "fix" and body.status == "blocked" and not over(me, before)
+                and (body.result or "").rstrip().endswith(NO_CHANGES) and fix_is_on_the_pr(before)):
+            # Its agent found nothing left to change, and the pull request has commits newer than the one the fix
+            # was asked for: an earlier attempt made it. Blocked, it waited for a person who could only resume it;
+            # resumed, it ran again, found the same and was blocked again (CardFlow's #159, five times in a night).
+            body = CompleteIn(status="done", result=(
+                f"{body.result}\n\n(This attempt found nothing left to change, and the pull request has a newer "
+                "commit than the one the fix was asked for: the fix is taken as made. CI and the review check "
+                "that commit.)"))
         if before["workspace"] and before["kind"] == "work" and body.status == "done" and before["pr_number"]:
             # its pull request is open: the work goes back to review (the push is reviewed again) and finishes when
             # the PR is merged. Refusing it left the task held by an agent that had moved on, until its lease ran

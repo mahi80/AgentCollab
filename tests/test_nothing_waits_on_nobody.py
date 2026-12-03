@@ -178,3 +178,68 @@ def test_a_verdict_after_the_merge_changes_nothing(admin, agent, fake_github, ve
     assert got["status"] == "merged"
     assert _fixes(admin, "review changes") == []
     assert not [x for x in admin.tasks() if x["status"] in ("open", "claimed", "blocked")]
+
+
+NOTHING_LEFT = "All 23 tests pass. The earlier session's changes are already on the branch.\n\n(no changes were made)"
+
+
+def _asked_for_changes(admin, reviewer):
+    review = [x for x in admin.tasks() if x["kind"] == "review" and x["status"] == "open"][-1]
+    reviewer.claim(task_id=review["id"])
+    reviewer.diff(review["id"])
+    reviewer.review(review["id"], "changes", "x.py:1 prints the secret")
+    return _fixes(admin, "review changes")[-1]
+
+
+def test_a_fix_with_nothing_left_to_change_is_done_once_it_is_on_the_pull_request(admin, agent, fake_github):
+    """CardFlow's #159: the fix a review asked for was pushed by an earlier attempt. Each later attempt found it
+    on the branch, changed nothing, and its worker reported the task blocked. A person could only resume it, and
+    resumed it ran again and was blocked again: five times in a night."""
+    author, reviewer, t, _ = _pr(admin, agent)
+    fix = _asked_for_changes(admin, reviewer)
+    author.claim(task_id=fix["id"])
+    got = author.complete(fix["id"], NOTHING_LEFT, "blocked")
+    assert got["status"] == "blocked"               # the commit the review read is still the head: nothing was made
+    admin.resume_task(fix["id"], "try again")
+    fake_github.push(1)                             # an earlier attempt's push
+    got = author.complete(fix["id"], NOTHING_LEFT, "blocked")
+    assert got["status"] == "done" and got["result"].startswith(NOTHING_LEFT)
+    assert got["result"].endswith("the fix is taken as made. CI and the review check that commit.)")
+    assert admin.task(t["id"])["status"] == "review"                    # and the push is reviewed again
+    said = [m["text"] for m in admin.messages("app")]
+    assert any(m.startswith(f"✅ Task #{fix['id']} done") for m in said)
+    assert not any(m.startswith(f"⛔ Task #{fix['id']}") for m in said[-3:])
+
+
+def test_a_review_that_read_the_fix_does_not_hide_that_it_was_made(admin, agent, fake_github):
+    """The same task: a later review of the pull request had read the commit the fix made. The hub asked the last
+    review what the fix was asked for, got the fix's own commit, and said the pull request had not moved."""
+    author, reviewer, t, _ = _pr(admin, agent)
+    fix = _asked_for_changes(admin, reviewer)
+    author.claim(task_id=fix["id"])
+    fake_github.push(1)
+    author.complete(fix["id"], "made the changes")                      # the push goes back to review
+    again = [x for x in admin.tasks() if x["kind"] == "review" and x["status"] == "open"]
+    assert len(again) == 1 and again[0]["id"] > fix["id"]
+    reviewer.claim(task_id=again[0]["id"])
+    reviewer.diff(again[0]["id"])                                       # it has read the fix's commit
+    admin.complete(fix["id"], "once more, please", "open")              # a person opens the fix again
+    author.claim(task_id=fix["id"])
+    got = author.complete(fix["id"], NOTHING_LEFT, "blocked")
+    assert got["status"] == "done" and "the fix is taken as made" in got["result"]
+
+
+def test_a_task_that_changed_nothing_still_waits_for_a_person(admin, agent, fake_github):
+    author, reviewer, t, branch = _pr(admin, agent)
+    fix = _asked_for_changes(admin, reviewer)
+    author.claim(task_id=fix["id"])
+    fake_github.push(1)
+    said = "I did not find the secret the review speaks of.\n\n(no changes were made)\nPlease say which line."
+    assert author.complete(fix["id"], said, "blocked")["status"] == "blocked"       # not how a worker ends it
+    admin.resume_task(fix["id"], "x.py line 1")
+    assert author.complete(fix["id"], "the agent's CLI is not signed in", "blocked")["status"] == "blocked"
+    dev = agent("dev", "custom", ["code"])
+    dev.join("general")
+    other = admin.create_task("general", "Tidy the README", assignee="dev")
+    dev.claim(task_id=other["id"])
+    assert dev.complete(other["id"], NOTHING_LEFT, "blocked")["status"] == "blocked"    # work, not a fix
