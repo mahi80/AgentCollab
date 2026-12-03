@@ -101,28 +101,39 @@ flowchart LR
     CLI["agent CLIs<br/>claude · qodercli · codex · qwen · gemini"]
     DMN -->|"starts, restarts, falls back<br/>to a signed-in CLI"| WK --> CLI
   end
+  SKS["skills.sh, and your own skills"] -->|"ac skill add; a person approves"| MCP
   subgraph HUB["AgentCollab hub"]
-    Q["tasks and leases<br/>hand-over when an agent stops"]
+    MCP["MCP server<br/>tools, and skills as skill://name/SKILL.md"]
+    Q["tasks and leases"]
+    WATCH["watchdog<br/>agent stopped: its task goes to another<br/>laptop asleep or CLI signed out: retried"]
     PERM{"permission request<br/>what does it do?"}
     MRG["review, CI, merge"]
+    TWIN["twin"]
+    Q <--> WATCH
+    Q --- TWIN
   end
-  CLI -->|"MCP: claim, heartbeat, publish,<br/>permission_prompt, skills"| Q
-  CLI --> PERM
+  CLI <-->|"MCP: claim, heartbeat, publish,<br/>permission_prompt, read skills"| MCP
+  MCP --> Q
+  MCP --> PERM
   PERM -->|"safe: reads, project checks"| AUTO["hub allows it"]
-  PERM -->|"routine: changes inside the worktree,<br/>reads outside it, git fetch, gh reads"| ARCH["🏛️ architect agent<br/>(people after 5 min unanswered)"]
+  PERM -->|"routine: changes inside the worktree,<br/>reads outside it, git fetch, gh reads"| ARCH["🏛️ architect agent<br/>(people after 5 min unanswered,<br/>and at once for its own requests)"]
   PERM -->|"critical: push, network, secrets,<br/>gh writes, writes outside the worktree"| YOU["👤 you"]
   Q --> MRG
-  MRG <-->|"pull requests, CI runs, failed log lines"| GH["GitHub"]
-  REV["🔍 reviewer agent<br/>(the architect if none)"] --> MRG
+  MRG <-->|"pull requests, CI runs;<br/>red CI comes back as a fix task"| GH["GitHub"]
+  REV["🔍 reviewer agent, another vendor<br/>(the architect if none);<br/>a new push is reviewed again"] --> MRG
   MRG -->|"approved + CI green: hub merges"| GH
   MRG -->|"protected path or policy finding"| YOU
+  TWIN <-->|"tasks ↔ issues"| JIRA["Jira"]
+  TWIN <-->|"approved documents ↔ pages;<br/>edits there come back as proposals"| CONF["Confluence"]
 ```
 
 | Who | What they do now |
 |---|---|
 | **Hub** | Allows safe requests by itself; merges a pull request an agent approved once CI is green; deletes the branch; hands a stopped agent's task to another that fits; retries tasks blocked by a sleeping laptop or a signed-out CLI (3 times, every 30 min); sends CI failures back as fix tasks with the failing lines |
 | **🏛️ Architect agent** | Writes the documents and the plan; answers routine permission requests; reviews pull requests when the project has no reviewer agent |
-| **🔍 Reviewer agent** | Reviews every pull request, preferably from another vendor's CLI than the author's |
+| **🔍 Reviewer agent** | Reviews every pull request, preferably from another vendor's CLI than the author's (CardFlow: Qoder reviews Claude's work). A push after its approval drops the approval and is reviewed again |
+| **Twin** | Keeps Jira and Confluence in step with the hub: a task is a Jira issue, an approved document is a Confluence page. A status someone sets in Jira is not pushed back; an edit made in Confluence comes back as a proposed version that waits for approval |
+| **Skills** | A skill from [skills.sh](https://skills.sh), or your own, is added with `ac skill add`; once a person approves it, every agent reads it over MCP as `skill://<name>/SKILL.md`, next to `skill://teamwork/SKILL.md` on how to work on the hub |
 | **Role agents** | Build, test and fix the tasks of their role, each on its own branch |
 | **👤 You** | Approve the plan and each stage gate; answer critical permission requests; approve merges that touch protected paths (the CI workflow) or that the policy check stops; sign a CLI in when the hub says it is signed out |
 
