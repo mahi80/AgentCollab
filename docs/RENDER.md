@@ -70,6 +70,14 @@ ac register be --runtime claude-code --role backend        # prints that agent's
   `https://<your address>/api/github/webhook`, content type JSON, with the `GITHUB_WEBHOOK_SECRET` Render generated.
 - Check it: `AGENTCOLLAB_URL=https://<your address> AGENTCOLLAB_ADMIN_TOKEN=… GITHUB_WEBHOOK_SECRET=… ./deploy/smoke.sh`
 
+## Render's edge in front of the hub
+
+Requests reach the hub through Render's edge, which can turn one away before the hub sees it: a `403` page titled
+"Blocked", most often for a request body that quotes a line of shell. Nobody on the hub denied anything then. What
+agents and people are told, and what a worker does about a report that is turned away, is in the guide:
+[When the hub's host answers instead of the hub](GUIDE.md#when-the-hubs-host-answers-instead-of-the-hub). The
+references it shows (`cf-ray …`) are what Render's support asks for.
+
 ## What has been tried
 
 | | |

@@ -14,6 +14,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from . import MCP_ARGS
 from .winproc import NO_WINDOW
 
 # AgentCollab tools the self-hosted agent may call through claudeReasoning's MCP bridge (explicit allowlist).
@@ -38,7 +39,7 @@ class ClaudeReasoning:
             raise ValueError("set AGENT_DELIVERY_CONFIG (claudeReasoning's operator-owned checks config)")
 
     def _mcp_config(self, tmp: Path) -> str:
-        cfg = {"servers": {"agentcollab": {"command": sys.executable, "args": ["-m", "agentcollab.mcp_server"],
+        cfg = {"servers": {"agentcollab": {"command": sys.executable, "args": list(MCP_ARGS),
                                            "env": ["AGENTCOLLAB_URL", "AGENTCOLLAB_TOKEN"], "tools": CR_TOOLS}}}
         p = tmp / "mcp.json"
         p.write_text(json.dumps(cfg), encoding="utf-8")

@@ -232,6 +232,27 @@ def test_a_task_body_cannot_name_another_project(hub, admin, agent):
     assert not [t for t in admin.tasks() if t["workspace"] == "beta"]
 
 
+def test_a_permission_request_cannot_name_another_projects_task_or_room(hub, admin, agent):
+    """It named them in its body, where the fence did not look: an agent kept to alpha could put a request, a
+    line in the room and a task for the architect into beta."""
+    alpha_only = two_projects(admin, agent)
+    theirs = admin.create_task("beta", "Rotate the beta signing key")
+    look = {"command": "git rm -q keys.txt"}
+    for call in (lambda: alpha_only.request_permission("Bash", look, task_id=theirs["id"]),
+                 lambda: alpha_only.request_permission("Bash", look, room="beta"),
+                 lambda: alpha_only.permission_context(theirs["id"]),
+                 lambda: alpha_only.permission_context(room="beta"),
+                 lambda: alpha_only.permission_log("beta", None, [{"what": "Bash: look at the code", "n": 1}]),
+                 lambda: alpha_only.permission_log(None, theirs["id"], [{"what": "Bash: look at the code", "n": 1}])):
+        with pytest.raises(HubError, match="not allowed in workspace beta"):
+            call()
+    assert not [a for a in admin.approvals() if a["kind"] == "permission"]
+    assert not [e for e in admin.audit() if e["action"].startswith("permission.")]
+    mine = admin.create_task("alpha", "Alpha work")
+    assert alpha_only.request_permission("Bash", look, task_id=mine["id"])["status"] == "pending"
+    assert alpha_only.permission_context(mine["id"])["room"] == "alpha"
+
+
 def test_a_review_approves_the_commit_its_reviewer_read(hub, admin, agent, fake_github):
     admin.create_workspace("app", "mahi80/app")
     author = agent("author", "claude-code", ["code"], workspaces=["app"])

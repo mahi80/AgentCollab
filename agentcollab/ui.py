@@ -425,16 +425,19 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                 "stage": (await api(request, "GET", f"/api/workspaces/{ws}/stage"))[1] if ws else None,
                 "team": (await api(request, "GET", f"/api/workspaces/{ws}/team"))[1] if ws else None}
 
-    def answered_without_people(room: str) -> list[dict]:
-        """The room's recent permission requests nobody was asked about: the hub's and the architect's answers."""
-        out = []
+    def answered_without_people(room: str) -> dict:
+        """How many of the room's recent permission requests nobody was asked about: the safe ones the hub
+        allowed, the safe ones the agents' laptops allowed by the hub's rules, and the architect's answers."""
+        out = {"hub": 0, "laptop": 0, "architect": 0}
         for e in store.list_audit(limit=500):
             if e["action"] == "permission.auto" and e["target"] == f"room:{room}":
-                out.append(e)
+                out["hub"] += 1
+            elif e["action"] == "permission.local" and e["target"] == f"room:{room}":
+                out["laptop"] += int(e["detail"].get("n") or 1)
             elif e["action"].startswith("permission.architect") and e["target"].startswith("approval:"):
                 a = store.get_approval(int(e["target"].split(":")[1]))
                 if a and a["room"] == room:
-                    out.append(e)
+                    out["architect"] += 1
         return out
 
     async def overview_ctx(request: Request, me: dict, room: str, ws: str | None) -> dict:
@@ -453,8 +456,13 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         stuck = [t for t in work if t["status"] in treeview.STUCK
                  or (t.get("ci_status") == "failure" and t["status"] not in treeview.FINISHED)]
         plans = [t for t in tasks if t["kind"] == "plan"]
+        mine = {m["name"] for m in my_laptops(me)}      # a worker is started on a laptop by its owner
+        away = [{**a, "run_on": [m for m in a["laptops"] if m in mine and m != a["machine"]] if a["agent"] else []}
+                for a in app.state.staffing.view(ws)["attention"] if a["kind"] == "away"]
         return {"p": p, "needs": needs, "stuck": stuck, "merged": merged[:5], "plan": plans[-1] if plans else None,
+                "away": away,
                 "routine_by": store.require_workspace(ws).get("routine_by") or "architect",
+                "safe_by": store.require_workspace(ws).get("safe_by") or "laptop",
                 "merge_by": store.require_workspace(ws).get("merge_by") or "agents",
                 "decided": answered_without_people(room),
                 "stage": (await api(request, "GET", f"/api/workspaces/{ws}/stage"))[1],
@@ -633,10 +641,15 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         return side(need(request), room)
 
     @app.post("/ui/fleet/{agent}/{action}", include_in_schema=False)
-    async def fleet_action(request: Request, agent: str, action: str, room: str = "", on: str = ""):
-        """Start or Stop beside an agent: ask a machine's daemon to run its worker, or to stop running it."""
+    async def fleet_action(request: Request, agent: str, action: str, room: str = "", on: str = "",
+                           back: str = ""):
+        """Start or Stop beside an agent: ask a machine's daemon to run its worker, or to stop running it.
+        `back`: the tab it was pressed on, when that was not the list of agents."""
         from .roles import PRESET_RUNTIME
         me = need(request, mutate=True)
+
+        async def again(error: str | None = None) -> HTMLResponse:     # what is drawn again: where it was pressed
+            return await back_to(request, me, back, room, error, "overview") if back else side(me, room, error)
         view = store.fleet_view()
         row = next((f for f in view["agents"] if f["agent"] == agent), None)
         who = store.get_agent(agent) or {}
@@ -647,22 +660,22 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                    else (online or [""])[0])
         if action == "start" and on:        # Start on a laptop of one's own that is online: moves the agent there
             if on not in online:
-                return side(me, room, f"{on} is not one of your laptops that is online now: "
-                                      + (", ".join(online) or "none is"))
+                return await again(f"{on} is not one of your laptops that is online now: "
+                                   + (", ".join(online) or "none is"))
             machine = on
         if action not in ("start", "stop"):
             raise HTTPException(404, "unknown action")
         if not preset:
-            return side(me, room, f"{agent} runs on {who.get('runtime', 'a tool')} that a worker cannot start. "
-                                  "Add it from the library to say which CLI it runs.")
+            return await again(f"{agent} runs on {who.get('runtime', 'a tool')} that a worker cannot start. "
+                               "Add it from the library to say which CLI it runs.")
         if not machine:
-            return side(me, room, "None of your laptops runs the daemon. On the laptop with the code: "
-                                  "agentcollab daemon --repo . (its token: 🔑 Tokens and laptops)")
+            return await again("None of your laptops runs the daemon. On the laptop with the code: "
+                               "agentcollab daemon --repo . (its token: 🔑 Tokens and laptops)")
         status, body = await api(request, "PUT", f"/api/fleet/{quote(agent, safe='')}", json={
             "machine": machine, "preset": preset, "desired": "run" if action == "start" else "stop",
             "parallel": (row or {}).get("parallel", 1),
             "ask_permission": row["ask_permission"] if row else preset == "claude"})
-        return side(me, room, err(status, body))
+        return await again(err(status, body))
 
     @app.get("/ui/panel/{tab}", include_in_schema=False)
     async def get_panel(request: Request, tab: str, room: str = "general"):
@@ -741,6 +754,13 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         """Who merges a project's reviewed, green pull requests: the agents, or its people."""
         me = need(request, mutate=True)
         status, body = await api(request, "PUT", f"/api/workspaces/{ws}", json={"merge_by": by})
+        return await back_to(request, me, "overview", room, err(status, body), "overview")
+
+    @app.post("/ui/project/{ws}/safe", include_in_schema=False)
+    async def safe_by(request: Request, ws: str, by: str, room: str = "general"):
+        """Who allows a project's safe permission requests: each agent's laptop (by the hub's rules), or the hub."""
+        me = need(request, mutate=True)
+        status, body = await api(request, "PUT", f"/api/workspaces/{ws}", json={"safe_by": by})
         return await back_to(request, me, "overview", room, err(status, body), "overview")
 
     @app.post("/ui/project/{ws}/routine", include_in_schema=False)

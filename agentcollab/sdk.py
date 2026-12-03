@@ -20,7 +20,25 @@ class HubError(Exception):
     pass
 
 
+class HubBlocked(HubError):
+    """Something in front of the hub answered in its place (a firewall's "blocked" page, a sign-in page, a
+    redirect): the hub never saw the request, and nobody on it refused anything. `status` is what it answered
+    with, `ref` the reference its support asks for (empty when it gave none)."""
+
+    def __init__(self, message: str, status: int = 0, ref: str = ""):
+        super().__init__(message)
+        self.status, self.ref = status, ref
+
+
 AWAY = (502, 503, 504)          # the hub's host says it is restarting or asleep, not the hub refusing
+REQUEST_IDS = ("cf-ray", "x-request-id", "rndr-id", "x-amzn-requestid", "x-amz-cf-id", "x-azure-ref",
+               "x-cloud-trace-context", "x-ms-request-id")     # what a host's support asks for
+
+
+def _web_page(r: httpx.Response) -> bool:
+    """A page for a browser, where the hub answers in JSON."""
+    kind = r.headers.get("content-type", "").lower()
+    return "html" in kind or r.text.lstrip()[:15].lower().startswith(("<!doctype", "<html"))
 
 
 class Client:
@@ -67,15 +85,32 @@ class Client:
                 break
             time.sleep(int(pause))
             r = self._request(method, path, **kw)
+        return self._result(r)
+
+    def _result(self, r: httpx.Response) -> Any:
+        """What the hub answered, or the error it gave. A web page or a redirect where the hub answers in JSON
+        came from what stands in front of the hub (its host's firewall, a sign-in wall): that is said as what it
+        is, with the reference the host's support asks for, because nobody on the hub refused anything."""
+        page = _web_page(r)
+        if r.status_code in AWAY and page:
+            raise HubError(f"{r.status_code}: the hub is restarting or asleep (its host answered with a web page)")
+        if page or 300 <= r.status_code < 400:
+            ref = next((f"{h} {r.headers[h]}" for h in REQUEST_IDS if r.headers.get(h)), "")
+            what = (f"sent the request on to {r.headers.get('location', 'another address')[:120]}"
+                    if 300 <= r.status_code < 400 else "answered with a web page")
+            raise HubBlocked(f"{r.status_code}: the hub's host {what} in place of the hub, which never saw the "
+                             f"request" + (f" ({ref})" if ref else ""), r.status_code, ref)
         if r.status_code >= 400:
             try:
                 detail = r.json().get("detail", r.text)
             except Exception:
                 detail = r.text
-            if r.status_code in AWAY and detail.lstrip()[:15].lower().startswith(("<!doctype", "<html")):
-                detail = "the hub is restarting or asleep (its host answered with a web page)"
             raise HubError(f"{r.status_code}: {str(detail)[:2000]}")
-        return r.json()
+        try:
+            return r.json()
+        except ValueError as e:     # not a page and not JSON: still not the hub
+            raise HubBlocked(f"{r.status_code}: what answered at {self.url} is not the hub ({r.text[:80]!r})",
+                             r.status_code) from e
 
     def _steady(self, method: str, path: str, **kw) -> httpx.Response:
         """A call that rides out the hub being away for a while (a deploy restarts it in a minute or two; a free
@@ -484,11 +519,7 @@ class Client:
     def machine_whoami(self) -> dict | None:
         """The laptop this client's token is, or None when it is a person's or an agent's token."""
         r = self._request("GET", "/api/machine")
-        if r.status_code == 404:
-            return None
-        if r.status_code >= 400:
-            raise HubError(f"{r.status_code}: {r.json().get('detail', r.text) if r.content else r.text}")
-        return r.json()
+        return None if r.status_code == 404 else self._result(r)
 
     def machine_projects(self, name: str) -> list[dict]:
         return self._call("GET", f"/api/machines/{name}/projects")
@@ -553,6 +584,20 @@ class Client:
         answer covers it; while it is pending, wait_for_approval(id) returns the person's decision."""
         return self._call("POST", "/api/permissions", json={"tool": tool, "input": tool_input or {}, "room": room,
                                                             "task_id": task_id})
+
+    def permission_context(self, task_id: int | None = None, room: str | None = None) -> dict:
+        """What a laptop needs to answer its agent's safe requests the way the hub would (see local.py)."""
+        params = {k: v for k, v in (("task_id", task_id), ("room", room)) if v is not None}
+        return self._call("GET", "/api/permissions/context", params=params)
+
+    def permission_log(self, room: str | None, task_id: int | None, allowed: list[dict] | None = None,
+                       blocked: list[dict] | None = None, patient: bool = True) -> dict:
+        """Put on the hub's record what this laptop answered by itself: the safe requests it allowed, and the
+        requests the hub's host turned away. `patient` false: one try, for a program that is about to exit."""
+        body = {"room": room, "task_id": task_id, "allowed": allowed or [], "blocked": blocked or []}
+        if patient:
+            return self._call("POST", "/api/permissions/log", json=body)
+        return self._result(self._request("POST", "/api/permissions/log", json=body, timeout=5))
 
     def architect_permission(self, request_id: int, allow: bool, reason: str) -> dict:
         """A project's architect answers one of its routine permission requests (never a critical one)."""

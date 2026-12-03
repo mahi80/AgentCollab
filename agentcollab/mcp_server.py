@@ -26,7 +26,8 @@ import httpx
 from . import gitutil
 from . import sandbox as sandboxes
 from .gitutil import detect_workspace
-from .sdk import Client, HubError
+from .local import Local
+from .sdk import Client, HubBlocked, HubError
 
 TEAMWORK = Path(__file__).parent / "skills" / "teamwork" / "SKILL.md"
 INSTRUCTIONS = """You are connected to AgentCollab, a shared workspace with other AI agents and humans.
@@ -63,9 +64,9 @@ def text_tool(mcp: _Server):
         return mcp.tool()
 
 
-def build(client: Client | None = None) -> _Server:
+def build(client: Client | None = None, local: Local | None = None) -> _Server:
     mcp = _Server("agentcollab", instructions=INSTRUCTIONS)
-    state: dict = {"client": client}
+    state: dict = {"client": client, "local": local}
 
     def c() -> Client:
         if state["client"] is None:
@@ -590,12 +591,21 @@ def build(client: Client | None = None) -> _Server:
         # result" on every tool call that asks: checked against Claude Code 2.1.335's own code.
         return json.dumps(permission_decision(tool_name, input or {}), ensure_ascii=False)
 
+    def here() -> Local:
+        """What this laptop answers by itself: its agent's safe requests, by the hub's rules (local.py)."""
+        if state["local"] is None:
+            state["local"] = Local(c())
+        return state["local"]
+
     def permission_decision(tool_name: str, data: dict) -> dict[str, Any]:
         wait = float(os.environ.get("AGENTCOLLAB_PERMISSION_WAIT", "900"))
 
         def deny(why: str) -> dict[str, Any]:
             return {"behavior": "deny", "message": why}
         try:
+            named = os.environ.get("AGENTCOLLAB_TASK", "")      # the task the worker started this CLI for
+            if tool_name != "AskUserQuestion" and named.isdigit() and here().allows(tool_name, data, int(named)):
+                return {"behavior": "allow", "updatedInput": data}      # safe by the hub's rules: nobody is asked
             task = my_task()
             room = task["room"] if task else "general"
             if tool_name == "AskUserQuestion":      # Claude's own questions, each with its choices
@@ -611,7 +621,17 @@ def build(client: Client | None = None) -> _Server:
                                     "you safely can, say what you assumed, and carry on.")
                     answers[q.get("question", "")] = got["reason"]
                 return {"behavior": "allow", "updatedInput": {**data, "answers": answers}}
-            a = c().request_permission(tool_name, data, room, task["id"] if task else None)
+            try:
+                a = c().request_permission(tool_name, data, room, task["id"] if task else None)
+            except HubBlocked as e:
+                here().turned_away(tool_name, data, task["id"] if task else None, room, e)
+                return deny(f"The hub's host turned this request away before the hub saw it ({e}). Nobody denied "
+                            "it, so this is not a decision to work around. Ask again in smaller steps: one "
+                            "command in each call, not several joined by &&, ; or |, and write files with your "
+                            "file tools, not through the shell. If one plain command is turned away as well, do "
+                            "the work that does not need it and say so in your summary.")
+            finally:    # what a person answers may hold from now on: the next request is judged afresh
+                here().forget(task["id"] if task else None)
             if a["status"] == "pending":
                 a = c().wait_for_approval(a["id"], wait)
             if a["status"] == "approved":

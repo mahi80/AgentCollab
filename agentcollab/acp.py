@@ -20,8 +20,9 @@ import sys
 import threading
 import time
 
-from . import __version__
-from .sdk import Client, HubError
+from . import MCP_ARGS, __version__
+from .local import Local
+from .sdk import Client, HubBlocked, HubError
 from .winproc import NO_WINDOW
 
 QUIET = {"read", "search", "think"}                 # never asked about
@@ -75,6 +76,7 @@ class _Talk:
         self.task_id = int(task) if task.isdigit() else None
         self.edits = bool(env.get("AGENTCOLLAB_EDITS"))
         self.hub = Client(env["AGENTCOLLAB_URL"], env["AGENTCOLLAB_TOKEN"]) if env.get("AGENTCOLLAB_TOKEN") else None
+        self.local = Local(self.hub) if self.hub else None     # what this laptop answers by itself (local.py)
         self.room: str | None = None
         threading.Thread(target=self._read, args=(proc.stdout, self.lines), daemon=True).start()
         threading.Thread(target=self._drain, daemon=True).start()
@@ -187,9 +189,17 @@ class _Talk:
         raw = call.get("rawInput") if isinstance(call.get("rawInput"), dict) else {}
         asked = {**raw, **({} if raw else {"what": str(call.get("title") or params.get("title") or kind)})}
         try:
+            if self.task_id is not None and self.local.allows(kind, asked, self.task_id):
+                return pick(ALLOW)      # safe by the hub's rules: nobody is asked
             if self.room is None and self.task_id is not None:
                 self.room = self.hub.task(self.task_id)["room"]
-            a = self.hub.request_permission(kind, asked, self.room, self.task_id)
+            try:
+                a = self.hub.request_permission(kind, asked, self.room, self.task_id)
+            except HubBlocked as e:     # the hub's host answered in its place: the hub is told afterwards
+                self.local.turned_away(kind, asked, self.task_id, self.room, e)
+                return pick(DENY)
+            finally:    # what a person answers may hold from now on: the next request is judged afresh
+                self.local.forget(self.task_id)
             if a["status"] == "pending":
                 a = self.hub.wait_for_approval(a["id"], self.wait)
         except (HubError, OSError, KeyError):
@@ -204,7 +214,7 @@ class _Talk:
             "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}}, soon)
         servers = []
         if mcp and self.hub:    # the hub's own tools, for an agent that takes MCP servers
-            servers.append({"name": "agentcollab", "command": sys.executable, "args": ["-m", "agentcollab.mcp_server"],
+            servers.append({"name": "agentcollab", "command": sys.executable, "args": list(MCP_ARGS),
                             "env": [{"name": k, "value": self.env[k]} for k in
                                     ("AGENTCOLLAB_URL", "AGENTCOLLAB_TOKEN", "AGENTCOLLAB_TASK") if self.env.get(k)]})
         self.session = self.request("session/new", {"cwd": cwd, "mcpServers": servers}, soon).get("sessionId", "")
@@ -221,6 +231,8 @@ class _Talk:
         return code, self.text() + ("" if code == 0 else f"\nstopped: {reason}")
 
     def close(self) -> None:
+        if self.local:      # what was answered here goes on the hub's record
+            self.local.flush(patient=False)
         for stream in (self.proc.stdin,):
             try:
                 stream.close()

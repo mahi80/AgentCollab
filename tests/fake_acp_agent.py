@@ -1,5 +1,6 @@
 """A stand-in coding agent that speaks ACP on stdin and stdout, for the adapter's tests. How it behaves is its
-first argument: work (default), auth, crash, slow, refuse. What it saw goes to the file named by FAKE_ACP_LOG."""
+first argument: work (default), auth, crash, slow, refuse, look. What it saw goes to the file named by
+FAKE_ACP_LOG."""
 
 import json
 import os
@@ -60,6 +61,10 @@ def prompt(session: str, cwd: str) -> str:
         sys.exit(3)
     if MODE == "slow":
         time.sleep(60)
+    if MODE == "look":      # a command that only reads: nobody needs to be asked
+        ok = permit(session, "c9", "execute", "git status --short", {"command": "git status --short"})
+        update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "looked: " + ok}})
+        return "end_turn"
     if permit(session, "c2", "edit", "Write feature.txt", {"path": "feature.txt"}) == "yes":
         with open(os.path.join(cwd, "feature.txt"), "w", encoding="utf-8") as f:
             f.write("feature\n")

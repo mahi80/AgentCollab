@@ -12,6 +12,7 @@
     <span class="doing">{% if m.state in ('cannot run', 'restarting') %}⚠️ {{ 'keeps stopping' if m.state == 'restarting' else 'cannot run' }}{% if m.error %}: {{ m.error|truncate(160) }}{% endif %}
       {%- elif m.tasks %}working on {% for t in m.tasks %}#{{ t.id }} {{ t.title }}{{ ', ' if not loop.last else '' }}{% endfor %}
       {%- elif m.state == 'stopped' and m.managed %}stopped: starts when there is work for it
+      {%- elif m.state == 'waiting for the machine' and not m.managed and m.machine %}⏳ {{ m.machine }} is away: it takes nothing until that laptop is back, or you start it on one that is there
       {%- elif m.state in ('waiting for a machine', 'waiting for the machine') %}⏳ waiting for a machine that runs the daemon
       {%- elif m.state == 'online' %}online: no worker of its own is running
       {%- else %}{{ m.state }}{% endif %}{% if m.supervisor == 'running' %} · 🧭 supervising{% endif %}</span></li>{% endfor %}</ul>{% endif %}

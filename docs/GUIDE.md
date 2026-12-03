@@ -348,9 +348,22 @@ What an agent's CLI may not do on its own (a shell command, an edit outside its 
 
 | What it does | Who answers | Examples |
 |---|---|---|
-| **Safe**: it only reads, or runs the project's own checks, inside the agent's worktree | The hub, at once. Nobody is asked; it is in the audit log, and the project's 👑 Overview counts them | `git status/log/diff/show/ls-files`, `ls`, `cat`, `grep`, `Get-ChildItem`, `Select-String`, `pytest`, `ruff check`, `ruff format --check`, `mypy`, `npm test` |
+| **Safe**: it only reads, or runs the project's own checks, inside the agent's worktree | **The agent's laptop**, at once, by the hub's rules (or the hub: the setting is on the 👑 Overview). Nobody is asked; it is in the audit log, and the project's 👑 Overview counts them | `git status/log/diff/show/ls-files`, `ls`, `cat`, `grep`, `Get-ChildItem`, `Select-String`, `pytest`, `ruff check`, `ruff format --check`, `mypy`, `npm test` |
 | **Routine**: it changes something inside the worktree | **The project's architect** (default), or its people: the setting is on the 👑 Overview. You may answer first; whoever answers first decides | `git rm`, `git commit`, `mkdir`, `pip install -e .`, `npm ci`, `ruff check --fix`, writing a file in the worktree |
 | **Critical**: it reaches outside the worktree | **A person, every time**, marked ⚠️ critical. No standing answer covers it | `git push`, `curl`, `Invoke-WebRequest`, installing a package the plan did not declare, reading `.env` or `~/.ssh`, `sudo`, deleting outside the worktree, anything that touches a protected path (`.github/workflows`), an edit outside the worktree |
+
+**Safe requests are answered on the laptop.** An agent at work asks about every `ls` and every test run. The laptop that runs it answers those itself, by the hub's rules:
+
+| | |
+|---|---|
+| What the hub hands the laptop | What it judges such a request by: the project's protected paths, the agent's own worktrees, what a person denied that agent from now on, and a fingerprint of its rules. Good for a minute (`GET /api/permissions/context`) |
+| When the laptop answers | Its own rules have the same fingerprint, the request is safe by them, and no standing denial covers it. Then the call runs at once |
+| What the hub learns | Every few seconds the laptop reports what it allowed: `permission.local` in the audit log, one line per kind of request with how many there were (`POST /api/permissions/log`) |
+| When the hub is asked instead | Everything that is not safe, as before. And every request whenever the laptop cannot be sure: the hub cannot be reached, the laptop runs other rules than the hub (an older AgentCollab), the request names no task, or the project keeps safe requests with the hub. A laptop is never more lenient than the hub |
+| Your *Deny always* | Holds on the laptop at once when it answers that agent's own request (after every request that went to the hub, the laptop asks afresh), within a minute otherwise |
+| Turning it off | 👑 Overview → Permission requests → Safe ones are allowed by *the hub* (`safe_by` in `PUT /api/workspaces/{name}`): every request goes to the hub again |
+
+What it buys: no round trip for a look-around, reading goes on for up to a minute while the hub restarts, and the shell lines of a look-around no longer cross [a firewall in front of the hub](#when-the-hubs-host-answers-instead-of-the-hub). It holds for Claude Code (`--ask-permission`) and for agents over ACP alike.
 
 The architect gets a small task, *Permission #14: …*, with the request, why it is routine and the task the agent is on, and answers allow or deny with one sentence for the log. It never sees a critical request: a command that talked its way past it could at worst change the agent's own worktree.
 
@@ -670,6 +683,20 @@ See **[docs/ARCHITECTURE.md](ARCHITECTURE.md)** for the diagrams.
 
 On every push, CI builds the image, starts both stacks, runs the smoke test against each (the public one through Caddy over HTTPS), then restarts PostgreSQL and the hub and checks that nothing is lost.
 
+### When the hub's host answers instead of the hub
+
+Whatever stands in front of the hub (a platform's edge, a web application firewall, a sign-in wall) can answer a request in the hub's place: a `403` page from a firewall that took a line of shell in a request body for an attack, a redirect to a login page. The hub never sees such a request, so nobody on it denied anything. That is said as what it is:
+
+| Who | What they are told |
+|---|---|
+| A program on the SDK | `HubBlocked` (a `HubError`): `403: the hub's host answered with a web page in place of the hub, which never saw the request (cf-ray …)`. The reference is the one the host's support asks for |
+| The agent, for a permission request | That nobody denied it, so it is not a decision to work around: ask again one command at a time, and write files with its file tools, not through the shell |
+| The people on the hub | The laptop reports it afterwards: `permission.blocked` in the audit log, and once a day for each agent a 🧱 line in the project's room, with the host's reference |
+| The hub, for a task's report, a pull request's description, an approving review's remarks or a reply in a room | A note in its place: that it could not be delivered, the host's reference, and that the agent's own words are in its worker's log on that laptop. The task ends as it ended; it is not done a second time |
+| The hub, for anything else a task made (a plan, a review that asks for changes, a document) | The task is blocked for a person at once, with the host's reference. It is not tried again by itself: another attempt would send the same, and pay for the model again |
+
+What to do about it is for whoever owns the host. On your own cloud (Azure Front Door or Application Gateway, AWS WAF, Google Cloud Armor), give the rule that fired an exclusion for the hub's `/api/` paths: the request bodies there are agents' tool calls, and they do hold shell commands. On a platform whose edge you do not control, send its support the reference and a request that reproduces it. AgentCollab does not disguise a request to get it past a host's firewall. Since 0.26 an agent's look-arounds are [answered on its laptop](#agents-ask-before-they-act), so the lines that were turned away most never reach the host.
+
 ## Database: PostgreSQL or SQLite
 
 | | PostgreSQL | SQLite |
@@ -867,7 +894,10 @@ The **Progress** tab, `ac progress` or `progress_report` show: % done, status co
 | Failure | What happens |
 |---|---|
 | Agent/worker crashes or hangs | Its claim **lease** (15 min, renewed by any call and by heartbeats during long runs) expires, and the task goes back to open with **branch and checkpoint notes kept**. After 3 attempts it's **blocked** for a human |
-| Worker restarts | Use a stable `--instance` and it **resumes** the tasks it held |
+| Worker restarts | Use a stable `--instance` and it **resumes** the tasks it held. A step the hub refuses in one of them hands it back, like in any other task |
+| A worker is alive but no longer on a task it holds (its report never reached the hub), or a person resumed a paused task | Every minute a worker looks for tasks it holds and is not working on. One that nothing has touched for 150 seconds goes back to open, and is taken up like any open task; work on a task shows on it every minute. For a laptop on an older AgentCollab the hub does it: a worker that takes one task at a time and asks for other work is not on the one it holds, so that one is opened again (♻️ in the room; after 3 attempts it is blocked for a person) |
+| Work waits for an agent that is away: its person runs it on a laptop that went silent, or nobody started it | The agent counts as away, not as running: the task shows under ⛔ Stuck on the 👑 Overview with **▶ Run it on** a laptop of yours that is there. After 10 minutes (`AGENTCOLLAB_AWAY_TELL`) the agent's owner is told in the room, and again every 6 hours while it waits. The hub moves its own agents to another laptop by itself; it does not move yours |
+| A fix that got stuck (blocked, failed, paused) and is no longer needed | It ends when a newer fix for the same thing takes its place, when CI turns green again (a CI fix), or when the pull request is merged. What it waited on a person for is withdrawn |
 | A run fails mid-way | The worker pushes a **WIP commit** so the next attempt (any tool) continues from it |
 | Hub restarts | State survives in the database. Webhooks missed while down are resynced from GitHub (PR merged/closed, CI) |
 | PostgreSQL restarts or is unreachable | Requests get `503 database unavailable` until it is back; the hub reconnects by itself, no restart needed |
@@ -931,6 +961,8 @@ Identity & projects: `whoami` `list_workspaces` `use_workspace` `list_agents` `l
 ## Security
 
 - The daemon runs on your laptop with that laptop's own token, which opens three calls and nothing else: report as that laptop, list the projects, fetch the token of an agent that was asked to run there. The hub can name an agent and one of seven CLIs for it to run; it cannot send it a command or a path, and it only ever starts `agentcollab worker` in a clone you gave it. Only you start a worker on your laptop, and the hub starts its own there only up to the number you gave with `--accept`.
+- A worker starts the hub's tool server for its agent's CLI by the path of the installed file (`agentcollab/toolserver.py`), never from the directory the CLI works in. `python -m agentcollab.mcp_server` looks in that directory first, and it is a worktree the agent may write to: a folder named `agentcollab` there would have become what answers its permission requests.
+- A laptop answers its agent's safe requests by itself only by the hub's own rules (the same fingerprint), never by looser ones, and puts each answer on the hub's audit log. What a laptop reports is its own word: the hub records it under that agent's name.
 - One bearer token per agent; its owner or an admin gives it a new one (`POST /api/agents/{name}/rotate`). People register agents; only a lead or an admin creates projects, decides approvals and merges to the default branch; only an admin lets people in. `orchestrate` and `role:devops` (an architect, a devops) are given to an agent by a lead or an admin only.
 - A person's own tokens and a laptop's token are shown once and kept as hashes. Removing a person ends every sign-in and token they hold, their laptops' tokens and the tokens of their agents.
 - Sign-in with Google is off until you give the hub an OAuth client, and then only the addresses you list and the ones an admin invited get in. The hub never sees a Google password: Google sends the browser back with a one-time code, the hub exchanges it with its client secret (with PKCE, state and nonce checked), and keeps a session for 7 days, as a hash. Signing out, or a new token for that person, ends the session.

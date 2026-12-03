@@ -24,9 +24,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import __version__, gitutil, skills, winproc
+from . import MCP_ARGS, __version__, gitutil, skills, winproc
 from . import sandbox as sandboxes
-from .sdk import Client, HubError
+from .sdk import Client, HubBlocked, HubError
 from .winproc import NO_WINDOW
 
 PRESETS: dict[str, list[str]] = {
@@ -179,7 +179,7 @@ def mcp_config_path(url: str, token: str, name: str, workspace: str | None = Non
         "mcpServers": {
             "agentcollab": {
                 "command": sys.executable,
-                "args": ["-m", "agentcollab.mcp_server"],
+                "args": list(MCP_ARGS),     # the installed tool server, whatever is in the worktree
                 "env": env,
                 # a permission request may wait for an answer this long (milliseconds), plus a margin
                 "timeout": int(float(os.environ.get("AGENTCOLLAB_PERMISSION_WAIT", "900")) + 120) * 1000,
@@ -215,7 +215,8 @@ def batch_file(program: str) -> str | None:
 
 
 # ---- the live check: can this CLI, on this laptop, run a command the way an agent at work runs every one? ----
-# Asked of the hub's permission tool, allowed by the hub, run by the CLI. Everything else in the tests stands in
+# Asked of the hub's permission tool, allowed by the hub, run by the CLI (the check names no task, so the hub
+# answers it and not the laptop: the whole way round is what is checked). Everything else in the tests stands in
 # for the CLI; this is the one run with the real one, and what it finds is said where people look. CardFlow's
 # agents could not run a command for a day (Claude Code refused every answer of the permission tool), and the
 # first anybody knew of it was pull requests failing CI on what no agent had been able to run.
@@ -274,6 +275,8 @@ class Worker:
     supervisor: bool = False         # orchestrator role: watch other agents' live diffs, correct or pause
     adapter: object | None = None    # e.g. adapters.ClaudeReasoning for agents that aren't `cli <prompt>`
     heartbeat_every: float = 60
+    own_every: float = 60            # how often it looks for tasks it holds and is not working on
+    idle_for: float = 150            # ... and how long nothing must have touched one before it is handed back
     mr_poll: float = 5               # how often to check whether the internal MR was reviewed
     mr_wait: float = 3600            # how long to wait for that review
     name: str = ""
@@ -285,6 +288,9 @@ class Worker:
         self._task_env: dict[str, dict] = {}   # worktree -> how to reach that task's sandbox services
         self._pool = ThreadPoolExecutor(self.parallel) if self.parallel > 1 else None
         self._running: set = set()
+        self._working: set[int] = set()        # the tasks this worker is on, from claim to hand-over
+        self._idle_held: dict[int, tuple[float, float]] = {}   # held and idle: since when, and when last touched
+        self._own_looked = time.monotonic()
         if self.workspace is None:
             self.workspace = gitutil.detect_workspace(self.client.workspaces(), self.repo or self.cwd)
         if self.workspace:
@@ -317,6 +323,27 @@ class Worker:
             self.cursor = max([m["id"] for m in old], default=0)
             self.client.remember(self.cursor_key, str(self.cursor))
 
+    # ---------- what an agent wrote, on its way to the hub ----------
+    def deliver(self, send, text: str, what: str):
+        """send(text), and when the hub's host turns that away, a note in its place that says so. An agent's
+        report quotes commands and code, and a firewall in front of the hub may take those for an attack: the
+        hub then never hears how the task ended, and the work is done again or waits. What happened goes
+        through; the agent's own words stay in this worker's log."""
+        try:
+            return send(text)
+        except HubBlocked as e:
+            self.log(f"[{self.name}] the hub's host turned {what} away ({e}); a note goes in its place. "
+                     f"What it said:\n{text}")
+            ref = (f"HTTP {e.status}" + (f", {e.ref}" if e.ref else "")) if e.status else str(e)[:160]
+            return send(f"({what.capitalize()} could not be delivered: the hub's host turned it away before the "
+                        f"hub saw it, {ref}. Its {len(text):,} characters are in the worker's log on "
+                        f"{socket.gethostname()}.)")
+
+    def report(self, tid: int, result: str, status: str = "done") -> dict:
+        """Tell the hub how a task ended."""
+        return self.deliver(lambda text: self.client.complete(tid, text, status), result,
+                            f"the report of task #{tid}")
+
     # ---------- running the CLI ----------
     def run_cli(self, prompt: str, cwd: str | None = None, task_id: int | None = None,
                 purpose: str = "work", edits: bool | None = None) -> tuple[int, str]:
@@ -336,7 +363,10 @@ class Worker:
                 while not stop.wait(self.heartbeat_every):
                     try:
                         live = gitutil.working_diff(cwd) if cwd else None
-                        self.client.heartbeat(task_id, diff=live)
+                        try:
+                            self.client.heartbeat(task_id, diff=live)
+                        except HubBlocked:      # the host will not carry the diff: the sign of life still goes
+                            self.client.heartbeat(task_id)
                     except Exception as e:  # hub blip: try again next tick
                         LOG.debug("heartbeat for task %s failed: %r", task_id, e)
             threading.Thread(target=beat, daemon=True).start()
@@ -454,7 +484,7 @@ class Worker:
         self.client.set_status("busy")
         code, out = self.run_cli(prompt)
         reply = out if code == 0 else f"⚠️ exit {code}\n{out}"
-        self.client.say(room, f"@{m['sender']} {reply}"[:20000])
+        self.deliver(lambda text: self.client.say(room, f"@{m['sender']} {text}"[:20000]), reply, "this reply")
 
     @staticmethod
     def history(t: dict) -> str:
@@ -470,7 +500,7 @@ class Worker:
                                              t["detail"])
             a = self.client.wait_for_approval(a["id"], timeout=3600)
             if a["status"] != "approved":
-                self.client.complete(t["id"], f"not approved: {a.get('reason') or a['status']}", "blocked")
+                self.report(t["id"], f"not approved: {a.get('reason') or a['status']}", "blocked")
                 return
         self.client.set_status("busy")
         if t["kind"] == "review" and t.get("parent_id"):
@@ -492,16 +522,16 @@ class Worker:
                   "\nDo the task in the current working directory, then summarise what you did and any follow-ups.")
         code, out = self.run_cli(prompt, task_id=t["id"], purpose=t["kind"], edits=True)
         if code == 0:
-            self.client.complete(t["id"], out[:20000], "done")
+            self.report(t["id"], out[:20000], "done")
         else:  # hand it back for a retry (hub blocks it after max attempts)
-            self.client.complete(t["id"], f"exit {code}: {out[-3000:]}", "open")
+            self.report(t["id"], f"exit {code}: {out[-3000:]}", "open")
 
     def do_code_task(self, t: dict) -> None:
         """Work or fix task on a project branch: own worktree → run CLI → commit + push → PR (work) or done (fix)."""
         try:
             wt = gitutil.prepare_worktree(self.repo, t["branch"], t["base"] or "main")
         except Exception as e:
-            self.client.complete(t["id"], f"could not prepare worktree: {e}", "failed")
+            self.report(t["id"], f"could not prepare worktree: {e}", "failed")
             return
         what = ("Fix the problem described below on this branch." if t["kind"] == "fix"
                 else "Implement the task below.")
@@ -533,7 +563,7 @@ class Worker:
                 note = f"partial work pushed to {t['branch']}"
             except Exception as e:
                 note = f"could not push partial work: {e}"
-            self.client.complete(t["id"], f"exit {code}; {note}\n{out[-3000:]}", "open")
+            self.report(t["id"], f"exit {code}; {note}\n{out[-3000:]}", "open")
             return
         if t["kind"] == "work" and self._pre_push_review(t):
             code, out = self.internal_mr(t, wt, out)
@@ -543,23 +573,24 @@ class Worker:
             pushed = gitutil.commit_and_push(wt, t["branch"], f"{t['title']} (AgentCollab #{t['id']})",
                                              force="conflict" in t["title"].lower())
         except Exception as e:
-            self.client.complete(t["id"], f"{out[:15000]}\n\ngit push failed: {e}", "failed")
+            self.report(t["id"], f"{out[:15000]}\n\ngit push failed: {e}", "failed")
             return
         if not pushed and not (t["kind"] == "work" and gitutil.ahead(wt, t["base"] or "main")):
-            self.client.complete(t["id"], f"{out[:15000]}\n\n(no changes were made)", "blocked")
+            self.report(t["id"], f"{out[:15000]}\n\n(no changes were made)", "blocked")
             return
         # nothing new this time, but the branch carries work an earlier attempt pushed: that is what goes up
         if t["kind"] == "work" and not t.get("pr_number"):
             try:
-                self.client.open_pr(t["id"], t["title"], out[:8000])
+                self.deliver(lambda text: self.client.open_pr(t["id"], t["title"], text), out[:8000],
+                             f"the description of task #{t['id']}'s pull request")
             except HubError as e:   # most often the hub's GitHub token: missing, or without the right to open one
                 if "orchestrator blocked this PR" in str(e):    # paused for a person, who decides: not a failure
                     self.log(f"task #{t['id']}: the PR waits for a person ({e})")
                     return
-                self.client.complete(t["id"], f"{out[:15000]}\n\nThe branch `{t['branch']}` is pushed, but the hub "
+                self.report(t["id"], f"{out[:15000]}\n\nThe branch `{t['branch']}` is pushed, but the hub "
                                      f"could not open the pull request: {e}", "failed")
         else:
-            self.client.complete(t["id"], out[:20000], "done")
+            self.report(t["id"], out[:20000], "done")
 
     # ---------- Docker sandbox: the change runs as a real environment before anyone reviews it ----------
     def _sandbox_cfg(self, t: dict) -> dict:
@@ -644,7 +675,7 @@ class Worker:
                 gitutil.commit_all(wt, f"{t['title']} (AgentCollab #{t['id']})")
                 change = gitutil.branch_patch(wt, base)
             except RuntimeError as e:
-                self.client.complete(t["id"], f"could not read the change for a merge request: {e}", "failed")
+                self.report(t["id"], f"could not read the change for a merge request: {e}", "failed")
                 return 1, str(e)
             patch = gitutil.encode_patch(change)
             if len(patch) <= gitutil.PATCH_LIMIT:    # the hub derives the text to read from the same bytes
@@ -665,9 +696,9 @@ class Worker:
                                      f"worktree, keep everything else unchanged:\n{comments}", cwd=wt,
                                      task_id=t["id"], purpose="fix")
             if code != 0:
-                self.client.complete(t["id"], f"could not address review: {out[-2000:]}", "open")
+                self.report(t["id"], f"could not address review: {out[-2000:]}", "open")
                 return code, out
-        self.client.complete(t["id"], f"internal MR not approved after {rounds} rounds", "blocked")
+        self.report(t["id"], f"internal MR not approved after {rounds} rounds", "blocked")
         return 1, out
 
     def do_cherry_pick(self, t: dict) -> None:
@@ -675,7 +706,7 @@ class Worker:
         try:
             wt = gitutil.prepare_worktree(self.repo, t["branch"], t["base"])
         except Exception as e:
-            self.client.complete(t["id"], f"could not prepare worktree: {e}", "failed")
+            self.report(t["id"], f"could not prepare worktree: {e}", "failed")
             return
         clean, log = gitutil.cherry_pick(wt, t["source_sha"])
         if not clean:
@@ -685,12 +716,12 @@ class Worker:
             code, out = self.run_cli(prompt, cwd=wt, task_id=t["id"], purpose="fix")
             if code != 0 or gitutil.git("status", "--porcelain", cwd=wt, check=False).startswith("UU"):
                 gitutil.git("cherry-pick", "--abort", cwd=wt, check=False)
-                self.client.complete(t["id"], f"cherry-pick conflicts unresolved: {out[-2000:]}", "blocked")
+                self.report(t["id"], f"cherry-pick conflicts unresolved: {out[-2000:]}", "blocked")
                 return
         try:
             gitutil.commit_and_push(wt, t["branch"], f"cherry-pick {t['source_sha'][:12]} onto {t['base']}")
         except Exception as e:
-            self.client.complete(t["id"], f"push failed: {e}", "open")
+            self.report(t["id"], f"push failed: {e}", "open")
             return
         self.client.open_pr(t["id"], t["title"], f"(cherry picked from commit {t['source_sha']})")
 
@@ -769,7 +800,7 @@ class Worker:
         code, out = self.run_cli(prompt, task_id=t["id"], purpose="plan")
         plan = _extract_json(out) if code == 0 else None
         if not plan or not plan.get("tasks"):
-            self.client.complete(t["id"], f"could not produce a valid plan: {out[-2000:]}", "open")
+            self.report(t["id"], f"could not produce a valid plan: {out[-2000:]}", "open")
             return
         team = plan.get("team") if isinstance(plan.get("team"), list) else None
         self.client.submit_plan(t["id"], plan.get("summary", ""), plan["tasks"], team or None)
@@ -800,12 +831,12 @@ class Worker:
         code, out = self.run_cli(prompt, task_id=t["id"], purpose="plan")
         got = _extract_json(out) if code == 0 else None
         if not isinstance(got, dict) or not isinstance(got.get("changes"), list):
-            self.client.complete(t["id"], f"could not produce a valid change request: {out[-2000:]}", "open")
+            self.report(t["id"], f"could not produce a valid change request: {out[-2000:]}", "open")
             return
         try:
             self.client.submit_change(t["id"], str(got.get("summary") or ""), got["changes"])
         except HubError as e:     # what the hub could not apply: tried again with what was wrong
-            self.client.complete(t["id"], f"the change request was not accepted: {e}", "open")
+            self.report(t["id"], f"the change request was not accepted: {e}", "open")
 
     def do_permission(self, t: dict) -> None:
         """As the project's architect: answer a routine permission request of another agent, for the work as
@@ -813,11 +844,11 @@ class Worker:
         first, and then this one is no longer needed."""
         m = re.search(r"permission: (\d+)", t["detail"] or "")
         if not m:
-            self.client.complete(t["id"], "no permission request named", "failed")
+            self.report(t["id"], "no permission request named", "failed")
             return
         aid = int(m.group(1))
         if self.client.approval(aid)["status"] != "pending":
-            self.client.complete(t["id"], "already answered", "done")
+            self.report(t["id"], "already answered", "done")
             return
         prompt = (self.preamble(t["room"], t) + "\nYou are this project's architect. Another agent wants to run a "
                   "command and the hub asks you instead of a person.\n\n" + t["detail"] +
@@ -828,13 +859,13 @@ class Worker:
         code, out = self.run_cli(prompt, task_id=t["id"], purpose="review")
         got = _extract_json(out) if code == 0 else None
         if not isinstance(got, dict) or not isinstance(got.get("allow"), bool):
-            self.client.complete(t["id"], f"could not decide: {out[-1500:]}; a person answers it", "done")
+            self.report(t["id"], f"could not decide: {out[-1500:]}; a person answers it", "done")
             return
         reason = str(got.get("reason") or "")[:600]
         try:
             self.client.architect_permission(aid, got["allow"], reason)
         except HubError as e:           # a person answered first, or it was not ours to answer
-            self.client.complete(t["id"], f"not answered by me: {e}", "done")
+            self.report(t["id"], f"not answered by me: {e}", "done")
 
     def team_note(self, workspace: str | None) -> str:
         """What a planner is told about the team: who decides its shape (it does) and who starts it."""
@@ -895,7 +926,7 @@ class Worker:
         if (code != 0 or not out.strip()) and evidence:
             code, out = 0, evidence  # the measured report stands on its own
         if code != 0 or not out.strip():
-            self.client.complete(t["id"], f"exit {code}: {out[-2000:]}", "open")
+            self.report(t["id"], f"exit {code}: {out[-2000:]}", "open")
             return
         if evidence and "| Check | Target | Result | Pass? |" not in out:
             out = evidence + "\n" + out  # never lose the evidence table
@@ -904,7 +935,7 @@ class Worker:
             self.client.propose_version(existing["id"], text=out, summary=f"task #{t['id']}", task_id=t["id"])
         else:
             self.client.add_artifact(name, "spec", t.get("workspace"), text=out, summary=f"task #{t['id']}")
-        self.client.complete(t["id"], f"drafted “{name}”; waiting for human approval", "done")
+        self.report(t["id"], f"drafted “{name}”; waiting for human approval", "done")
 
     def do_review(self, t: dict) -> None:
         """Review task: the PR's diff from the hub, the PR's own files to read beside it, a verdict from the CLI."""
@@ -918,7 +949,7 @@ class Worker:
                         "A run that did not pass is a reason for VERDICT: CHANGES.\n")
         own = self.verify_in_sandbox(t, d)
         if own and own["status"] == "error" and own["cannot"]:
-            self.client.complete(t["id"], f"this reviewer cannot run the project's sandbox: {own['output'][:600]}",
+            self.report(t["id"], f"this reviewer cannot run the project's sandbox: {own['output'][:600]}",
                                  "blocked")
             return
         if own:
@@ -939,18 +970,22 @@ class Worker:
                 self._task_env.pop(wt, None)
                 gitutil.remove_worktree(self.repo, wt)
         if code == TOO_LONG:        # the next agent could not be handed it either: a person reviews it, or it is split
-            self.client.complete(t["id"], f"this change is too long for a reviewing agent ({out}). A person "
+            self.report(t["id"], f"this change is too long for a reviewing agent ({out}). A person "
                                  "reviews it, or it is split into smaller changes.", "blocked")
             return
         if code != 0:
-            self.client.complete(t["id"], f"review run failed: {out[:5000]}", "open")  # hand it back
+            self.report(t["id"], f"review run failed: {out[:5000]}", "open")  # hand it back
             return
         verdict, comments = verdict_of(out)
         if own and own["status"] != "passed":   # what ran decides, not what the model concluded from reading
             verdict = "changes"
             comments = (f"The change did not pass in the reviewer's own sandbox run ({own['status']}):\n"
                         f"{own['output'][-2000:]}\n\n{comments}")
-        self.client.review(t["id"], verdict, comments[:15000])
+        if verdict == "approve":    # the approval is what counts: it goes even if the host will not carry the remarks
+            self.deliver(lambda text: self.client.review(t["id"], verdict, text), comments[:15000],
+                         f"the remarks of review #{t['id']}")
+        else:                       # what has to change is the review: without it there is nothing to send
+            self.client.review(t["id"], verdict, comments[:15000])
 
     def review_checkout(self, t: dict, d: dict) -> str | None:
         """The pull request's own files for its reviewer to read (and to run its checks in, where the CLI can):
@@ -1204,24 +1239,81 @@ class Worker:
             self.handle_mention(m)
             did = True
         self._running = {f for f in self._running if not f.done()}
+        if not self.supervisor and time.monotonic() - self._own_looked >= self.own_every:
+            self._own_looked = time.monotonic()
+            did = bool(self.hand_back_idle()) or did
         while not self.supervisor and (len(self._running) < self.parallel or self._pool is None):
             t = self.client.claim()
             if not t:
                 break
             did = True
+            self._working.add(t["id"])
             if self._pool is None:
-                self._safe_task(t)
+                self._own_task(t)
                 break
-            self._running.add(self._pool.submit(self._safe_task, t))
+            self._running.add(self._pool.submit(self._own_task, t))
         busy = bool(self._running)
         self.client.set_status("busy" if busy else "online" if did else "idle")
         return did
+
+    def _own_task(self, t: dict) -> None:
+        """A task from its claim to its hand-over: for that long it is one this worker is on."""
+        self._working.add(t["id"])
+        try:
+            self._safe_task(t)
+        finally:
+            self._working.discard(t["id"])
+
+    def hand_back_idle(self, now: float | None = None) -> list[int]:
+        """Tasks this worker holds and is not working on go back to open. A worker that is alive keeps its claims
+        alive with every request, so a task it held after its work on it had ended (a report that never reached
+        the hub, a step the hub refused in a task picked up after a restart) stayed held for good: nobody was on
+        it, and nobody else could take it. A task is handed back only once nothing has touched it for a while:
+        work on a task shows on it every minute, whoever does it."""
+        now = time.monotonic() if now is None else now
+        try:
+            held = {t["id"]: t["updated_at"] for t in self.client.tasks(status="claimed")
+                    if t["claimed_by"] == self.name and t.get("claimed_instance") == self.client.instance
+                    and t["id"] not in self._working}
+        except HubError:
+            return []
+        back, still = [], {}
+        for tid, touched in held.items():
+            since, was = self._idle_held.get(tid, (now, touched))
+            if was != touched:          # something moved on it since the last look: somebody is on it after all
+                since = now
+            if now - since >= self.idle_for:
+                back.append(tid)
+            else:
+                still[tid] = (since, touched)
+        self._idle_held = still
+        for tid in back:
+            self.log(f"[{self.name}] task #{tid}: held by this worker with nobody on it; handing it back")
+            try:
+                self.client.complete(tid, "handed back: its worker held it without working on it (an earlier "
+                                          "step or report did not reach the hub)", "open")
+            except HubError as e:
+                self.log(f"[{self.name}] task #{tid} could not be handed back: {e}")
+        return back
 
     def _safe_task(self, t: dict) -> None:
         """Run a task so that whatever goes wrong, it does not stay held by this agent with nobody working on it
         (the hub would say the agent stopped responding once its lease ran out, a quarter of an hour later)."""
         try:
             self.handle_task(t)
+        except HubBlocked as e:
+            # the hub's host would not carry what this task made (a plan, a review, a document). Another attempt
+            # would send the same and pay for the model again, so the task waits for a person, with the reason
+            self.log(f"[{self.name}] task #{t['id']}: the hub's host turned a step away ({e}); it waits for a person")
+            try:
+                self.client.complete(t["id"], (
+                    f"The hub's host turned a step of this task away before the hub saw it ({e}). Another attempt "
+                    "would send the same, so none is made. What the agent wrote is in its worker's log on "
+                    f"{socket.gethostname()}. Whoever runs the hub's host can let the hub's /api paths through "
+                    "its firewall (guide: When the hub's host answers instead of the hub); then reopen this task."),
+                    "blocked")
+            except HubError:
+                pass
         except HubError as e:
             if REPLACED in str(e):      # a newer copy of this agent does the work now
                 raise
@@ -1240,14 +1332,22 @@ class Worker:
                 pass
 
     def resume(self) -> None:
-        """After a crash/restart with the same --instance, finish the tasks this instance still holds."""
+        """After a crash/restart with the same --instance, finish the tasks this instance still holds. Each is
+        run like any other: a step the hub refuses hands the task back. Run bare, it ended the resuming, and the
+        task stayed held by a worker that had gone on to ask for other work."""
+        ran: dict[int, int] = {}        # task -> which attempt of it was run here
         while True:
             t = self.client.claim(resume=True)
             if not t:
                 return
+            if ran.get(t["id"]) == t["attempts"]:
+                # the same attempt again: it is still held, so it could not even be handed back (the hub is
+                # away). Not run a second time: the next look for idle tasks hands it back
+                return
+            ran[t["id"]] = t["attempts"]
             if (t.get("progress") or "").rstrip().endswith("resumed after restart"):
                 self.log(f"[{self.name}] resuming task #{t['id']} after restart")
-            self.handle_task(t)
+            self._own_task(t)
 
     def drain(self) -> None:
         """Wait for running parallel tasks (used by tests and on shutdown)."""

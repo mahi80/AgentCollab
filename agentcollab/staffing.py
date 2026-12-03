@@ -108,6 +108,17 @@ def _in_order(name: str) -> tuple[int, str]:
     return len(name), name      # shop-backend, shop-backend-2, … shop-backend-10
 
 
+def how_long(seconds: float) -> str:
+    """A wait in the words a person uses: a minute, 25 min, 3 h, 2 days."""
+    if seconds < 90:
+        return "a minute"
+    if seconds < 3600:
+        return f"{round(seconds / 60)} min"
+    if seconds < 48 * 3600:
+        return f"{round(seconds / 3600)} h"
+    return f"{round(seconds / 86400)} days"
+
+
 class Staffing:
     def __init__(self, store: Store, clock=time.time):
         self.store, self.clock = store, clock
@@ -259,10 +270,15 @@ class Staffing:
         people = []
         for a in members:
             f = fleet.get(a["name"])
+            by_hand = bool(working.get(a["name"], set()) & {ws_name, None})    # a worker of its own asks for work
+            away = bool(f and not f["managed"] and f["state"] == "waiting for the machine" and not by_hand)
             if f:       # a machine's daemon runs its worker
-                runs, cap = f["desired"] == "run", f["parallel"]
+                # A person's agent on a laptop that is away takes nothing until the laptop is back or the person
+                # runs it elsewhere: the hub does not move it, the laptop was the person's choice. Counted as
+                # running, work for it waited with nothing saying so (the hub's own agents it moves itself)
+                runs, cap = f["desired"] == "run" and not away, f["parallel"]
             else:       # somebody runs its worker by hand, or nobody does
-                runs, cap = bool(working.get(a["name"], set()) & {ws_name, None}), 1
+                runs, cap = by_hand, 1
             tasks = held.get(a["name"], [])
             people.append({
                 "name": a["name"], "roles": a["roles"], "runtime": a["runtime"], "managed": bool(f and f["managed"]),
@@ -273,11 +289,12 @@ class Staffing:
                 "next": [], "fleet": f["state"] if f else "", "error": f["error"] if f else "",
                 "supervisor": f["supervisor"] if f else "", "idle_since": f["idle_since"] if f else None,
                 "leads": "orchestrate" in a["capabilities"], "online": a["status"] != "offline",
-                "trusted": bool(trusted(a["capabilities"]))})
+                "trusted": bool(trusted(a["capabilities"])), "away": away, "owner": a.get("owner") or ""})
 
         running = sum(1 for p in people if p["managed"] and p["runs"])
         start: list[dict] = []
         waiting: list[dict] = []
+        since: dict[int, float] = {}        # a waiting task -> since when it could have been started
         for t in store.ready_tasks(ws_name):
             able = [p for p in people if store.why_not(t, by_name[p["name"]]) is None]
             taker = next((p for p in able if p["free"] > 0), None)
@@ -295,6 +312,7 @@ class Staffing:
             why = ("limit" if asleep else "busy" if any(p["runs"] for p in able) else "away" if able else "nobody")
             waiting.append({"id": t["id"], "title": t["title"], "kind": t["kind"], "needs": needs, "why": why,
                             "able": [p["name"] for p in able]})
+            since[t["id"]] = t["updated_at"]
 
         if limit and cfg["supervise"] and unfinished:     # the architect watches the others while they work
             for p in people:
@@ -331,7 +349,8 @@ class Staffing:
                 stop.append({"agent": p["name"], "why": f"only {limit} may run at once now"})
                 over -= 1
         return {"cfg": cfg, "team": team, "people": people, "machines": machines, "start": start, "stop": stop,
-                "idle": idle, "woke": woke, "waiting": waiting, "unfinished": unfinished, "fleet": fleet,
+                "idle": idle, "woke": woke, "waiting": waiting, "since": since, "unfinished": unfinished,
+                "fleet": fleet,
                 "all_machines": view["machines"], "accepting": accepting, "stays": stays}
 
     # ----- make it so -----
@@ -447,15 +466,29 @@ class Staffing:
         away: dict[str, dict] = {}
         for w in s["waiting"]:
             if w["why"] == "away":
-                at = away.setdefault(w["needs"], {"tasks": [], "able": w["able"]})
+                at = away.setdefault(w["needs"], {"tasks": [], "able": w["able"], "since": s["since"][w["id"]]})
                 at["tasks"].append(w["id"])
+                at["since"] = min(at["since"], s["since"][w["id"]])
             elif w["why"] != "limit":
                 (nobody if w["why"] == "nobody" else queue).setdefault(w["needs"], []).append(w["id"])
+        by_name = {p["name"]: p for p in s["people"]}
+        seen = {m["name"]: m["last_seen"] for m in s["all_machines"]}
+        there = [m["name"] for m in s["all_machines"] if m["online"] and ws_name in m["repos"]]
         for needs, at in away.items():      # work for agents a person starts, and none of them has a worker running
-            attention.append({"kind": "away", "key": f"away:{needs}", "tasks": at["tasks"], "text": (
-                ", ".join(f"#{i}" for i in at["tasks"]) + f" wait{'s' if len(at['tasks']) == 1 else ''} for "
-                + (f"{at['able'][0]}, which has no worker running" if len(at["able"]) == 1 else
-                   " or ".join(at["able"]) + ": none of them has a worker running"))})
+            one = by_name[at["able"][0]] if len(at["able"]) == 1 else None
+            waits = ", ".join(f"#{i}" for i in at["tasks"]) + f" wait{'s' if len(at['tasks']) == 1 else ''} for "
+            item = {"kind": "away", "key": f"away:{needs}", "tasks": at["tasks"], "since": at["since"],
+                    "laptops": there, "agent": one["name"] if one else "", "owner": one["owner"] if one else "",
+                    "machine": ""}
+            if one and one["away"]:         # asked to run on a laptop that is not there: say which, and how long
+                gone = seen.get(one["machine"]) or 0
+                item.update(machine=one["machine"], since=max(at["since"], gone), text=(
+                    f"{waits}{one['name']}, which runs on {one['machine']}, and that laptop has "
+                    + (f"been away for {how_long(self.clock() - gone)}" if gone else "not reported yet")))
+            else:
+                item["text"] = waits + (f"{at['able'][0]}, which has no worker running" if one else
+                                        " or ".join(at["able"]) + ": none of them has a worker running")
+            attention.append(item)
         for needs, ids in nobody.items():
             attention.append({"kind": "nobody", "key": f"nobody:{needs}", "tasks": ids,
                               "text": f"Nobody on the team can take {needs} work: " + ", ".join(f"#{i}" for i in ids)})

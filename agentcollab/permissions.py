@@ -7,9 +7,12 @@ another command behind it; a deny reaches every part of a chained command."""
 
 from __future__ import annotations
 
+import functools
+import hashlib
 import json
 import re
 import shlex
+from pathlib import Path
 
 DECISIONS = ("allow_once", "allow_always", "deny_once", "deny_always")
 SAID = {"allow_once": "allowed once", "allow_always": "allowed from now on", "deny_once": "denied",
@@ -67,6 +70,18 @@ def denies(pattern: str, command: str) -> bool:
     if not pattern or command == pattern:
         return True
     return any(p == pattern or p.startswith(pattern + " ") for p in (x.strip() for x in PARTS.split(command)))
+
+
+@functools.lru_cache(maxsize=1)
+def fingerprint() -> str:
+    """Which rules these are: the same on a hub and a laptop only when this file is the same on both. A laptop
+    answers its agent's safe requests by itself only then; with other rules than the hub's it asks the hub.
+    Empty when the file cannot be read: nothing is the same as that."""
+    try:
+        text = Path(__file__).read_bytes().replace(b"\r\n", b"\n")      # however a checkout ended its lines
+    except OSError:
+        return ""
+    return hashlib.sha256(text).hexdigest()[:16]
 
 
 # ---- what a command does, so most requests need nobody: safe ones the hub allows, critical ones go to a person,

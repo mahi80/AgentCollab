@@ -262,6 +262,8 @@ a.node.active { background: var(--text); color: var(--on-accent); }
 .strip .by span:last-child { overflow-wrap: anywhere; }
 @media (hover: hover) and (pointer: fine) { .strip[draggable] { cursor: grab; } }
 .strip.lifted { opacity: .45; outline: 2px dashed var(--edge); }
+.strip.away { cursor: default; background: var(--sun-soft); }
+.strip.away .by { flex-wrap: wrap; }
 body.dragging .board { align-items: stretch; }
 body.dragging .board .lane { min-height: 220px; outline: 2px dashed transparent; outline-offset: -2px; transition: outline-color .12s; }
 body.dragging .board .lane.over { outline-color: var(--accent); }

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from agentcollab import MCP_ARGS
 from agentcollab.acp import Acp
 from agentcollab.worker import Worker
 
@@ -129,6 +130,6 @@ def test_a_worker_runs_its_agent_over_acp(admin, agent, tmp_path, monkeypatch):
     assert code == 0 and out == "wrote feature.txt; push not allowed"      # in its worktree: edits without asking
     seen = json.loads((tmp_path / "seen.json").read_text())
     server = seen["session"]["mcpServers"][0]                               # the hub's tools, handed to the agent
-    assert server["name"] == "agentcollab" and server["args"] == ["-m", "agentcollab.mcp_server"]
+    assert server["name"] == "agentcollab" and server["args"] == MCP_ARGS    # the installed one (not the worktree's)
     assert {"name": "AGENTCOLLAB_TASK", "value": str(t["id"])} in server["env"]
     assert [a["task_id"] for a in admin.approvals() if a["kind"] == "permission"] == [t["id"]]

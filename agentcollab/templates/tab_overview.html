@@ -3,7 +3,7 @@
     <span class="sub">{% if p.stage and stage and stage.blockers %}gate closed: {{ stage.blockers|length }} to go{% elif p.stage and stage and stage.next %}ready for {{ stage.next }}{% elif p.stage_title %}{{ p.stage_title }}{% elif plan %}plan {{ '✅ approved' if plan.status == 'done' else plan.status|replace('_', ' ') }}{% else %}no plan yet{% endif %}</span></div>
   <div class="ov-tile"><span class="sub">Progress</span><b>{{ p.pct }}%</b><span class="bar" aria-hidden="true"><i style="width: {{ p.pct }}%"></i></span><span class="sub">{{ p.done }} of {{ p.total }} done · {{ p.working }} working</span></div>
   <a class="ov-tile{{ ' wait' if needs else '' }}" href="/?room={{ room|urlencode }}&amp;tab=work"><span class="sub">Waiting for you</span><b>{{ needs|length }}</b><span class="sub">{{ needs[0].action|truncate(46) if needs else 'nothing right now' }}</span></a>
-  <div class="ov-tile{{ ' bad' if stuck else '' }}"><span class="sub">Stuck</span><b>{{ stuck|length }}</b><span class="sub">{{ ('#' ~ stuck[0].id ~ ' ' ~ stuck[0].title)|truncate(46) if stuck else 'nothing is stuck' }}</span></div>
+  <div class="ov-tile{{ ' bad' if stuck or away else '' }}"><span class="sub">Stuck</span><b>{{ stuck|length + away|length }}</b><span class="sub">{{ ('#' ~ stuck[0].id ~ ' ' ~ stuck[0].title)|truncate(46) if stuck else (away[0].text|truncate(46) if away else 'nothing is stuck') }}</span></div>
 </section>
 {% if p.stage and stage and stage.blockers %}<article class="card"><header><b>🚦 Before the gate to {{ stage.next or 'the next stage' }}</b></header><ul class="todo">{% for b in stage.blockers[:6] %}<li>{{ b }}</li>{% endfor %}</ul></article>{% endif %}
 <h3>Team by role</h3>
@@ -13,19 +13,25 @@
   <td>{{ g.line }}</td><td class="n">{{ g.todo|length }}</td><td class="n">{{ g.review|length }}</td><td class="n">{{ g.stuck|length or '' }}</td><td class="n">{{ g.done|length }}/{{ g.tasks }}</td></tr>{% endfor %}
 </tbody></table>{% else %}<p class="sub">No agents on this project yet. Add a team with + beside Agents, or approve a plan and the hub staffs it.</p>{% endif %}
 <section class="pair">
-  <div><h3>⛔ Stuck</h3>{% for t in stuck %}<button class="strip" hx-get="/ui/task/{{ t.id }}?room={{ room|urlencode }}" hx-target="#modal-body"><span class="top"><span class="no">#{{ t.id }}</span><span class="pill {{ t.status }}">{{ 'CI failed' if t.ci_status == 'failure' and t.status not in ('blocked', 'failed') else t.status }}</span></span><span class="t">{{ t.title }}</span>{% if t.result %}<span class="by">{{ t.result.strip().splitlines()[-1]|truncate(120) }}</span>{% endif %}</button>{% else %}<p class="sub">Nothing is stuck.</p>{% endfor %}</div>
+  <div><h3>⛔ Stuck</h3>{% for t in stuck %}<button class="strip" hx-get="/ui/task/{{ t.id }}?room={{ room|urlencode }}" hx-target="#modal-body"><span class="top"><span class="no">#{{ t.id }}</span><span class="pill {{ t.status }}">{{ 'CI failed' if t.ci_status == 'failure' and t.status not in ('blocked', 'failed') else t.status }}</span></span><span class="t">{{ t.title }}</span>{% if t.result %}<span class="by">{{ t.result.strip().splitlines()[-1]|truncate(120) }}</span>{% endif %}</button>{% else %}{% if not away %}<p class="sub">Nothing is stuck.</p>{% endif %}{% endfor %}
+    {% for a in away %}<div class="strip away"><span class="t">⏳ {{ a.text }}</span>
+      <span class="by">{% if a.run_on %}{% for m in a.run_on %}<button class="btn" hx-post="/ui/fleet/{{ a.agent|urlencode }}/start?room={{ room|urlencode }}&amp;on={{ m|urlencode }}&amp;back=overview" hx-target="#panel" hx-swap="outerHTML">▶ Run it on {{ m }}</button>{% endfor %}{% elif a.machine %}<span>Bring {{ a.machine }} back, or its owner starts it on a laptop that is there.</span>{% else %}<span>Its owner starts a worker for it (▶ beside its name), or the hub runs it.</span>{% endif %}</span></div>{% endfor %}</div>
   <div><h3>🔔 Waiting for you</h3>{% for a in needs[:6] %}<p class="ov-need"><b>{{ a.word }}</b> {{ a.action }}{% if a.task_id %} <span class="sub">#{{ a.task_id }}</span>{% endif %}</p>{% else %}<p class="sub">Nothing waits for you.</p>{% endfor %}
     {% if needs %}<a class="btn" href="/?room={{ room|urlencode }}&amp;tab=work">Answer on the board</a>{% endif %}</div>
 </section>
 <article class="card ov-perm"><header><b>🔐 Permission requests</b></header>
-  <p>Safe ones (reading, the project's checks) the hub allows by itself; critical ones (network, pushes, protected
-  paths, anything outside the worktree) always come to a person. <b>Routine</b> ones, changes inside an agent's own
-  worktree, are answered by
+  <p><b>Safe</b> ones (reading, the project's own checks) need nobody. They are allowed by
+  <span class="seg" role="group" aria-label="Who allows safe requests">{% for by, word in [('laptop', "the agent's laptop"), ('hub', 'the hub')] %}<button
+    hx-post="/ui/project/{{ ws|urlencode }}/safe?by={{ by }}&amp;room={{ room|urlencode }}" hx-target="#panel" hx-swap="outerHTML"
+    aria-pressed="{{ 'true' if safe_by == by else 'false' }}" class="{{ 'on' if safe_by == by else '' }}">{{ word }}</button>{% endfor %}</span>
+  <span class="sub">{% if safe_by == 'laptop' %}by the hub's rules, at once, and reported to the hub's record{% else %}each one is asked of the hub{% endif %}</span></p>
+  <p><b>Critical</b> ones (network, pushes, protected paths, anything outside the worktree) always come to a
+  person. <b>Routine</b> ones, changes inside an agent's own worktree, are answered by
   <span class="seg" role="group" aria-label="Who answers routine requests">{% for by, word in [('architect', 'the architect'), ('people', 'people')] %}<button
     hx-post="/ui/project/{{ ws|urlencode }}/routine?by={{ by }}&amp;room={{ room|urlencode }}" hx-target="#panel" hx-swap="outerHTML"
     aria-pressed="{{ 'true' if routine_by == by else 'false' }}" class="{{ 'on' if routine_by == by else '' }}">{{ word }}</button>{% endfor %}</span></p>
-  {% set auto = decided|selectattr('action', 'equalto', 'permission.auto')|list %}{% set arch = decided|rejectattr('action', 'equalto', 'permission.auto')|list %}
-  <p class="sub">Lately the hub allowed {{ auto|length }} safe request{{ '' if auto|length == 1 else 's' }}{% if arch %} and the architect answered {{ arch|length }}{% endif %} without asking you.</p>
+  {% set safe = decided.hub + decided.laptop %}
+  <p class="sub">Lately {{ safe }} safe request{{ ' was' if safe == 1 else 's were' }} allowed without asking you{% if decided.laptop %} ({{ decided.laptop }} of them on the agent's laptop){% endif %}{% if decided.architect %}, and the architect answered {{ decided.architect }}{% endif %}.</p>
 </article>
 <article class="card ov-perm"><header><b>🔀 Pull requests</b></header>
   <p>Another agent reviews every pull request (the architect, if the project has no reviewer), and CI checks it.

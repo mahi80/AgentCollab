@@ -59,6 +59,11 @@ ENV_BLOCK = re.compile(r"attempts timed out|stopped responding|printed nothing|"
                        r"credit balance|rate.?limit|429|could not be reached|connection (?:refused|reset)", re.I)
 ARCHITECT_GRACE = float(os.environ.get("AGENTCOLLAB_ARCHITECT_GRACE", "300"))  # seconds a routine request waits
                                                                                # for the architect to take it up
+PERMISSION_CONTEXT_TTL = 60     # seconds a laptop answers safe requests by what the hub last told it
+AWAY_TELL_AFTER = float(os.environ.get("AGENTCOLLAB_AWAY_TELL", "600"))    # seconds work waits for an agent that is
+                                                                           # away before its person is told
+AWAY_TELL_AGAIN = 6 * 3600      # ... and how long until they are told again, if it still waits
+IDLE_HELD = 120     # seconds nothing has touched a task that its worker holds while it asks for other work
 # An agent saying, in its own words, that it could not run commands: it worked blind, and what it pushed was
 # never run. CardFlow's agents said so in every result for a day ("Every Bash and PowerShell call failed with a
 # permission-prompt error", "shell is denied in this session") and nobody was told.
@@ -253,6 +258,7 @@ class ArchitectDecisionIn(BaseModel):
 class WorkspaceSettingsIn(BaseModel):
     pre_push_review: bool | None = None   # internal MR: another agent approves before anything is pushed
     routine_by: str | None = None         # who answers routine permission requests: architect | people
+    safe_by: str | None = None            # who allows safe permission requests: the agent's laptop | hub
     merge_by: str | None = None           # who merges a reviewed, green PR: agents | people
     merge_method: str | None = None
     ci_required: bool | None = None
@@ -402,6 +408,19 @@ class PermissionIn(BaseModel):
     input: dict = Field(default_factory=dict)            # what the tool would be called with
     room: str | None = None                              # default: the task's room, else general
     task_id: int | None = None
+
+
+class PermissionLine(BaseModel):
+    what: str = Field(min_length=1, max_length=300)      # the request in plain words: "Bash: look at the code"
+    why: str = Field(default="", max_length=300)         # why it was safe, or what the host answered
+    n: int = Field(default=1, ge=1, le=100_000)          # how many requests this line stands for
+
+
+class PermissionLogIn(BaseModel):
+    room: str | None = None                              # default: the task's room, else general
+    task_id: int | None = None
+    allowed: list[PermissionLine] = Field(default_factory=list, max_length=200)   # safe: answered on the laptop
+    blocked: list[PermissionLine] = Field(default_factory=list, max_length=50)    # the hub's host turned them away
 
 
 class PermissionDecideIn(BaseModel):
@@ -576,6 +595,35 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             await say(t["room"], f"🔐 Permission #{m.group(1) if m else '?'} @here: the architect is busy, so a "
                                  f"person answers this one: {t['title'].split(': ', 1)[-1]}")
 
+    async def tell_away(ws_name: str, now: float | None = None) -> list[str]:
+        """Work that waits for an agent whose worker is not there (its laptop is away, or nobody started it)
+        waits for a person: the one whose agent it is. They are told once it has waited a while, and again
+        every few hours for as long as it still waits."""
+        now = now or time.time()
+        if not store.get_room(ws_name):
+            return []
+        prefix = f"told:away:{ws_name}:"
+        waits = {prefix + a["key"]: a for a in staffing.view(ws_name)["attention"] if a["kind"] == "away"}
+        told = {m["key"]: float(m["value"]) for m in store.recall(HUB) if m["key"].startswith(prefix)}
+        for mark, at in told.items():
+            if mark not in waits and now - at > 7 * 86400:      # long over: nothing to remember
+                store.forget(HUB, mark)
+        said = []
+        for mark, a in waits.items():
+            if now - a["since"] < AWAY_TELL_AFTER or now - told.get(mark, 0) < AWAY_TELL_AGAIN:
+                continue
+            store.remember(HUB, mark, str(now))
+            where = " or ".join(m for m in a["laptops"] if m != a["machine"])
+            if a["machine"]:
+                how = (f"Bring {a['machine']} back, or start {a['agent']} on a laptop that is there"
+                       + (f" ({where} is)" if where else "") + ".")
+            else:
+                how = "Start a worker for it (▶ beside its name, or `agentcollab worker`), or let the hub run it."
+            who = a["owner"] if a["owner"] and a["owner"] != HUB else "here"     # whose agent it is
+            await log(HUB, "team.away", ws_name, {"tasks": a["tasks"], "agent": a["agent"], "machine": a["machine"]})
+            said.append((await say(ws_name, f"⏳ {a['text']}. {how} @{who}"))["text"])
+        return said
+
     async def tend_projects() -> None:
         """What a project needs done without anybody asking: its team kept in step with its work, and the next
         stage gate put in front of a person as soon as nothing holds it up."""
@@ -601,6 +649,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                         await open_gate(st, HUB)
             except Exception as e:      # one project's trouble is not the others'
                 print(f"tending {ws['name']}: {e!r}", flush=True)
+        for ws in store.list_workspaces():
+            try:
+                await tell_away(ws["name"])
+            except Exception as e:      # pylint: disable=broad-exception-caught
+                print(f"telling who is away in {ws['name']}: {e!r}", flush=True)
 
     async def reconcile_github() -> int:
         """Catch up on webhooks missed while the hub was down: PR merged/closed and CI results."""
@@ -845,6 +898,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if agent["workspaces"]:     # whatever the request names (a room, a task, a document) is in its projects
             fence(agent, *workspace_of(request.url.path, request.path_params, request.query_params))
         agent["instance"] = x_instance[:64] if x_instance else None
+        agent["client"] = (x_client or "")[:100]
         if x_instance:
             store.renew_instance_leases(agent["name"], agent["instance"])
             store.heartbeat_session(x_instance[:64], agent["name"], agent["scope"], (x_cwd or "")[:300],
@@ -1363,6 +1417,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             for f in store.list_tasks(parent_id=t["id"]):  # CI is green again: stale CI-fix tasks are moot
                 if f["kind"] == "fix" and f["status"] == "open" and "CI failure" in f["title"]:
                     await task_changed(store.update_task(f["id"], status="done", result="CI is green again"))
+                elif f["kind"] == "fix" and f["status"] in ("blocked", "failed") and "CI failure" in f["title"]:
+                    # one that got stuck (a pause, an attempt that changed nothing): what it was for is fixed
+                    await end_fix(f, "CI is green again: nothing is left to fix")
             await request_merge(t, HUB, live=False)
         return t
 
@@ -1466,7 +1523,21 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             parent_id=parent["id"], branch=parent["branch"])
         await task_changed(f)
         await say(parent["room"], f"🔧 Task #{f['id']} for @{f['assignee']}: {why} on PR #{parent['pr_number']}")
+        for x in store.list_tasks(parent_id=parent["id"]):
+            # an earlier fix for the same thing that got stuck: this one has its place. Left as it was, it stayed
+            # under Stuck (and its pause in front of a person) until the pull request was merged
+            if (x["kind"] == "fix" and x["id"] != f["id"] and x["status"] in ("blocked", "failed")
+                    and x["title"].startswith(f"Fix ({why}) ")):
+                await end_fix(x, f"replaced by fix #{f['id']}, a newer fix for the same thing")
         return f
+
+    async def end_fix(x: dict, note: str) -> None:
+        """A fix that has nothing left to do ends: what it said is kept, and what it waited on a person for is
+        withdrawn."""
+        await task_changed(store.update_task(
+            x["id"], status="done", result=f"{x['result'] or ''}\n({note})".strip(), claimed_instance=None,
+            lease_expires=None))
+        await close_pauses(x["id"], note)
 
     # ---------- UI ----------
     from fastapi.staticfiles import StaticFiles
@@ -1741,6 +1812,37 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await say(room, f"📋 Task #{t['id']} for {who}{need}: {t['title']}", sender=me["name"])
         return t
 
+    async def free_idle_held(me: dict) -> list[dict]:
+        """A worker that takes one task at a time asks for work only between tasks: a task it still holds when
+        it asks is one nobody is on. Its claim never runs out by itself, because every request of a live worker
+        renews it, so the task waited for good. CardFlow's #166: the fix was pushed, the hub's host turned the
+        report away, and the worker went on asking for work with the task still its own. A worker of 0.26 hands
+        such a task back by itself; this is for laptops that run an older one, and for a paused task a person
+        resumed (it is claimed again, and its worker was never told to take it up)."""
+        if not me.get("instance") or not me.get("client", "").startswith("worker:"):
+            return []
+        row = store.get_fleet(me["name"])
+        if not row or row["parallel"] != 1:     # one that runs several at once asks while it works: no telling
+            return []
+        now, freed = time.time(), []
+        for t in store.held_by().get(me["name"], []):
+            if t["claimed_instance"] != me["instance"] or now - t["updated_at"] < IDLE_HELD:
+                continue        # another copy's, or something moved on it a moment ago
+            u = await task_changed(store.complete_task(
+                t["id"], me["name"], "handed back by the hub: its worker asked for other work while it held this "
+                "task, so nobody was on it (most often its last report did not reach the hub)", "open"))
+            await log(HUB, "task.idle_held", f"task:{t['id']}", {"agent": me["name"], "status": u["status"]})
+            if u["status"] == "blocked":
+                await say(t["room"], f"🧯 Task #{t['id']} {t['title']}: {me['name']}'s worker held it without "
+                                     f"working on it, after {t['attempts']} attempts: blocked. @here a human "
+                                     "should look; the worker's log on its laptop says what did not reach the hub.")
+            else:
+                await say(t["room"], f"♻️ Task #{t['id']} {t['title']}: {me['name']}'s worker held it without "
+                                     "working on it (its last report did not reach the hub), so it's open again "
+                                     f"(attempt {t['attempts'] + 1} next).")
+            freed.append(u)
+        return freed
+
     @app.post("/api/tasks/claim")
     async def claim(body: ClaimIn, me: dict = Depends(principal)):
         fence(me, body.workspace, workspace_of_room(body.room))
@@ -1748,6 +1850,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         workspace = body.workspace if body.workspace is not None else me["scope"]
         if body.workspace:
             store.require_workspace(body.workspace)
+        if body.task_id is None and not body.resume:     # it asks for whatever is next: what it holds is idle
+            await free_idle_held(me)
         t = store.claim_task(me["name"], body.room, body.task_id, workspace or None, scoped, me["instance"],
                              body.resume)
         if t:
@@ -3279,8 +3383,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             status = "approved" if t["review_verdict"] == "approve" else "review"
         else:
             status = "claimed" if t["claimed_by"] else "open"
+        again = {"attempts": 0} if is_person(me) else {}    # a person says go: its attempts are counted afresh
         t = await task_changed(store.update_task(tid, status=status, lease_expires=store_lease()
-                                                 if status == "claimed" else None))
+                                                 if status == "claimed" else None, **again))
         await say(t["room"], f"▶️ Task #{tid} resumed by {me['name']} @{t['claimed_by'] or 'here'}: {body.reason}",
                   sender=me["name"])
         return t
@@ -3507,17 +3612,62 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await say(a["room"], f"💬 @{a['requester']} answer to #{aid}: {a['reason']}", sender=me["name"])
         return a
 
-    @app.post("/api/permissions")
-    async def ask_permission(body: PermissionIn, me: dict = Depends(principal)):
-        """An agent asks whether it may make a tool call it cannot make on its own. A standing answer decides at
-        once (status approved or rejected, no id); otherwise it waits for a person like any approval."""
-        task = store.require_task(body.task_id) if body.task_id is not None else None
-        room = store.require_room(body.room or (task["room"] if task else "general"))["name"]
+    def permission_ground(me: dict, task_id: int | None, room: str | None) -> tuple:
+        """What a permission request is judged against: its task, its room and project, the project's protected
+        paths, and what counts as inside the agent's own worktree. The hub judges by it, and so does a laptop
+        that answers its agent's safe requests by itself: it is handed the same."""
+        task = store.require_task(task_id) if task_id is not None else None
+        room = store.require_room(room or (task["room"] if task else "general"))["name"]
+        # the task and the room a request names in its body are in the agent's own projects, like any it names
+        fence(me, task["workspace"] if task else None, workspace_of_room(room))
         ws = store.get_workspace(task["workspace"]) if task and task.get("workspace") else None
         from .policy import merged_policy
         protected = permissions.fragments(merged_policy(ws["policy"] if ws else None)["protected_paths"])
         # a full path into its own worktree is inside it, and so is the checkout its worker makes it for a review
         inside = (f"-worktrees/agent__{me['name']}__", f"-worktrees/review__{me['name']}__")
+        return task, room, ws, protected, inside
+
+    @app.get("/api/permissions/context")
+    async def permission_context(task_id: int | None = None, room: str | None = None,
+                                 me: dict = Depends(principal)):
+        """What a laptop needs to answer its agent's safe requests the way the hub would: the project's protected
+        paths, the agent's own worktrees, what a person denied it from now on, and which rules the hub judges by
+        (`rules`: a laptop with other rules asks the hub). `local` false: this project keeps safe requests with
+        the hub. Good for `ttl` seconds; a laptop that cannot get it asks the hub about everything."""
+        _, room, ws, protected, inside = permission_ground(me, task_id, room)
+        return {"room": room, "task_id": task_id, "local": (ws or {}).get("safe_by", "laptop") == "laptop",
+                "rules": permissions.fingerprint(), "protected": list(protected), "inside": list(inside),
+                "denies": store.standing_denials(me["name"], room), "ttl": PERMISSION_CONTEXT_TTL}
+
+    @app.post("/api/permissions/log")
+    async def permission_log(body: PermissionLogIn, me: dict = Depends(principal)):
+        """A laptop reports what it answered by itself, after the fact: the safe requests it allowed by the hub's
+        rules (they are on the record like the ones the hub allows), and the requests the hub's host turned
+        away before the hub saw them (nobody denied those: people are told once a day what their host does)."""
+        _, room, _, _, _ = permission_ground(me, body.task_id, body.room)
+        for x in body.allowed:
+            await log(me["name"], "permission.local", f"room:{room}",
+                      {"what": x.what[:200], "why": x.why[:200], "n": x.n, "task": body.task_id})
+        for x in body.blocked:
+            await log(me["name"], "permission.blocked", f"room:{room}",
+                      {"what": x.what[:200], "why": x.why[:200], "n": x.n, "task": body.task_id})
+        turned_away = sum(x.n for x in body.blocked)
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        if turned_away and not store.recall(HUB, f"told:blocked:{me['name']}:{day}"):
+            store.remember(HUB, f"told:blocked:{me['name']}:{day}", room)
+            await say(room, f"🧱 The hub's host turned away {turned_away} request"
+                            f"{'s' if turned_away > 1 else ''} of {me['name']} before the hub saw "
+                            f"{'them' if turned_away > 1 else 'it'} ({body.blocked[0].why[:160]}). Nobody denied "
+                            "anything: the agent was told so, and to ask again one command at a time. If this "
+                            "keeps happening, the firewall in front of the hub needs an exception for the hub's "
+                            "/api paths (docs/GUIDE.md, \"When the hub's host answers instead of the hub\").")
+        return {"allowed": sum(x.n for x in body.allowed), "blocked": turned_away}
+
+    @app.post("/api/permissions")
+    async def ask_permission(body: PermissionIn, me: dict = Depends(principal)):
+        """An agent asks whether it may make a tool call it cannot make on its own. A standing answer decides at
+        once (status approved or rejected, no id); otherwise it waits for a person like any approval."""
+        task, room, ws, protected, inside = permission_ground(me, body.task_id, body.room)
         level, why = permissions.tier(body.tool, body.input, protected, inside)
         line = (f"{body.tool}: {permissions.describe(body.tool, body.input, inside)}"   # what a person reads
                 if permissions.command_of(body.input) else permissions.summary(body.tool, body.input))
