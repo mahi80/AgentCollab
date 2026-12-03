@@ -399,13 +399,20 @@ def test_a_laptop_with_an_older_agentcollab_is_said(admin, hub, monkeypatch):
     for _ in range(2):
         laptop.machine_heartbeat("desk", "desk.local", "0.1.0", {"shop": "/code/shop"}, [], ["claude"], 0, [])
     said = [m["text"] for m in admin.messages("shop") + admin.messages("general") if "runs AgentCollab" in m["text"]]
-    assert said == ["💻 desk runs AgentCollab 0.1.0; laptops need 0.25.5 or later, or their agents lack fixes. "
-                    "On that laptop: `python -m pip install -U \"git+https://github.com/mahi80/AgentCollab@main\"`, "
-                    "then start its daemon again."]                                             # once, not each beat
+    from agentcollab.hub import LAPTOP_MIN, older
+    assert said == [f"💻 desk runs AgentCollab 0.1.0; laptops need {LAPTOP_MIN} or later, or their agents lack "
+                    "fixes. On that laptop: `python -m pip install -U "
+                    "\"git+https://github.com/mahi80/AgentCollab@main\"`, then start its daemon again. With "
+                    "`--self-update` on its `service install` line it keeps itself on the hub's version from then "
+                    "on."]                                                                      # once, not each beat
     laptop.machine_heartbeat("desk", "desk.local", __version__, {"shop": "/code/shop"}, [], ["claude"], 0, [])
-    from agentcollab.hub import older
-    assert older("0.25.4") and not older("0.25.5") and not older(__version__) and older("")
+    assert older("0.26.1") and not older(LAPTOP_MIN) and not older(__version__) and older("")
     assert older("0.25.5", "0.26.0") and not older("0.26.0", "0.26.0")
+    # a daemon that does not say its version (a very old one) is behind too, and is answered like any other
+    old = Client(hub, admin.add_machine("attic")["token"])
+    for _ in range(2):
+        assert old.machine_heartbeat("attic", "attic.local", "", {"shop": "/code/shop"}, [])["agents"] == []
+    assert [m["text"] for m in admin.messages("shop") if "attic runs AgentCollab of an unknown version" in m["text"]]
 
 
 def test_a_laptop_whose_agents_cannot_run_a_command_runs_none(admin, agent, hub):

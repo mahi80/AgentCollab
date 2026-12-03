@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from . import __version__
-from .sdk import Client, HubError
+from .sdk import Client, HubAway, HubError
 
 
 def _client(args) -> Client:
@@ -607,26 +607,55 @@ def cmd_answer(args) -> None:
     print(f"question #{a['id']} answered: {a['reason']}")
 
 
+def _once_the_hub_answers(ask, patient: bool = True):
+    """What the hub answers, however long it is away. A daemon is started when its owner signs in, perhaps
+    before the network is there, and by itself after it updated itself: on a laptop where nothing would start
+    it again, it waits for the hub instead of ending. What the hub refuses (a wrong token) is not waited for."""
+    pause = 5.0
+    while True:
+        try:
+            return ask()
+        except HubAway as e:
+            if not patient:
+                raise
+            print(f"{DIM}{e}: asking again in {pause:.0f} s{RESET}", flush=True)
+            time.sleep(pause)
+            pause = min(pause * 2, 60.0)
+
+
 def cmd_daemon(args) -> None:
     """Keep running the workers that people start from the web UI, on this machine."""
     from . import gitutil, winproc
     from .daemon import Daemon
-    if sys.stdout is None or sys.stderr is None:    # pythonw, a scheduled task: no window, so a file says what happened
+    if args.check:
+        # What a daemon that updated itself asks of the version it just installed, before it starts itself
+        # again on it: is this command line understood, and can all that a laptop runs be loaded? The answer
+        # is this version, last; nothing is started and the hub is not asked. An older daemon relies on it.
+        from . import acp, adapters, mcp_server, worker  # noqa: F401
+        print(__version__)
+        return
+    taking_over = bool(os.environ.pop("AGENTCOLLAB_DAEMON_TAKEOVER", ""))   # started by the daemon before it
+    if sys.stdout is None or sys.stderr is None or taking_over:
+        # pythonw at sign-in, or a daemon that took over from one: no window, so a file says what happened
         logs = Path.home() / ".agentcollab" / "daemon"
         logs.mkdir(parents=True, exist_ok=True)
         sys.stdout = sys.stderr = open(logs / "daemon.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115
     c = _client(args)
-    here = c.machine_whoami()           # the laptop's own token says which laptop this is
-    if here:
-        if args.name and args.name != here["name"]:
-            sys.exit(f"this token is the laptop {here['name']}'s: leave --name out, or make a token for {args.name}")
-        laptop = here["name"]
-    else:
-        if c.me()["kind"] != "human":
-            sys.exit("the daemon reports with a laptop's token (Tokens and laptops in the web UI, or "
-                     "`agentcollab laptop add NAME`) or with yours; this is an agent's token")
-        laptop = args.name or socket.gethostname().split(".")[0] or "machine"
-    known, repos = c.machine_projects(laptop), {}
+
+    def who_and_what() -> tuple[str, list[dict]]:
+        here = c.machine_whoami()           # the laptop's own token says which laptop this is
+        if here:
+            if args.name and args.name != here["name"]:
+                sys.exit(f"this token is the laptop {here['name']}'s: leave --name out, or make a token for "
+                         f"{args.name}")
+            laptop = here["name"]
+        else:
+            if c.me()["kind"] != "human":
+                sys.exit("the daemon reports with a laptop's token (Tokens and laptops in the web UI, or "
+                         "`agentcollab laptop add NAME`) or with yours; this is an agent's token")
+            laptop = args.name or socket.gethostname().split(".")[0] or "machine"
+        return laptop, c.machine_projects(laptop)
+    (laptop, known), repos = _once_the_hub_answers(who_and_what, patient=not args.once), {}
     for spec in args.repo or ["."]:
         name, _, path = spec.rpartition("=")
         path = os.path.abspath(path)
@@ -638,16 +667,18 @@ def cmd_daemon(args) -> None:
     unknown = sorted(set(args.accept_in or []) - set(repos))
     if unknown:
         sys.exit(f"--accept-in {unknown[0]}: this daemon has no clone of it (it has: {', '.join(sorted(repos))})")
-    d = Daemon(c, repos, name=laptop, accept=args.accept, accept_in=tuple(args.accept_in or ()))
+    d = Daemon(c, repos, name=laptop, accept=args.accept, accept_in=tuple(args.accept_in or ()),
+               self_update=args.self_update and not args.once)
     if not args.accept:
         print(f"{DIM}[{laptop}] the hub starts no agents here by itself: say how many it may with --accept N"
               f"{RESET}", flush=True)
     # one daemon per machine: two would each give the same agents new tokens, and each would make the other's
     # workers present tokens the hub no longer knows
-    with winproc.only_one(d.log_dir / "daemon.lock") as first:
+    # a daemon that updated itself on Windows starts the next one before it ends: that one waits its turn
+    with winproc.only_one(d.log_dir / "daemon.lock", wait=120 if taking_over else 0) as first:
         if not first:
-            sys.exit(f"[{laptop}] a daemon is already running on this machine: stop it first (on Windows: "
-                     "Stop-ScheduledTask \"AgentCollab daemon\"), or leave it running")
+            sys.exit(f"[{laptop}] a daemon is already running on this machine: leave it running, or put this "
+                     "one in its place with `agentcollab service install` (`agentcollab service remove` ends it)")
         d.run(once=args.once)
 
 
@@ -683,6 +714,7 @@ def cmd_service(args) -> None:
     daemon_args += ["--accept", str(args.accept)] if args.accept else []
     for w in args.accept_in or []:
         daemon_args += ["--accept-in", w]
+    daemon_args += ["--self-update"] if args.self_update else []
     if not args.repo:
         daemon_args += ["--repo", os.getcwd()]
     for line in service.install(url, daemon_args, token, dry_run=args.dry_run):
@@ -1275,6 +1307,12 @@ def main(argv: list[str] | None = None) -> None:
                    help="how many agents the hub may start here by itself (default 0: only the ones you start)")
     s.add_argument("--accept-in", action="append", metavar="PROJECT",
                    help="... only in this project (repeatable; default: every project this daemon has a clone of)")
+    s.add_argument("--self-update", action="store_true",
+                   help="keep this laptop on the hub's version: when the hub runs a newer one and no agent here "
+                        "is working, install it from where this AgentCollab was installed from, and start again")
+    s.add_argument("--check", action="store_true",
+                   help="say whether this command line would start a daemon with what is installed (prints the "
+                        "version), and start none")
     s.set_defaults(fn=cmd_daemon)
     s = sub.add_parser("service", help="start this laptop's daemon by itself at sign-in, and again if it stops "
                                        "(launchd on macOS, systemd on Linux, a scheduled task on Windows and WSL)")
@@ -1283,6 +1321,7 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--name", help="as for daemon")
     s.add_argument("--accept", type=int, default=0, metavar="N", help="as for daemon")
     s.add_argument("--accept-in", action="append", metavar="PROJECT", help="as for daemon (repeatable)")
+    s.add_argument("--self-update", action="store_true", help="as for daemon: it keeps itself on the hub's version")
     s.add_argument("--new-token", action="store_true", help="paste a new laptop token even if one is kept")
     s.add_argument("--dry-run", action="store_true", help="say what it would do, change nothing")
     s.set_defaults(fn=cmd_service)

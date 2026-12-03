@@ -15,9 +15,12 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import shlex
+import signal
 import subprocess  # nosec B404 - fixed programs (launchctl, systemctl, powershell), never a shell
 import sys
+import time
 from pathlib import Path
 
 LABEL = "com.agentcollab.daemon"
@@ -140,6 +143,96 @@ def _vbs(command: str) -> str:
     return 'CreateObject("WScript.Shell").Run "' + command.replace('"', '""') + '", 0, False\r\n'
 
 
+# ---- the daemon that runs here already ----
+# On Windows and WSL the launcher only starts a daemon: nothing stops the one that runs. A second daemon ends at
+# once while the first holds the laptop's lock, so installing the service again (a new command line, a new
+# version) changed nothing until the person signed out and in. So the one that runs is ended first.
+def _is_daemon(words: list[str]) -> bool:
+    """A command line that is an AgentCollab daemon: Python (or the `agentcollab` program) running this
+    package's command line with `daemon`. Not a worker, not `service install` itself, not a daemon that was only
+    asked whether it would start, and not the Windows program that holds a WSL daemon."""
+    if not words:
+        return False
+    names = [Path(w.replace("\\", "/")).name.lower() for w in words[:2]]
+    if not names[0].startswith(("python", "agentcollab")):
+        return False
+    ours = "agentcollab.cli" in words or any(n in ("agentcollab", "agentcollab.exe") for n in names)
+    return ours and "daemon" in words and "service" not in words and "--check" not in words
+
+
+def _processes(system: str) -> list[tuple[int, int, list[str]]]:
+    """(pid, its parent's pid, its command line in words) of the processes this system shows this person."""
+    found: list[tuple[int, int, list[str]]] = []
+    if system == "windows":
+        ask = ("Get-CimInstance Win32_Process | ForEach-Object { '{0}|{1}|{2}' -f $_.ProcessId, "
+               "$_.ParentProcessId, $_.CommandLine }")
+        try:
+            out = _run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ask], check=False).stdout
+        except OSError:
+            return []
+        for line in out.splitlines():
+            pid, _, rest = line.partition("|")
+            parent, _, command = rest.partition("|")
+            if pid.strip().isdigit() and parent.strip().isdigit():
+                words = [w.strip('"') for w in re.findall(r'"[^"]*"|\S+', command)]
+                found.append((int(pid), int(parent), words))
+        return found
+    for entry in Path("/proc").glob("[0-9]*"):
+        try:
+            if entry.stat().st_uid != os.getuid():
+                continue
+            words = entry.joinpath("cmdline").read_bytes().decode("utf-8", "replace").split("\0")
+            stat = entry.joinpath("stat").read_text(encoding="utf-8", errors="replace")
+            parent = int(stat.rpartition(")")[2].split()[1])       # after "(name)": state, then the parent
+        except (OSError, ValueError, IndexError):
+            continue        # it ended meanwhile, or is not this person's to look at
+        found.append((int(entry.name), parent, [w for w in words if w]))
+    return found
+
+
+def running_daemons(system: str | None = None) -> list[int]:
+    """This person's AgentCollab daemons that run here now, other than the one this command itself runs under
+    (an agent that runs `service install` must not end the daemon that started it, and itself with it)."""
+    seen = _processes(system or kind())
+    parents = {pid: parent for pid, parent, _ in seen}
+    mine: set[int] = set()
+    pid = os.getpid()
+    while pid > 0 and pid not in mine:      # this command, and every process it runs under
+        mine.add(pid)
+        pid = parents.get(pid, os.getppid() if pid == os.getpid() else 0)
+    return sorted(pid for pid, _, words in seen if pid not in mine and _is_daemon(words))
+
+
+def end(pid: int, system: str | None = None, wait: float = 20.0) -> bool:
+    """End one daemon. Where the system has a way to ask, it is asked first, so that it stops its workers and
+    tells the hub; one that has not ended after `wait` seconds is ended outright. True when it is gone."""
+    system = system or kind()
+    try:
+        if system == "windows":
+            _run(["taskkill", "/PID", str(pid), "/T", "/F"], check=False)
+        else:
+            os.kill(pid, signal.SIGINT)
+    except OSError:
+        return pid not in running_daemons(system)
+    until = time.monotonic() + wait
+    while time.monotonic() < until:
+        if pid not in running_daemons(system):
+            return True
+        time.sleep(0.5)
+    if system != "windows":
+        try:
+            os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+        except OSError:
+            pass
+        time.sleep(0.5)
+    return pid not in running_daemons(system)
+
+
+def stop_running(system: str | None = None) -> list[int]:
+    """End the daemons that run here, so that the one started next is the one that runs. Returns those ended."""
+    return [pid for pid in running_daemons(system) if end(pid, system)]
+
+
 def install(url: str, daemon_args: list[str], token: str | None, dry_run: bool = False,
             system: str | None = None) -> list[str]:
     """Set the daemon to start by itself here. Returns what was done (or, with dry_run, what would be)."""
@@ -172,7 +265,8 @@ def install(url: str, daemon_args: list[str], token: str | None, dry_run: bool =
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(unit(argv), encoding="utf-8")
             _run(["systemctl", "--user", "daemon-reload"])
-            _run(["systemctl", "--user", "enable", "--now", UNIT])
+            _run(["systemctl", "--user", "enable", UNIT])
+            _run(["systemctl", "--user", "restart", UNIT])    # one that runs already starts again, as written now
         said.append("it starts when you sign in, and again if it stops; logs: journalctl --user -u " + UNIT)
         said.append("to keep it running while nobody is signed in: sudo loginctl enable-linger " +
                     os.environ.get("USER", "$USER"))
@@ -193,6 +287,7 @@ def install(url: str, daemon_args: list[str], token: str | None, dry_run: bool =
         else:
             cmd_path, cmd, vbs = None, "", windows_launcher(argv)
         said.append(f"wrote {_to_windows(vbs_path)}" + (f" and {_to_windows(cmd_path)}" if cmd_path else ""))
+        left: list[int] = []
         if dry_run:
             said.append((cmd + "\n" if cmd else "") + vbs)
         else:
@@ -201,9 +296,17 @@ def install(url: str, daemon_args: list[str], token: str | None, dry_run: bool =
                 cmd_path.write_text(cmd, encoding="utf-8", newline="")
             vbs_path.parent.mkdir(parents=True, exist_ok=True)
             vbs_path.write_text(vbs, encoding="utf-8", newline="")
+            ended = stop_running(system)
+            if ended:
+                said.append("stopped the daemon that was running here (pid " + ", ".join(map(str, ended)) +
+                            "): the one started now takes its place")
+            left = running_daemons(system)
             _start_vbs(vbs_path, system)
         said.append("Windows runs it when you sign in, with no window" + (" (and it keeps WSL running)"
                     if system == "wsl" else "") + "; it was started now too")
+        if left:
+            said.append("a daemon from before is still running here (pid " + ", ".join(map(str, left)) + ") and "
+                        "could not be stopped: until you sign out and in, it is the one that runs")
     else:
         raise SystemExit(f"unknown system {system!r}")
     return said
@@ -226,6 +329,7 @@ def remove(system: str | None = None) -> list[str]:
                 (win[0] / ".agentcollab" / "wsl-daemon.cmd").unlink(missing_ok=True)
             else:
                 (win[1] / LAUNCHER).unlink(missing_ok=True)
+        stop_running(system)        # as launchd and systemd do when their service is removed
     return [f"the daemon no longer starts by itself here; the token stays in {token_path()} "
             "(delete it, or revoke the laptop's token in the web UI)"]
 

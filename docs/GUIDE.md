@@ -443,7 +443,25 @@ daemon reads it from there (`--token-file`), so it is in no unit file, task or c
 | Windows | a launcher in your Startup folder (`AgentCollab daemon.vbs`) that Windows runs with no window when you sign in | needs no administrator, as a task at sign-in does on many laptops |
 | WSL | the same launcher in your Windows Startup folder, starting the daemon inside the distribution through `%USERPROFILE%\.agentcollab\wsl-daemon.cmd` | that is also what keeps WSL itself running; it is started at once as well |
 
-`--dry-run` shows what it would do. A new token for the laptop: `service install --new-token`.
+`--dry-run` shows what it would do. A new token for the laptop: `service install --new-token`. Run `service install` again whenever the line changes (another clone, another `--accept`) or after you upgraded AgentCollab by hand: the daemon that runs is ended and the new one takes its place, on every system. `service remove` ends it as well.
+
+**Keep it on the hub's version.** Add `--self-update` to that line (or to `agentcollab daemon`), once:
+
+```bash
+agentcollab --url https://hub.example service install --repo shop=~/code/shop --accept 2 --self-update
+```
+
+| It does | How |
+|---|---|
+| Learns which version the hub runs | The hub answers each report with its version number. That is all the hub says: no address, no commit, no command |
+| Looks where its own AgentCollab came from | pip keeps the git repository it installed from. The daemon asks that repository what its `main` holds now and builds it aside. Only if that is exactly the hub's version does it go on; otherwise it says so and asks again later (after a quarter of an hour, then longer; for another version at once) |
+| Waits until nobody there is working | None of that laptop's agents holds a task or is answering in a room. Until then it says it is waiting |
+| Installs, and goes on reporting | Its workers are stopped (⏳ beside the agents) and pip installs that commit. The laptop keeps reporting meanwhile, so the hub does not take it for one that went away |
+| Asks before it starts again | The version that was installed is asked whether this laptop's daemon would start on it: its own command line with `--check`, which loads all a laptop runs and starts nothing. Then the daemon starts itself again: in place on macOS, Linux and WSL; on Windows a new one takes over from it |
+| Goes back when the version does not work there | One that does not pass that check is put back at once. So is one whose daemon fails soon after, or with which the laptop's live check fails (twice in a row, and not because the CLI is signed out or its model is away) after it passed with the version before. That version is not tried on this laptop again; the next one is |
+| Says what it did | In the project's room: `💻 mahi-mac updated itself from 0.27.0 to 0.27.1`, or that it went back and why. What it waits for is beside the laptop under 🔑 Tokens and laptops. A laptop that updates itself is not asked to be upgraded, unless it is still behind after an hour |
+
+It needs an AgentCollab that pip installed from git (`pip install "git+https://…"`: by https, by ssh, or from a clone on the laptop), and `git` and `pip` on that laptop. An agent you run there by hand is not stopped for an update: start it again afterwards. A daemon started in a folder that holds a folder named `agentcollab` (AgentCollab's own source) loads that one, not what pip installs: after its first update it says so, and leaves that version alone. To have a version tried again that was put back, delete `~/.agentcollab/update.json`. `agentcollab … daemon … --check` is also yours to run: it says whether that line is understood and all a laptop runs can be loaded, with what is installed. It starts nothing and does not ask the hub.
 
 What the hub can ask of a daemon is an agent's name and one of seven CLIs (`claude`, `qwen`, `codex`, `gemini`, `opencode`, `copilot`, `qoder`). It cannot send a command or a path: the daemon only ever starts `agentcollab worker` (and `agentcollab orchestrate` beside an architect that supervises), in a clone you pointed it at. It reports with the laptop's own token (a token of yours works too; the laptop is then named with `--name`, and is yours) and gets each agent it is asked to run a token of its own, so a token shown earlier for that agent stops working. `--accept N` says how many agents the hub may start there by itself; without it only the agents you start run on your laptop. Logs are in `~/.agentcollab/daemon/`. A worker you start stays until you stop it (an idle worker makes no model calls); the ones the hub starts for a project it staffs are stopped when they have had nothing to do for a while. `claude` workers are started with `--ask-permission`.
 
@@ -683,6 +701,8 @@ See **[docs/ARCHITECTURE.md](ARCHITECTURE.md)** for the diagrams.
 
 On every push, CI builds the image, starts both stacks, runs the smoke test against each (the public one through Caddy over HTTPS), then restarts PostgreSQL and the hub and checks that nothing is lost.
 
+**Upgrading the hub when laptops update themselves.** A laptop started with `--self-update` installs a version once two things are the same: what the hub runs, and what the repository that laptop installed from holds on `main`. So the order is: the new version reaches `main`, then the hub is deployed with it. Until the hub runs it, no laptop moves; a hub that is put back to an older version moves no laptop either (a laptop never installs an older version than its own).
+
 ### When the hub's host answers instead of the hub
 
 Whatever stands in front of the hub (a platform's edge, a web application firewall, a sign-in wall) can answer a request in the hub's place: a `403` page from a firewall that took a line of shell in a request body for an attack, a redirect to a login page. The hub never sees such a request, so nobody on it denied anything. That is said as what it is:
@@ -900,6 +920,7 @@ The **Progress** tab, `ac progress` or `progress_report` show: % done, status co
 | Work waits for an agent that is away: its person runs it on a laptop that went silent, or nobody started it | The agent counts as away, not as running: the task shows under ⛔ Stuck on the 👑 Overview with **▶ Run it on** a laptop of yours that is there. After 10 minutes (`AGENTCOLLAB_AWAY_TELL`) the agent's owner is told in the room, and again every 6 hours while it waits. The hub moves its own agents to another laptop by itself; it does not move yours |
 | A fix that got stuck (blocked, failed, paused) and is no longer needed | It ends when a newer fix for the same thing takes its place, when CI turns green again (a CI fix), or when the pull request is merged. What it waited on a person for is withdrawn |
 | A run fails mid-way | The worker pushes a **WIP commit** so the next attempt (any tool) continues from it |
+| A laptop runs an older AgentCollab than its agents need | The room is told once per version, with the command. A laptop started with `--self-update` installs the hub's version by itself when its agents are idle, and says so; if that version does not work there it goes back to the one before and says why (above: Keep it on the hub's version) |
 | Hub restarts | State survives in the database. Webhooks missed while down are resynced from GitHub (PR merged/closed, CI) |
 | PostgreSQL restarts or is unreachable | Requests get `503 database unavailable` until it is back; the hub reconnects by itself, no restart needed |
 | Jira or Confluence is down | Work continues. The Twin tab shows the problem, and the next sync catches up |
@@ -962,6 +983,7 @@ Identity & projects: `whoami` `list_workspaces` `use_workspace` `list_agents` `l
 ## Security
 
 - The daemon runs on your laptop with that laptop's own token, which opens three calls and nothing else: report as that laptop, list the projects, fetch the token of an agent that was asked to run there. The hub can name an agent and one of seven CLIs for it to run; it cannot send it a command or a path, and it only ever starts `agentcollab worker` in a clone you gave it. Only you start a worker on your laptop, and the hub starts its own there only up to the number you gave with `--accept`.
+- A laptop updates itself only where its owner said so (`--self-update`), and the hub's part in it is a version number, checked for its form. Where that version comes from is the repository the laptop's own AgentCollab was installed from (reached by https or ssh, or a clone on the laptop), at the commit its `main` holds, and only when that is exactly the hub's version. So a hub that is wrong, or somebody else's, can at most ask a laptop for a release its own source already holds, and never for an older one. What a laptop says about its version reaches a room as one line with no mention in it, a few times an hour at most.
 - A worker starts the hub's tool server for its agent's CLI by the path of the installed file (`agentcollab/toolserver.py`), never from the directory the CLI works in. `python -m agentcollab.mcp_server` looks in that directory first, and it is a worktree the agent may write to: a folder named `agentcollab` there would have become what answers its permission requests.
 - A laptop answers its agent's safe requests by itself only by the hub's own rules (the same fingerprint), never by looser ones, and puts each answer on the hub's audit log. What a laptop reports is its own word: the hub records it under that agent's name.
 - One bearer token per agent; its owner or an admin gives it a new one (`POST /api/agents/{name}/rotate`). People register agents; only a lead or an admin creates projects, decides approvals and merges to the default branch; only an admin lets people in. `orchestrate` and `role:devops` (an architect, a devops) are given to an agent by a lead or an admin only.

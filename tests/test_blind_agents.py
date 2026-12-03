@@ -137,7 +137,8 @@ def test_a_reviewer_reads_the_pull_requests_own_files(tmp_path, monkeypatch, adm
 
 def stand_in(tmp_path, works: bool = True, version: str = "2.1.335 (Claude Code)"):
     """A program named `claude` that answers the live check as Claude Code does: with the command's output when
-    its shell tool works, with the error it was given when it does not. Its version is in a file a test changes."""
+    its shell tool works, with the error it was given when it does not (`next` in its file: not this time, and
+    from the next run on). Its version is in a file a test changes."""
     told, ran = tmp_path / "version.txt", tmp_path / "ran.txt"
     told.write_text(version, encoding="utf-8")
     ran.write_text("yes" if works else "", encoding="utf-8")
@@ -147,7 +148,9 @@ def stand_in(tmp_path, works: bool = True, version: str = "2.1.335 (Claude Code)
         f"#!{sys.executable}\nimport json, subprocess, sys\n"
         f"if sys.argv[1:] == ['--version']:\n    print(open({str(told)!r}).read()); sys.exit(0)\n"
         "assert 'git rev-parse HEAD:' in sys.argv[2], sys.argv\n"
-        f"if open({str(ran)!r}).read():\n"
+        f"works = open({str(ran)!r}).read()\n"
+        f"if works == 'next':\n    open({str(ran)!r}, 'w').write('yes')\n    works = ''\n"
+        "if works:\n"
         "    out = subprocess.run(['git', 'rev-parse', 'HEAD:'], capture_output=True, text=True).stdout.strip()\n"
         "else:\n    out = 'FAILED Permission prompt tool returned an invalid result. Expected a single text block'\n"
         "print(json.dumps({'type': 'result', 'is_error': False, 'result': out, 'usage': {}}))\n", encoding="utf-8")
@@ -166,7 +169,7 @@ def test_the_live_check_says_whether_this_cli_can_run_a_command_here(tmp_path, m
     command, version, ran = stand_in(tmp_path)
     logged = []
     w = Worker(client=agent("dev", "claude-code", ["code"], workspaces=["app"]), command=command, workspace="app",
-               cwd=str(tmp_path), poll_wait=0, log=logged.append)
+               cwd=str(tmp_path), poll_wait=0, log=logged.append, check_again=0)
 
     def room():
         return [m["text"] for m in admin.messages("app") if "Live check" in m["text"]]
@@ -179,7 +182,7 @@ def test_the_live_check_says_whether_this_cli_can_run_a_command_here(tmp_path, m
     assert w.check_once(now=2000.0) is None and len(room()) == 1        # checked lately: no second run
     # another worker of the same laptop reads what the first found
     other = Worker(client=agent("dev2", "claude-code", ["code"], workspaces=["app"]), command=command,
-                   workspace="app", cwd=str(tmp_path), poll_wait=0, log=logged.append)
+                   workspace="app", cwd=str(tmp_path), poll_wait=0, log=logged.append, check_again=0)
     assert other.check_once(now=3000.0) is None and len(room()) == 1
     # the CLI updated itself overnight, and the new one refuses the hub's answers: said at once
     version.write_text("2.1.400 (Claude Code)", encoding="utf-8")
@@ -203,6 +206,13 @@ def test_the_live_check_says_whether_this_cli_can_run_a_command_here(tmp_path, m
     assert other.check_once(now=5e6) is None and lock.exists()
     lock.unlink()
     assert other.check_once(now=5e6) is True and not lock.exists()
+    # a model that was away for one answer is not a laptop that cannot run commands: a failed check is run
+    # once more before anything is said (or, on a laptop that updated itself, before the update is put back)
+    version.write_text("2.1.402 (Claude Code)", encoding="utf-8")
+    ran.write_text("next", encoding="utf-8")
+    said = len(room())
+    assert other.check_once(now=6e6) is True and ran.read_text(encoding="utf-8") == "yes"
+    assert len(room()) == said + 1 and "claude 2.1.402 (Claude Code) ran a command through the hub" in room()[-1]
     # a CLI that does not ask the hub before it runs a command is not what this checks
     plain = Worker(client=agent("q", "qwen-code", ["code"]), command=["qwen", "-p", "{prompt}"],
                    cwd=str(tmp_path), poll_wait=0, log=logged.append)
@@ -213,7 +223,8 @@ def test_the_live_check_never_stands_in_the_way_of_the_work(tmp_path, monkeypatc
     monkeypatch.setattr("agentcollab.worker.checked_path", lambda: tmp_path / "checked.json")
     logged = []
     w = Worker(client=agent("dev", "claude-code", ["code"]), cwd=str(tmp_path), poll_wait=0, log=logged.append,
-               command=[str(tmp_path / "no-such-claude"), "-p", "{prompt}", "--permission-prompt-tool", "x"])
+               command=[str(tmp_path / "no-such-claude"), "-p", "{prompt}", "--permission-prompt-tool", "x"],
+               check_again=0)
     assert w.check_once(now=10.0) is False                  # a CLI that cannot be started: said, not raised
     assert "could NOT run a command through the hub: could not start" in logged[-1]
     monkeypatch.setattr(Worker, "check_once", lambda self: 1 / 0)

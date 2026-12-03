@@ -279,6 +279,7 @@ class Worker:
     idle_for: float = 150            # ... and how long nothing must have touched one before it is handed back
     mr_poll: float = 5               # how often to check whether the internal MR was reviewed
     mr_wait: float = 3600            # how long to wait for that review
+    check_again: float = 30          # a live check that failed is run once more after this long, before it is said
     name: str = ""
     log: callable = print
 
@@ -1180,7 +1181,7 @@ class Worker:
             path.parent.mkdir(parents=True, exist_ok=True)
             os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
         except FileExistsError:
-            if time.time() - lock.stat().st_mtime < 2 * CHECK_TAKES:
+            if time.time() - lock.stat().st_mtime < 3 * CHECK_TAKES:
                 return None
             os.utime(lock)              # left by a worker that was stopped mid-check
         except OSError as e:
@@ -1188,6 +1189,12 @@ class Worker:
             return None
         try:
             ok, said = self.live_check()
+            if not ok:
+                # Once more before anybody is told, and before a laptop that updated itself goes back to the
+                # version it ran: a model that was away for a moment, or answered beside the point, is not a
+                # laptop whose agents cannot run commands.
+                time.sleep(self.check_again)
+                ok, said = self.live_check()
             try:
                 keep = {k: v for k, v in seen.items() if now - v.get("at", 0) < 30 * 86400}
                 path.write_text(json.dumps({**keep, key: {"ok": ok, "at": now, "said": said}}, indent=1),

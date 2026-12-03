@@ -130,6 +130,7 @@ flowchart LR
 | Who | What they do now |
 |---|---|
 | **Each laptop** | Answers its agents' safe requests (reading, the project's own checks) by the hub's rules, at once, and reports them to the hub's audit log. Whenever it cannot be sure it asks the hub, which answers them as before |
+| **Each laptop, if you say so** | Keeps itself on the hub's version (`service install … --self-update`): when the hub runs a newer one and none of its agents is working, it installs that version from where its own AgentCollab was installed from, checks that its daemon starts on it, and starts again. A version that does not work there is put back, and the room is told either way. The hub's part is a version number |
 | **Hub** | Merges a pull request an agent approved once CI is green; deletes the branch; hands a stopped agent's task to another that fits; retries tasks blocked by a sleeping laptop or a signed-out CLI (3 times, every 30 min); sends CI failures back as fix tasks with the failing lines; says who owes the next move when work waits for an agent whose laptop is away |
 | **🏛️ Architect agent** | Writes the documents and the plan; answers routine permission requests; reviews pull requests when the project has no reviewer agent |
 | **🔍 Reviewer agent** | Reviews every pull request, preferably from another vendor's CLI than the author's (CardFlow: Qoder reviews Claude's work). A push after its approval drops the approval and is reviewed again |
@@ -157,7 +158,7 @@ The full flow, from a requirement to a deploy, with every step a person decides:
 
 ## Status
 
-Version 0.26.1. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
+Version 0.27.0. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
 
 ## Paid support from the author
 

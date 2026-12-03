@@ -20,6 +20,11 @@ class HubError(Exception):
     pass
 
 
+class HubAway(HubError):
+    """The hub could not be reached, or its host says it is restarting or asleep. Nobody refused anything, so
+    it is worth asking again."""
+
+
 class HubBlocked(HubError):
     """Something in front of the hub answered in its place (a firewall's "blocked" page, a sign-in page, a
     redirect): the hub never saw the request, and nobody on it refused anything. `status` is what it answered
@@ -74,8 +79,8 @@ class Client:
     def _request(self, method: str, path: str, **kw) -> httpx.Response:
         try:
             return self.http.request(method, path, **kw)
-        except httpx.TransportError as e:   # the hub is away (asleep, restarting, no network): a HubError, not a crash
-            raise HubError(f"cannot reach the hub at {self.url}: {e.__class__.__name__}") from e
+        except httpx.TransportError as e:   # the hub is away (asleep, restarting, no network): said, not a crash
+            raise HubAway(f"cannot reach the hub at {self.url}: {e.__class__.__name__}") from e
 
     def _call(self, method: str, path: str, **kw) -> Any:
         r = self._steady(method, path, **kw)
@@ -93,7 +98,7 @@ class Client:
         is, with the reference the host's support asks for, because nobody on the hub refused anything."""
         page = _web_page(r)
         if r.status_code in AWAY and page:
-            raise HubError(f"{r.status_code}: the hub is restarting or asleep (its host answered with a web page)")
+            raise HubAway(f"{r.status_code}: the hub is restarting or asleep (its host answered with a web page)")
         if page or 300 <= r.status_code < 400:
             ref = next((f"{h} {r.headers[h]}" for h in REQUEST_IDS if r.headers.get(h)), "")
             what = (f"sent the request on to {r.headers.get('location', 'another address')[:120]}"
@@ -105,7 +110,7 @@ class Client:
                 detail = r.json().get("detail", r.text)
             except Exception:
                 detail = r.text
-            raise HubError(f"{r.status_code}: {str(detail)[:2000]}")
+            raise (HubAway if r.status_code in AWAY else HubError)(f"{r.status_code}: {str(detail)[:2000]}")
         try:
             return r.json()
         except ValueError as e:     # not a page and not JSON: still not the hub
@@ -545,12 +550,16 @@ class Client:
         return self._call("PUT", f"/api/fleet/{agent}", json={**kept, "desired": "stop"})
 
     def machine_heartbeat(self, name: str, host: str, version: str, repos: dict, agents: list,
-                          clis: list[str] | None = None, accept: int = 0, accept_in: list[str] | None = None) -> dict:
+                          clis: list[str] | None = None, accept: int = 0, accept_in: list[str] | None = None,
+                          self_update: bool = False, update: str = "", update_news: bool = False) -> dict:
         """A daemon's report. `accept`: how many agents the hub may start on this laptop by itself (0: none),
-        `accept_in`: in which projects (none named: every project it has a clone of)."""
+        `accept_in`: in which projects (none named: every project it has a clone of). `self_update`: its owner
+        has it keep itself on the hub's version; `update`: what it last did or could not do about that, and
+        `update_news`: the project should hear it. The answer's `version` is the hub's own."""
         return self._call("POST", f"/api/machines/{name}/heartbeat", json={
             "host": host, "version": version, "repos": repos, "agents": agents, "clis": clis or [],
-            "accept": accept, "accept_in": accept_in or []})
+            "accept": accept, "accept_in": accept_in or [], "self_update": self_update, "update": update[:400],
+            "update_news": update_news})
 
     # ---------- the team: its shape is the architect's, how many may run at once is a person's ----------
     def team(self, workspace: str) -> dict:

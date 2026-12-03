@@ -96,6 +96,9 @@ LOOK = {   # programs that only read (each part of a command is judged alone; th
     "compare-object", "group-object", "convertfrom-json", "convertto-json", "out-host", "cd", "set-location",
     "push-location", "pop-location", "which", "where.exe", "get-command", "gcm",
 }
+# sed prints a range of lines (`sed -n '55,75p' file`) more often than it changes anything; only that form is
+# reading. Its script can also write a file (w), run a command (e) and change files in place (-i).
+SED_PRINTS = re.compile(r"\d+(,(\d+|\$))?p")
 GIT_LOOK = {"status", "log", "diff", "show", "ls-files", "rev-parse", "blame", "grep", "describe", "shortlog",
             "ls-tree", "cat-file", "rev-list", "name-rev", "whatchanged", "reflog", "merge-base", "count-objects"}
 GH_READ_GROUPS = {"pr", "run", "issue", "repo", "release", "workflow", "search", "label", "cache"}
@@ -224,6 +227,12 @@ def _outside(arg: str, inside: tuple[str, ...] = ()) -> bool:
             or any(seg == ".." for seg in re.split(r"[\\/]", a)))
 
 
+def _sed_prints(args: list[str]) -> bool:
+    """`-n`, one range to print, then files only: sed as a reader."""
+    return (len(args) >= 2 and args[0] == "-n" and bool(SED_PRINTS.fullmatch(args[1]))
+            and not any(a.startswith("-") for a in args[2:]))
+
+
 def part_tier(part: str, protected: tuple[str, ...] = (), inside: tuple[str, ...] = ()) -> tuple[str, str]:
     """One command of a line: safe (reads, or the project's checks), routine (changes inside the worktree), or
     critical (a person, always), with why."""
@@ -299,13 +308,14 @@ def part_tier(part: str, protected: tuple[str, ...] = (), inside: tuple[str, ...
         need = CHECKS[prog]
         if need is None or sub in need or flags & need:
             return SAFE, "the project's own checks"
-    if prog in LOOK and not outside and not writes:
+    looks = prog in LOOK or (prog == "sed" and _sed_prints(args))
+    if looks and not outside and not writes:
         return SAFE, "reading only"
     if prog == "find" and not outside and not writes and not flags & {"-delete", "-exec", "-execdir", "-ok", "-fprint"}:
         return SAFE, "reading only"
     if touches_protected:
         return CRITICAL, "it changes a protected path"
-    reads = not writes and (prog in LOOK or prog in CHECKS and not flags & FIXES
+    reads = not writes and (looks or prog in CHECKS and not flags & FIXES
                             or prog == "find" and not flags & {"-delete", "-exec", "-execdir", "-ok", "-fprint"})
     moves = prog in ("cd", "pushd", "chdir", "set-location", "sl")   # what follows would run out there
     if outside and reads and not moves:     # looking at the main clone or another folder: the architect judges

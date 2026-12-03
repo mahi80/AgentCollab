@@ -551,6 +551,7 @@ class Staffing:
                 "members": people, "waiting": s["waiting"], "attention": attention, "ask": ask,
                 "machines": [{"name": m["name"], "online": m["online"], "clis": m["clis"], "version": m.get("version"),
                               "has_clone": ws_name in m["repos"], "owner": m["owner"], "accept": m["accept"],
+                              "self_update": bool(m.get("self_update")),
                               "takes": m["accept"] > 0 and (not m["accept_in"] or ws_name in m["accept_in"]),
                               "load": sum(1 for f in s["fleet"].values()
                                           if f["managed"] and f["desired"] == "run" and f["machine"] == m["name"])}

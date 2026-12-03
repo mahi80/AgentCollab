@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentcollab"
-version = "0.26.1"
+version = "0.27.0"
 description = "Shared rooms, tasks, locks, approvals and memory so AI agents (Claude, Qwen, Codex, ...) and humans work together"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -35,7 +35,8 @@ agentcollab = ["static/*", "templates/*", "starters/**/*", "skills/**/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["live_twin: the twin also runs its automatic passes (default in tests: only when asked)",
-           "docker: needs a real Docker daemon (set AGENTCOLLAB_TEST_DOCKER=1)"]
+           "docker: needs a real Docker daemon (set AGENTCOLLAB_TEST_DOCKER=1)",
+           "real_processes: looks at the processes of the machine the tests run on, and ends one it started"]
 
 [tool.ruff]
 line-length = 120

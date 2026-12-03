@@ -329,7 +329,7 @@ def test_the_hub_starts_its_agents_only_where_a_laptops_owner_takes_them(hub, ad
     view = admin.team("shop")
     assert view["machines"][0] == {"name": "ravi-mac", "online": True, "clis": sorted(daemons.KNOWN),
                                    "has_clone": True, "owner": "ravi", "accept": 0, "takes": False, "load": 0,
-                                   "version": __version__}
+                                   "version": __version__, "self_update": False}
     assert {m["state"] for m in view["members"] if m["managed"] and m["roles"] == ["backend"]} == {
         "waiting for a machine"}
 

@@ -38,11 +38,16 @@ SIGNED_OUT = re.compile(r"not logged in|please run /login|not signed in|please s
                         r"failed to authenticate|oauth session expired|token has been revoked", re.I)
 # The oldest AgentCollab a laptop may run without missing a fix to what runs there (daemon, worker, MCP server).
 # Raised only when such a fix ships: a release that changes only the hub asks nobody to upgrade a laptop.
-LAPTOP_MIN = "0.25.5"
+LAPTOP_MIN = "0.27.0"
 # Below this a laptop's agents cannot do their work at all (before 0.25.5 not one of their commands ran), so the
 # hub has it run none until it is upgraded: work done blind costs more than work that waits. Raised only for a
 # fix of that weight.
 LAPTOP_NEEDS = "0.25.5"
+# A laptop whose owner has it keep itself on the hub's version is not asked to be upgraded for this long: it
+# installs the version by itself once its agents are idle. One that is still behind after that is said so, with
+# its own reason.
+LAPTOP_LAG = 3600
+LAPTOP_NEWS = 4         # what a laptop says about its own version reaches a room this often an hour, at most
 
 
 def older(version: str | None, than: str | None = None) -> bool:
@@ -70,6 +75,11 @@ IDLE_HELD = 120     # seconds nothing has touched a task that its worker holds w
 HANDED_BACK = "handed back: the hub refused a step: "
 HOST_PAGE = re.compile(r"(?P<lead>^" + re.escape(HANDED_BACK) + r"|the hub could not open the pull request: )"
                        r"(?P<status>\d{3}): \s*<(?:!doctype html|html)\b.*", re.I | re.S)
+
+
+def in_a_line(text: str, limit: int = 300) -> str:
+    """Somebody else's words as the hub passes them on in a room: one line, with no mention in it."""
+    return " ".join(text.replace("@", "@\u200b").split())[:limit]
 
 
 def host_said(result: str) -> tuple[str, str]:
@@ -414,6 +424,10 @@ class MachineIn(BaseModel):
     clis: list[str] = Field(default_factory=list, max_length=20)        # the agent CLIs on that machine's PATH
     accept: int = Field(default=0, ge=0, le=MAX_RUNNING)  # agents the hub may start here by itself (0: none)
     accept_in: list[str] = Field(default_factory=list, max_length=50)   # ... in these projects ([]: all it has)
+    self_update: bool = False                            # its owner has it keep itself on the hub's version
+    update: str = Field(default="", max_length=400)      # what it last did, or could not do, about that
+    update_news: bool = False                            # ... and the project hears it (it updated itself, went
+    #                                                      back to what it ran before, or needs a hand)
 
 
 class TeamIn(BaseModel):
@@ -1515,6 +1529,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                         "start its daemon again).")
 
     warned_versions: dict[str, str] = {}
+    behind_since: dict[str, tuple[str, float]] = {}     # laptop -> (the version it is behind with, since when)
+    laptop_news: dict[str, list[float]] = {}            # laptop -> when the hub passed on what it said
 
     async def review_outdated(t: dict, head: str | None) -> dict:
         """New commits on a PR after its review: the approval no longer counts, and the new head is reviewed."""
@@ -3014,6 +3030,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         return {"name": m["name"], "owner": m["owner"], "online": m["online"], "last_seen": m["last_seen"],
                 "host": m["host"], "version": m["version"], "clis": m["clis"], "projects": sorted(m["repos"]),
                 "accept": m["accept"], "accept_in": m["accept_in"],
+                "self_update": bool(m.get("self_update")), "update_note": m.get("update_note") or "",
                 "running": sum(1 for f in store.list_fleet(m["name"]) if f["desired"] == "run")}
 
     @app.get("/api/machines")
@@ -3079,14 +3096,33 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         the laptop's own token or its owner's; what it is told to run is a preset's name, never a command. It
         also says how many agents the hub may start there by itself: none, unless its owner said a number."""
         before = {(m["name"], json.dumps(m["report"], sort_keys=True)) for m in store.list_machines() if m["online"]}
+        said_before = (store.get_machine(name) or {}).get("update_note") or ""
         m = store.machine_seen(name, body.host, body.version, body.repos, body.agents[:200], body.clis,
-                               owner=who["owner"], accept=body.accept, accept_in=body.accept_in)
+                               owner=who["owner"], accept=body.accept, accept_in=body.accept_in,
+                               self_update=body.self_update, update_note=body.update)
         if (name, json.dumps(m["report"], sort_keys=True)) not in before:   # only a change is news
             await events.emit("agent", {"machine": name})
+        room = next((w for w in sorted(body.repos) if store.get_room(w)), "general")
+        # What the laptop says it did about its own version. The words are the laptop's (they quote what pip or
+        # its CLI printed), so they reach a room as one line with no mention in it, only when the laptop marks
+        # them as news, and a few times an hour at most; its owner reads the rest under Tokens and laptops.
+        if body.update and body.update != said_before:
+            await log(HUB, "laptop.update", name, {"version": body.version, "said": body.update})
+            lately = [t for t in laptop_news.get(name, []) if time.time() - t < 3600]
+            if body.update_news and len(lately) < LAPTOP_NEWS:
+                laptop_news[name] = [*lately, time.time()]
+                await say(room, f"💻 {name} {in_a_line(body.update)}")
         blind = older(body.version, LAPTOP_NEEDS)
-        if older(body.version) and warned_versions.get(name) != body.version:     # said once per version
+        late = older(body.version)
+        if not late:
+            behind_since.pop(name, None)
+        elif name not in behind_since or behind_since[name][0] != body.version:
+            behind_since[name] = (body.version, time.time())
+        # a laptop that keeps itself on the hub's version is not asked to be upgraded, unless it stays behind
+        lags = late and time.time() - behind_since[name][1] >= LAPTOP_LAG
+        behind = late and (blind or not body.self_update or lags)
+        if behind and warned_versions.get(name) != body.version:     # said once per version
             warned_versions[name] = body.version
-            room = next((w for w in sorted(body.repos) if store.get_room(w)), "general")
             runs = f"💻 {name} runs AgentCollab {body.version or 'of an unknown version'}"
             how = ("On that laptop: `python -m pip install -U \"git+https://github.com/mahi80/AgentCollab@main\"`, "
                    "then start its daemon again.")
@@ -3094,8 +3130,14 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 await say(room, f"{runs}, with which agents cannot run a command (fixed in {LAPTOP_NEEDS}): they "
                                 f"would write code nobody ran. So the hub runs no agent on {name} until it is "
                                 f"upgraded. {how}")
+            elif body.self_update:
+                await say(room, f"{runs}; laptops need {LAPTOP_MIN} or later, or their agents lack fixes. It is "
+                                "set to update itself and has not"
+                                + (f": it {in_a_line(body.update)}" if body.update else "") + f". {how}")
             else:
-                await say(room, f"{runs}; laptops need {LAPTOP_MIN} or later, or their agents lack fixes. {how}")
+                await say(room, f"{runs}; laptops need {LAPTOP_MIN} or later, or their agents lack fixes. {how} "
+                                "With `--self-update` on its `service install` line it keeps itself on the "
+                                "hub's version from then on.")
         for ws_name in sorted(body.repos):      # the work may have changed since this machine last asked
             ws = store.get_workspace(ws_name)
             try:
@@ -3104,9 +3146,14 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             except Exception as e:      # the machine still has to learn what it should run
                 print(f"staffing {ws_name}: {e!r}", flush=True)
         wanted = [] if blind else store.list_fleet(name)      # a laptop that cannot do the work runs none of it
-        for f in wanted:        # which of this laptop's clones each agent may work in
-            f["workspaces"] = (store.get_agent(f["agent"]) or {}).get("workspaces", [])
-        return {"agents": wanted, "interval": 5, "owner": m["owner"]}
+        held = store.held_by()
+        for f in wanted:        # which of this laptop's clones each agent may work in, and whether it is at work
+            agent = store.get_agent(f["agent"]) or {}
+            f["workspaces"] = agent.get("workspaces", [])
+            f["busy"] = bool(held.get(f["agent"])) or agent.get("status") == "busy"
+        # `version`: the hub's own. A laptop whose owner said so keeps itself on it; the hub says no more than
+        # this number, never where to get it from
+        return {"agents": wanted, "interval": 5, "owner": m["owner"], "version": __version__}
 
     @app.get("/api/workspaces/{name}/team")
     async def team_status(name: str, _: dict = Depends(principal)):

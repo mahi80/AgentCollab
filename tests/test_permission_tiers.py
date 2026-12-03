@@ -34,6 +34,17 @@ OTHERS = {
  "python -m pytest -q tests": "safe", "uv run pytest": "safe", "git diff main...HEAD --stat": "safe",
  "echo hi > notes.txt": "routine", "pytest > /dev/null 2>&1": "safe", "git config user.email": "critical",
  "git branch -a": "safe", "git branch -D x": "routine", "sudo apt install x": "critical",
+ # sed, as agents use it to read a range of lines: that form reads, and no other form of sed is taken for it
+ "sed -n '55,75p' src/cardflow/api.py": "safe", "sed -n 55,75p src/cardflow/api.py": "safe",
+ "sed -n '10p' a.py b.py": "safe", "sed -n '120,$p' a.py": "safe", "grep -n def a.py | sed -n '1,20p'": "safe",
+ "rtk sed -n '1,40p' pyproject.toml": "safe",
+ "sed -n '1,5p;w /tmp/x' a.py": "routine", "sed -n '1e id' a.py": "routine", "sed -n '1,5p' -i a.py": "routine",
+ "sed -n -e '1,5p' a.py": "routine", "sed -i 's/a/b/' a.py": "routine", "sed 's/a/b/' a.py": "routine",
+ "sed -n '1,5p' a.py > b.py": "routine", "sed -n '1,5p' --in-place=.bak a.py": "routine",
+ "sed -n '1,5p' ../other/file": "routine", "sed -n '1,5p' /etc/passwd": "routine",
+ "sed -n '1,5p' .env": "critical", "sed -n '1,5p' ~/.ssh/id_rsa": "critical",
+ "sed -n '1,5p' .github/workflows/ci.yml": "safe", "sed -i 's/a/b/' .github/workflows/ci.yml": "critical",
+ "sed -n \"$(cat x)\" a.py": "routine", "sed -n '1,5p' a.py; rm -rf /": "critical",
 }
 
 

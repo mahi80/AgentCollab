@@ -286,7 +286,9 @@ create table if not exists machines(            -- a daemon on somebody's comput
     token text not null default '',               -- the hash of the laptop's own token, when it was given one
     accept integer not null default 0,            -- how many agents the hub may start here by itself (0: none)
     accept_in text not null default '[]',         -- ... and for which projects ([]: every project it has a clone of)
-    signed_out text not null default '{}'         -- CLI -> when a run there said it is not signed in
+    signed_out text not null default '{}',        -- CLI -> when a run there said it is not signed in
+    self_update integer not null default 0,       -- 1: its owner has it keep itself on the hub's version
+    update_note text not null default ''          -- what it last did, or could not do, about its own version
 );
 create table if not exists permission_rules(    -- a person's standing answer to an agent's permission requests
     id integer primary key,
@@ -463,7 +465,7 @@ def _row(r: dict | None) -> dict[str, Any] | None:
     if isinstance(d.get("services"), str):
         d["services"] = json.loads(d["services"])
     for k in ("ci_required", "review_required", "pre_push_review", "has_live_diff", "ask_permission", "managed",
-              "supervise", "disabled"):
+              "supervise", "disabled", "self_update"):
         if k in d:
             d[k] = bool(d[k])
     d.pop("token", None)
@@ -1891,21 +1893,23 @@ class Store:
 
     def machine_seen(self, name: str, host: str, version: str, repos: dict, report: list,
                      clis: list[str] | None = None, owner: str = "", accept: int = 0,
-                     accept_in: list[str] | None = None) -> dict:
+                     accept_in: list[str] | None = None, self_update: bool = False, update_note: str = "") -> dict:
         """A laptop's daemon reported. Whose laptop it is and its token stay as they are; a laptop nobody owns
-        yet becomes `owner`'s. `accept`: how many agents the hub may start there by itself, in which projects."""
+        yet becomes `owner`'s. `accept`: how many agents the hub may start there by itself, in which projects.
+        `self_update`: it keeps itself on the hub's version; `update_note`: what it last said about that."""
         check_name(name, "machine name")
         said = (host[:200], version[:40], json.dumps(repos), json.dumps(report),
                 json.dumps(sorted({str(c)[:40] for c in clis or []})), _now(), max(0, int(accept)),
-                json.dumps(sorted({str(w)[:64] for w in accept_in or []})))
+                json.dumps(sorted({str(w)[:64] for w in accept_in or []})), int(bool(self_update)),
+                update_note[:400])
         if self.get_machine(name):
             self._x("update machines set host=?, version=?, repos=?, report=?, clis=?, last_seen=?, accept=?,"
-                    " accept_in=? where name=?", (*said, name))
+                    " accept_in=?, self_update=?, update_note=? where name=?", (*said, name))
             if owner:
                 self._x("update machines set owner=? where name=? and owner=''", (owner, name))
         else:
-            self._x("insert into machines(host, version, repos, report, clis, last_seen, accept, accept_in, name,"
-                    " owner) values(?,?,?,?,?,?,?,?,?,?)", (*said, name, owner))
+            self._x("insert into machines(host, version, repos, report, clis, last_seen, accept, accept_in,"
+                    " self_update, update_note, name, owner) values(?,?,?,?,?,?,?,?,?,?,?,?)", (*said, name, owner))
         return self.get_machine(name)
 
     def cli_signed_out(self, machine: str, cli: str, out: bool = True) -> bool:

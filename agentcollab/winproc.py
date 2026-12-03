@@ -9,6 +9,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -115,24 +116,30 @@ def join(handle: int | None, p: subprocess.Popen) -> bool:
 
 
 @contextlib.contextmanager
-def only_one(path: Path):
+def only_one(path: Path, wait: float = 0):
     """Hold a lock on `path` while the block runs: True for the first process to ask, False while another holds
     it. The operating system lets go when the holder ends, however it ends, so a killed daemon leaves no stale lock.
+    `wait`: seconds to go on asking, for a process that takes over from one that is about to end.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     f = open(path, "a+", encoding="utf-8")  # noqa: SIM115
     try:
-        try:
-            if os.name == "nt":
-                import msvcrt
-                f.seek(0)
-                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            yield False
-            return
+        until = time.monotonic() + wait
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= until:
+                    yield False
+                    return
+                time.sleep(0.5)
         yield True
     finally:
         f.close()

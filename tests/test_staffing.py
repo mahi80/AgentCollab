@@ -275,7 +275,8 @@ def test_a_machine_gets_a_cli_it_has_and_work_waits_for_a_machine(machine, admin
     assert f"▶️ Starting shop-backend for #{t['id']} on laptop, with claude (qwen is not on that machine)" in said
     view = admin.team("shop")
     assert view["machines"] == [{"name": "laptop", "online": True, "clis": ["claude"], "has_clone": True,
-                                 "owner": "mahi", "accept": 16, "takes": True, "load": 1, "version": __version__}]
+                                 "owner": "mahi", "accept": 16, "takes": True, "load": 1, "version": __version__,
+                                 "self_update": False}]
     assert "machine" not in {a["kind"] for a in view["attention"]}
     assert admin.set_staffing("shop", machine="laptop")["machine"] == "laptop"
 
