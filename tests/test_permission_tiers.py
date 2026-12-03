@@ -118,6 +118,23 @@ def test_the_architect_answers_routine_requests(admin, agent):
     assert not [x for x in admin.tasks(room="cardflow") if x["kind"] == "permission" and x["status"] == "open"]
 
 
+def test_the_architects_own_routine_request_goes_to_a_person_at_once(admin, agent):
+    """CardFlow's architect waited on its own `gh pr view`: nobody else could answer it, and while it waited it
+    answered nobody's, so every routine request of the project fell to people after the grace."""
+    arch, _, t = _project(admin, agent)
+    plan = admin.create_task("cardflow", "Review #6", requires=["plan"])
+    arch.claim(task_id=plan["id"])
+    a = arch.request_permission("Bash", {"command": "mkdir src/cardflow/db"}, task_id=plan["id"])
+    assert a["status"] == "pending" and a["tier"] == "routine"
+    assert not [x for x in admin.tasks(room="cardflow") if x["kind"] == "permission"]   # no task for itself
+    with pytest.raises(Exception, match="403"):
+        arch.architect_permission(a["id"], True, "fine by me")
+    assert any("the architect asked this itself" in m["text"] for m in admin.messages("cardflow"))
+    admin.decide_permission(a["id"], "allow_once")
+    assert arch.wait_for_approval(a["id"], 5)["status"] == "approved"
+    assert t["id"]
+
+
 def test_a_person_may_answer_first_and_people_may_keep_routine_ones(admin, agent):
     arch, be, t = _project(admin, agent)
     a = be.request_permission("Bash", {"command": "mkdir src/cardflow/db"}, task_id=t["id"])

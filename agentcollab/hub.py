@@ -3435,7 +3435,13 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                        + (line.split(": ", 1)[1] if permissions.command_of(body.input) else f"use {line}")
                        + (f" (⚠️ {why})" if crit else ""),
                   sender=me["name"])
-        if level == permissions.ROUTINE and ws and ws.get("routine_by", "architect") == "architect":
+        asker_plans = "plan" in ((store.get_agent(me["name"]) or {}).get("capabilities") or [])
+        if level == permissions.ROUTINE and asker_plans:
+            # the architect asked it itself: it cannot answer its own request, and while it waits it answers
+            # nobody else's either, so a person answers this one at once
+            await say(room, f"🔐 Permission #{a['id']} @here: the architect asked this itself, so a person "
+                            f"answers it: {line[:120]}")
+        elif level == permissions.ROUTINE and ws and ws.get("routine_by", "architect") == "architect":
             # the project's architect answers it; a person still may, and whoever answers first decides
             await task_changed(store.create_task(
                 room, f"Permission #{a['id']}: {line[:90]}", architect_brief(a, task, why), "hub", kind="permission",
@@ -3462,6 +3468,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             raise HTTPException(403, "only the project's architect answers its routine requests")
         if not (a["detail"] or "").startswith("routine: "):
             raise HTTPException(403, "this request is not routine: a person answers it")
+        if a["requester"] == me["name"]:
+            raise HTTPException(403, "an architect does not answer its own request: a person answers it")
         if a["status"] != "pending":
             raise StoreError(f"permission request {aid} is already {a['status']}", 409)
         decided, _ = store.decide_permission(aid, me["name"], "allow_once" if body.allow else "deny_once",

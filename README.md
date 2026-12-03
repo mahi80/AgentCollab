@@ -91,6 +91,43 @@ One agent in one terminal is great for one change. Once you run several, you bec
  YOU              Web UI: what needs you, a board per room, chat, plans, diffs, docs, progress, token waste
 ```
 
+### What runs where, and who decides what
+
+```mermaid
+flowchart LR
+  subgraph LAPTOPS["Your laptops (Windows, WSL, macOS, Linux)"]
+    DMN["agentcollab daemon<br/>started at sign-in by <code>service install</code>"]
+    WK["one worker per agent<br/>own git worktree and sandbox"]
+    CLI["agent CLIs<br/>claude · qodercli · codex · qwen · gemini"]
+    DMN -->|"starts, restarts, falls back<br/>to a signed-in CLI"| WK --> CLI
+  end
+  subgraph HUB["AgentCollab hub"]
+    Q["tasks and leases<br/>hand-over when an agent stops"]
+    PERM{"permission request<br/>what does it do?"}
+    MRG["review, CI, merge"]
+  end
+  CLI -->|"MCP: claim, heartbeat, publish,<br/>permission_prompt, skills"| Q
+  CLI --> PERM
+  PERM -->|"safe: reads, project checks"| AUTO["hub allows it"]
+  PERM -->|"routine: changes inside the worktree,<br/>reads outside it, git fetch, gh reads"| ARCH["🏛️ architect agent<br/>(people after 5 min unanswered)"]
+  PERM -->|"critical: push, network, secrets,<br/>gh writes, writes outside the worktree"| YOU["👤 you"]
+  Q --> MRG
+  MRG <-->|"pull requests, CI runs, failed log lines"| GH["GitHub"]
+  REV["🔍 reviewer agent<br/>(the architect if none)"] --> MRG
+  MRG -->|"approved + CI green: hub merges"| GH
+  MRG -->|"protected path or policy finding"| YOU
+```
+
+| Who | What they do now |
+|---|---|
+| **Hub** | Allows safe requests by itself; merges a pull request an agent approved once CI is green; deletes the branch; hands a stopped agent's task to another that fits; retries tasks blocked by a sleeping laptop or a signed-out CLI (3 times, every 30 min); sends CI failures back as fix tasks with the failing lines |
+| **🏛️ Architect agent** | Writes the documents and the plan; answers routine permission requests; reviews pull requests when the project has no reviewer agent |
+| **🔍 Reviewer agent** | Reviews every pull request, preferably from another vendor's CLI than the author's |
+| **Role agents** | Build, test and fix the tasks of their role, each on its own branch |
+| **👤 You** | Approve the plan and each stage gate; answer critical permission requests; approve merges that touch protected paths (the CI workflow) or that the policy check stops; sign a CLI in when the hub says it is signed out |
+
+On a running project most days need you only for the 🔔 Needs you list: critical requests, protected-path merges and gates. A project can keep every merge for a person (🔀 Pull requests on the 👑 Overview).
+
 The full flow, from a requirement to a deploy, with every step a person decides: [the complete flow](docs/GUIDE.md#architecture-the-complete-flow).
 
 ## Documentation
@@ -107,7 +144,7 @@ The full flow, from a requirement to a deploy, with every step a person decides:
 
 ## Status
 
-Version 0.25.1. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
+Version 0.25.2. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
 
 ## Paid support from the author
 
