@@ -109,6 +109,18 @@ The full flow, from a requirement to a deploy, with every step a person decides:
 
 Version 0.24.1. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
 
+## Paid support from the author
+
+AgentCollab is MIT-licensed and free, and stays that way. For teams running it on real work:
+
+| | For | What you get | Price |
+|---|---|---|---|
+| Support | Teams that host it themselves | A named contact and 24×7 support by email, help with setup and upgrades (Windows, WSL, Linux, macOS, cloud) | from US$5,000 a year |
+| Setup and governance review | Regulated teams: banking, insurance, healthcare | Installed on your infrastructure; permission tiers, protected paths and the audit trail set to your policies; a written review | quoted per engagement |
+| Custom work | Anyone | Integrations (Jira, Confluence, your CI), air-gapped installs, features on your timeline | day rate |
+
+Contact: [kmsb80@gmail.com](mailto:kmsb80@gmail.com)
+
 ## Contributing
 
 Issues and pull requests are welcome; start with [CONTRIBUTING.md](CONTRIBUTING.md).
