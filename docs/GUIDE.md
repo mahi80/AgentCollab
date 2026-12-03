@@ -177,7 +177,7 @@ Every run starts from one prompt, put together by the hub and the worker: the co
 
 | | |
 |---|---|
-| **Add one** | `ac skill add vercel-labs/agent-skills --skill web-design-guidelines --workspace shop` reads the skill on your machine (GitHub's API, or a folder: `ac skill add ./our-skills`), shows its description and files, asks, and uploads its text. Or upload a `SKILL.md` on the Docs tab with kind `skill`. Without `--workspace` it is for every project |
+| **Add one** | `ac skill add vercel-labs/agent-skills --skill web-design-guidelines --workspace shop` reads the skill on your machine (GitHub's API, a [skills.sh](https://skills.sh) page or its `owner/repo/skill` name, or a folder: `ac skill add ./our-skills`), shows its description and files, asks, and uploads its text. Or upload a `SKILL.md` on the Docs tab with kind `skill`. Without `--workspace` it is for every project. Once approved, the AgentCollab MCP server also serves it as the resource `skill://<name>/SKILL.md` (Skills over MCP), beside `skill://teamwork/SKILL.md` |
 | **Who approves** | Your own upload counts at once: you are the one who decides. A skill an agent proposes (`add_artifact … kind skill`) waits under “Needs you”, with its text to read |
 | **Every brief lists them** | Name and description of each approved skill, the project's own before one of the same name kept for all. A new version is a new version of the document, with history and diff |
 | **An agent loads one by name** | In its task's worktree every skill is a folder under `.agentcollab/skills/` (its `SKILL.md` and files), which any CLI can read without reaching the hub. Also `get_skill` (MCP: the `SKILL.md` first, each other file on request) and `ac skill show NAME` |
@@ -186,6 +186,7 @@ Every run starts from one prompt, put together by the hub and the worker: the co
 
 ```bash
 ac skill add vercel-labs/agent-skills --list          # what a repository has
+ac skill add https://skills.sh/vercel-labs/skills/find-skills --workspace shop   # a skills.sh page, or owner/repo/skill
 ac skill add ./our-skills --skill api-review --workspace shop --show     # print it before you say yes
 ac skill list --workspace shop        ac skill show api-review --file references/errors.md
 ```

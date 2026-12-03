@@ -214,18 +214,27 @@ def find_local(path: str) -> list[dict]:
 
 
 def parse_source(source: str) -> dict:
-    """owner/repo, a GitHub URL (optionally …/tree/<branch>/<folder>), or a folder on this machine."""
+    """owner/repo, owner/repo/skill or a skills.sh page (https://skills.sh/owner/repo/skill), a GitHub URL
+    (optionally …/tree/<branch>/<folder>), or a folder on this machine."""
     s = source.strip()
+    m = re.fullmatch(r"(?:https?://)?(?:www\.)?skills\.sh/([\w.-]+)/([\w.-]+)(?:/([\w.-]+))?/?", s)
+    if m and m.group(1) != "site":           # skills.sh lists a skill as owner/repo/skill, kept on GitHub
+        return {"kind": "github", "owner": m.group(1), "repo": m.group(2), "ref": "", "under": "",
+                "skill": m.group(3) or ""}
+    if m:
+        raise SkillError(f"{source!r} is a skill skills.sh lists from a website, not a GitHub repository: add it "
+                         "from the folder or repository it comes from")
     m = re.fullmatch(r"(?:https?://)?github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?(?:/tree/([^/]+)(?:/(.+?))?)?/?", s)
     if m:
         return {"kind": "github", "owner": m.group(1), "repo": m.group(2), "ref": m.group(3) or "",
                 "under": (m.group(4) or "").strip("/")}
     if Path(s).expanduser().exists() or s.startswith((".", "/", "~")) or re.match(r"^[A-Za-z]:[\\/]", s):
         return {"kind": "local", "path": s}
-    m = re.fullmatch(r"([\w.-]+)/([\w.-]+)", s)
+    m = re.fullmatch(r"([\w.-]+)/([\w.-]+)(?:/([\w.-]+))?", s)
     if m:
-        return {"kind": "github", "owner": m.group(1), "repo": m.group(2), "ref": "", "under": ""}
-    raise SkillError(f"{source!r} is not owner/repo, a GitHub URL or a folder")
+        return {"kind": "github", "owner": m.group(1), "repo": m.group(2), "ref": "", "under": "",
+                "skill": m.group(3) or ""}
+    raise SkillError(f"{source!r} is not owner/repo, owner/repo/skill, a skills.sh page, a GitHub URL or a folder")
 
 
 def find_github(owner: str, repo: str, ref: str = "", under: str = "", only: list[str] | None = None,

@@ -847,12 +847,15 @@ def cmd_skill(args) -> None:
         return
     if not args.source:
         sys.exit("which skill? agentcollab skill show NAME" if args.action == "show" else
-                 "from where? agentcollab skill add OWNER/REPO | GITHUB-URL | FOLDER [--skill NAME]")
+                 "from where? agentcollab skill add OWNER/REPO[/SKILL] | SKILLS.SH-PAGE | GITHUB-URL | FOLDER "
+                 "[--skill NAME]")
     if args.action == "show":         # the whole skill, or with --file one file of it
         print(c.skill(args.source, ws, args.file)["text"])
         return
     try:
         src = skills.parse_source(args.source)
+        if src.get("skill") and not args.skill:          # owner/repo/skill, as skills.sh names one
+            args.skill = [src["skill"]]
         found = (skills.find_local(src["path"]) if src["kind"] == "local" else skills.find_github(
             src["owner"], src["repo"], src["ref"], src["under"], args.skill,
             os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""))

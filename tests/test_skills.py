@@ -232,8 +232,15 @@ def test_skills_are_found_on_github_without_running_or_cloning_anything():
         got = skills.parse_source(source)
         assert (got["kind"], got["owner"], got["repo"], got["ref"], got["under"]) == parsed
     assert skills.parse_source("./my-skills") == {"kind": "local", "path": "./my-skills"}
-    with pytest.raises(SkillError, match="is not owner/repo, a GitHub URL or a folder"):
+    with pytest.raises(SkillError, match="is not owner/repo, owner/repo/skill, a skills.sh page"):
         skills.parse_source("just words here")
+    # skills.sh names a skill owner/repo/skill, and its page is https://skills.sh/owner/repo/skill
+    for source in ("vercel-labs/skills/find-skills", "https://www.skills.sh/vercel-labs/skills/find-skills",
+                   "skills.sh/vercel-labs/skills/find-skills/"):
+        got = skills.parse_source(source)
+        assert (got["owner"], got["repo"], got["skill"]) == ("vercel-labs", "skills", "find-skills"), source
+    with pytest.raises(SkillError, match="from a website, not a GitHub repository"):
+        skills.parse_source("https://www.skills.sh/site/open.feishu.cn/lark-doc")
 
     transport, seen = github(REPO)
     found = skills.find_github("vercel-labs", "agent-skills", transport=transport, token="ghp_x")
