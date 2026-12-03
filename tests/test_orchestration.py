@@ -49,6 +49,26 @@ def test_crashed_agent_task_is_requeued_then_blocked(fast_hub):
     assert t2["status"] == "open" and t2["attempts"] == 0
 
 
+def test_a_task_given_to_an_agent_that_stopped_responding_goes_to_another(fast_hub):
+    """It used to wait for the same agent; another that fits the task takes it now."""
+    admin = Client(fast_hub, ADMIN)
+    dead = Client(fast_hub, admin.register("be-1", "claude-code", ["code", "role:backend"])["token"], instance="x")
+    alive = Client(fast_hub, admin.register("be-2", "qwen-code", ["code", "role:backend"])["token"])
+    fe = Client(fast_hub, admin.register("fe", "claude-code", ["code", "role:frontend"])["token"], instance="y")
+    t = admin.create_task("general", "Validators", assignee="be-1", requires=["role:backend"])
+    assert dead.claim(task_id=t["id"])["id"] == t["id"]                  # then it stops answering
+    assert wait_until(lambda: admin.task(t["id"])["status"] == "open")
+    assert admin.task(t["id"])["assignee"] == "any"
+    said = " ".join(m["text"] for m in admin.messages("general"))
+    assert "be-1 stopped responding, so another agent that fits may take it" in said
+    assert alive.claim(task_id=t["id"])["id"] == t["id"]
+    # nobody else fits: it stays with its agent
+    only = admin.create_task("general", "Release notes", assignee="fe", requires=["role:frontend"])
+    fe.claim(task_id=only["id"])
+    assert wait_until(lambda: admin.task(only["id"])["status"] == "open")
+    assert admin.task(only["id"])["assignee"] == "fe"
+
+
 def test_restarted_instance_resumes_its_task(fast_hub):
     admin = Client(fast_hub, ADMIN)
     tok = admin.register("claude-code", "claude-code", ["code"])["token"]
@@ -343,3 +363,44 @@ def test_an_agent_cannot_accept_a_licence_for_you():
     header = "diff --git a/compose.sandbox.yml b/compose.sandbox.yml\n"
     as_diff = header + "".join(f"+{line}\n" for line in shipped.splitlines())
     assert check_diff(as_diff, DEFAULT_POLICY) == []          # the starter itself passes the hub's own rules
+
+
+def test_a_task_blocked_by_its_surroundings_is_tried_again_by_itself(fast_hub, monkeypatch):
+    """CardFlow's night: laptops asleep and CLIs signed out blocked four tasks until somebody reopened them."""
+    from agentcollab import hub as hubmod
+    monkeypatch.setattr(hubmod, "ENV_RETRY_AFTER", 0.3)
+    admin = Client(fast_hub, ADMIN)
+    dev = Client(fast_hub, admin.register("dev", "claude-code", ["code"])["token"])
+    signed_out, failed = (admin.create_task("general", n) for n in ("Validators", "Scorecard"))
+    for t, why in ((signed_out, "Failed to authenticate: OAuth session expired"),
+                   (failed, "the tests do not pass and I could not see why")):
+        dev.claim(task_id=t["id"])
+        dev.complete(t["id"], why, "blocked")
+    assert wait_until(lambda: admin.task(signed_out["id"])["status"] == "open")
+    assert admin.task(signed_out["id"])["env_retries"] == 1
+    assert admin.task(failed["id"])["status"] == "blocked"                 # its work failed: a person looks
+    assert any("blocked by a laptop, a sign-in or a timeout, so tried again by itself (1 of 3)" in m["text"]
+               for m in admin.messages("general"))
+    for n in (2, 3):                                                        # three times, then a person
+        dev.claim(task_id=signed_out["id"])
+        dev.complete(signed_out["id"], "Not logged in · Please run /login", "blocked")
+        assert wait_until(lambda n=n: admin.task(signed_out["id"])["env_retries"] == n)
+    dev.claim(task_id=signed_out["id"])
+    dev.complete(signed_out["id"], "Not logged in · Please run /login", "blocked")
+    time.sleep(1.5)
+    assert admin.task(signed_out["id"])["status"] == "blocked"
+
+
+def test_a_laptop_with_an_older_agentcollab_is_said(admin, hub):
+    from agentcollab import __version__
+    laptop = Client(hub, admin.add_machine("desk")["token"])
+    admin.create_workspace("shop", "mahi80/shop")
+    for _ in range(2):
+        laptop.machine_heartbeat("desk", "desk.local", "0.1.0", {"shop": "/code/shop"}, [], ["claude"], 0, [])
+    said = [m["text"] for m in admin.messages("shop") + admin.messages("general") if "runs AgentCollab" in m["text"]]
+    assert said == ["💻 desk runs AgentCollab 0.1.0; laptops need 0.24.2 or later, or their agents lack fixes. "
+                    "On that laptop: `python -m pip install -U \"git+https://github.com/mahi80/AgentCollab@main\"`, "
+                    "then start its daemon again."]                                             # once, not each beat
+    laptop.machine_heartbeat("desk", "desk.local", __version__, {"shop": "/code/shop"}, [], ["claude"], 0, [])
+    from agentcollab.hub import older
+    assert older("0.24.1") and not older("0.24.2") and not older(__version__) and older("")

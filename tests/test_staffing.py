@@ -12,7 +12,7 @@ import time
 import httpx
 import pytest
 
-from agentcollab import cli, staffing
+from agentcollab import __version__, cli, staffing
 from agentcollab import daemon as daemons
 from agentcollab.daemon import Daemon
 from agentcollab.mcp_server import build
@@ -275,7 +275,7 @@ def test_a_machine_gets_a_cli_it_has_and_work_waits_for_a_machine(machine, admin
     assert f"▶️ Starting shop-backend for #{t['id']} on laptop, with claude (qwen is not on that machine)" in said
     view = admin.team("shop")
     assert view["machines"] == [{"name": "laptop", "online": True, "clis": ["claude"], "has_clone": True,
-                                 "owner": "mahi", "accept": 16, "takes": True, "load": 1}]
+                                 "owner": "mahi", "accept": 16, "takes": True, "load": 1, "version": __version__}]
     assert "machine" not in {a["kind"] for a in view["attention"]}
     assert admin.set_staffing("shop", machine="laptop")["machine"] == "laptop"
 
@@ -632,6 +632,14 @@ def test_a_cli_that_is_not_signed_in_is_said_and_cleared(machine, admin, hub_app
     be.claim(task_id=t["id"])
     be.complete(t["id"], "Orders API done")
     assert store.get_machine("laptop")["signed_out"] == {}                 # a run that works clears it
+    # one laptop: nowhere else to go, so its agent works with another CLI it has that is signed in
+    import time as _time
+    store.cli_signed_out("laptop", "qwen")
+    assert store.get_machine("laptop")["signed_out"]["qwen"] > _time.time() - 5
+    admin.create_task("shop", "Orders API v2", requires=["role:backend"])
+    machine.step()
+    row = next(f for f in admin.fleet()["agents"] if f["agent"] == "shop-backend")
+    assert row["preset"] == "claude" and row["machine"] == "laptop", row
     for said in ("Failed to authenticate: OAuth session expired and could not be refreshed",   # CardFlow's WSL
                  'API Error: 401 {"error":{"message":"OAuth access token has been revoked."}}'):
         assert hub_module.SIGNED_OUT.search(said), said

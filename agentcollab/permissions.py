@@ -219,6 +219,10 @@ def part_tier(part: str, protected: tuple[str, ...] = (), inside: tuple[str, ...
         return SAFE, "nothing to run"
     redirects = [w for w in words if re.match(r"^\d?>>?", w) or w in (">", ">>")]
     writes = any(not REDIRECT_OK.match(w) for w in redirects)
+    targets = [re.sub(r"^\d?>>?", "", w) for w in redirects if not REDIRECT_OK.match(w)]
+    scratch = re.compile(r"^(/tmp/|/var/tmp/|\$env:TEMP|\$TMPDIR|%TEMP%)", re.I)   # a scratch file is no harm
+    if any(t and _outside(t, inside) and not scratch.match(t) for t in targets):
+        return CRITICAL, "it writes a file outside the worktree"
     prog = words[0].lower().removesuffix(".exe")
     args = [w for w in words[1:] if not re.match(r"^\d?>", w)]
     sub = next((a.lower() for a in args if not a.startswith("-")), "")
@@ -249,6 +253,8 @@ def part_tier(part: str, protected: tuple[str, ...] = (), inside: tuple[str, ...
             return CRITICAL, "git config changes how git works"
         if sub in GIT_LOOK and not outside and not writes:
             return SAFE, "git, reading only"
+        if sub in GIT_LOOK and not writes:
+            return ROUTINE, "git reads outside the worktree"
         if sub == "branch" and not flags & {"-d", "-D", "-m", "-M", "--delete", "--move", "-f", "--force"} \
                 and len([a for a in args if not a.startswith("-")]) <= 1:
             return SAFE, "git, reading only"
@@ -265,6 +271,11 @@ def part_tier(part: str, protected: tuple[str, ...] = (), inside: tuple[str, ...
         return SAFE, "reading only"
     if touches_protected:
         return CRITICAL, "it changes a protected path"
+    reads = not writes and (prog in LOOK or prog in CHECKS and not flags & FIXES
+                            or prog == "find" and not flags & {"-delete", "-exec", "-execdir", "-ok", "-fprint"})
+    moves = prog in ("cd", "pushd", "chdir", "set-location", "sl")   # what follows would run out there
+    if outside and reads and not moves:     # looking at the main clone or another folder: the architect judges
+        return ROUTINE, "it reads outside the worktree"
     if outside:
         return CRITICAL, "it works outside the worktree"
     return ROUTINE, "it changes the worktree" if writes else f"{prog} is not a known read-only command"

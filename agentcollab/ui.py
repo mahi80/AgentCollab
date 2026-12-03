@@ -27,7 +27,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from jinja2 import Environment, FileSystemLoader, pass_context
 from markupsafe import Markup, escape
 
-from . import agentq
+from . import __version__, agentq
 from . import tree as treeview
 from .people import ACCESS, TRUSTED, decides, is_admin, may_run, who_decides
 from .policy import merged_policy, over_budget, parse_diff
@@ -236,6 +236,11 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         return Markup(  # noqa: S704 # nosec B704 — nothing of the caller's goes in: the table's emoji, a class
             f'<span class="av t-{tint}{" sm" if size == "sm" else ""}" aria-hidden="true">{emoji}</span>')
     env.filters["face"] = face
+    from .hub import older as _older
+    env.filters["older"] = _older            # a laptop's AgentCollab behind the hub's
+    env.globals["hub_version"] = __version__
+    from .hub import LAPTOP_MIN
+    env.globals["laptop_min"] = LAPTOP_MIN
 
     def exact_command(raw: str) -> str:
         """The tool input a person reads: the command itself, its new lines new lines again, not escaped JSON."""

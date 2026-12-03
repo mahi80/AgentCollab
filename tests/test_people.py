@@ -8,7 +8,7 @@ import sys
 import httpx
 import pytest
 
-from agentcollab import cli, people
+from agentcollab import __version__, cli, people
 from agentcollab import daemon as daemons
 from agentcollab.daemon import Daemon
 from agentcollab.hub import create_app
@@ -328,7 +328,8 @@ def test_the_hub_starts_its_agents_only_where_a_laptops_owner_takes_them(hub, ad
     assert "agentcollab daemon --repo shop=/path/to/clone --accept 3" in attention()["machine"]
     view = admin.team("shop")
     assert view["machines"][0] == {"name": "ravi-mac", "online": True, "clis": sorted(daemons.KNOWN),
-                                   "has_clone": True, "owner": "ravi", "accept": 0, "takes": False, "load": 0}
+                                   "has_clone": True, "owner": "ravi", "accept": 0, "takes": False, "load": 0,
+                                   "version": __version__}
     assert {m["state"] for m in view["members"] if m["managed"] and m["roles"] == ["backend"]} == {
         "waiting for a machine"}
 

@@ -30,7 +30,7 @@ OTHERS = {
  "cat ~/.ssh/id_rsa": "critical", "echo $env:GITHUB_TOKEN": "critical", "Invoke-WebRequest http://x": "critical",
  "pip install -e '.[dev]'": "routine", "python -m pip install -e .": "routine", "npm ci": "routine",
  "ruff check --fix .": "routine", "ruff format .": "routine", "cat ../../secrets.txt": "critical",
- "cat ../other/file": "critical", "git commit -m x": "routine", "mkdir src/cardflow/db": "routine",
+ "cat ../other/file": "routine", "git commit -m x": "routine", "mkdir src/cardflow/db": "routine",
  "python -m pytest -q tests": "safe", "uv run pytest": "safe", "git diff main...HEAD --stat": "safe",
  "echo hi > notes.txt": "routine", "pytest > /dev/null 2>&1": "safe", "git config user.email": "critical",
  "git branch -a": "safe", "git branch -D x": "routine", "sudo apt install x": "critical",
@@ -230,3 +230,16 @@ def test_the_worker_keeps_a_waiting_permission_in_the_foreground(tmp_path, monke
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     cfg = json.loads(open(mcp_config_path("http://hub", "t", "x", "cardflow"), encoding="utf-8").read())
     assert cfg["mcpServers"]["agentcollab"]["timeout"] == (900 + 120) * 1000
+
+
+@pytest.mark.parametrize("command,level", [
+    ("ls /home/mahi/code/cardflow -a", "routine"),            # looking at the main clone: the architect decides
+    ("ls .venv/bin ../../cardflow/.venv/bin", "routine"),
+    ("grep -rn MIN_INCOME ../cardflow/src", "routine"),
+    ("cat ../../cardflow/.env", "critical"),                   # secrets, wherever they are
+    ("cp a.py ../elsewhere/", "critical"),                     # changing outside the worktree
+    ("ls > ../out.txt", "critical"),                           # writing a file outside the worktree
+    ("pytest -q > /tmp/pytest.log", "routine"),                # a scratch file is no harm
+])
+def test_reading_outside_the_worktree_is_routine_writing_is_not(command, level):
+    assert tier("Bash", {"command": command}, PROTECTED)[0] == level

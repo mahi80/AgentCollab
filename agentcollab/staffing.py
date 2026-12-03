@@ -336,11 +336,16 @@ class Staffing:
 
     # ----- make it so -----
     def cli_on(self, machine: dict | None, preset: str) -> str:
-        """The CLI a worker gets on this machine: the one asked for, or one the machine has."""
+        """The CLI a worker gets on this machine: the one asked for, or one the machine has that is signed in.
+        With one laptop there is nowhere else to go when its CLI is signed out (Qoder, say): the agent works
+        with another CLI the laptop has (Claude) rather than failing until somebody signs in."""
         have = (machine or {}).get("clis") or []
-        if not have or preset in have:
+        out = {c for c, when in ((machine or {}).get("signed_out") or {}).items()
+               if self.clock() - when <= SIGNED_OUT_FOR}
+        if not have or (preset in have and preset not in out):
             return preset
-        return next((c for c in PREFERRED if c in have), preset)
+        return next((c for c in PREFERRED if c in have and c not in out),
+                    next((c for c in PREFERRED if c in have), preset) if preset not in have else preset)
 
     def round(self, ws_name: str) -> dict:
         """Start what has work waiting, stop what has had none for a while, and put each worker on a machine
@@ -511,7 +516,7 @@ class Staffing:
                 "asked_for": cfg["team"], "size": self.size(ws_name),
                 "running": sum(1 for p in people if p["managed"] and p["state"] not in ("stopped", "stopping")),
                 "members": people, "waiting": s["waiting"], "attention": attention, "ask": ask,
-                "machines": [{"name": m["name"], "online": m["online"], "clis": m["clis"],
+                "machines": [{"name": m["name"], "online": m["online"], "clis": m["clis"], "version": m.get("version"),
                               "has_clone": ws_name in m["repos"], "owner": m["owner"], "accept": m["accept"],
                               "takes": m["accept"] > 0 and (not m["accept_in"] or ws_name in m["accept_in"]),
                               "load": sum(1 for f in s["fleet"].values()

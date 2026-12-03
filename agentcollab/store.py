@@ -190,6 +190,7 @@ create table if not exists tasks(
     claimed_instance text,                        -- which running copy holds it
     lease_expires real,                           -- claim expires unless the holder heartbeats
     attempts integer not null default 0,
+    env_retries integer not null default 0,       -- times the hub tried it again after a laptop or sign-in problem
     progress text not null default '',            -- checkpoint notes, survive crashes and handoffs
     plan text not null default '',                -- plan tasks: proposed breakdown (JSON) awaiting a human
     live_diff text not null default '',           -- uncommitted changes streamed by the worker (in progress)
@@ -1232,14 +1233,28 @@ class Store:
         out = []
         for r in rows:
             t = _row(r)
-            self.note(t["id"], f"hub: lease of {t['claimed_by']} ({t['claimed_instance'] or '?'}) expired")
+            holder = t["claimed_by"]
+            self.note(t["id"], f"hub: lease of {holder} ({t['claimed_instance'] or '?'}) expired")
+            # it was given to the agent that stopped responding: another that fits the task may take it now
+            handed = t["assignee"] == holder and bool(self.others_for(t, holder))
+            if handed:
+                self.note(t["id"], f"hub: {holder} stopped responding; any agent that fits may take it")
             if t["attempts"] >= self.max_attempts:
-                out.append(self.update_task(t["id"], status="blocked", claimed_instance=None, lease_expires=None,
-                                            result=f"blocked: {t['attempts']} attempts timed out"))
+                u = self.update_task(t["id"], status="blocked", claimed_instance=None, lease_expires=None,
+                                     result=f"blocked: {t['attempts']} attempts timed out",
+                                     **({"assignee": "any"} if handed else {}))
             else:
-                out.append(self.update_task(t["id"], status="open", claimed_by=None, claimed_instance=None,
-                                            lease_expires=None))
+                u = self.update_task(t["id"], status="open", claimed_by=None, claimed_instance=None,
+                                     lease_expires=None, **({"assignee": "any"} if handed else {}))
+            out.append({**u, "handed_from": holder if handed else None})
         return out
+
+    def others_for(self, task: dict, but: str) -> list[str]:
+        """The agents other than `but` that could take this task (capabilities, project, not its author)."""
+        return [a["name"] for a in self.list_agents()
+                if a["kind"] == "agent" and a["name"] not in (but, task.get("exclude_agent"))
+                and not a.get("disabled") and set(task["requires"]) <= set(a["capabilities"])
+                and (not task["workspace"] or not a["workspaces"] or task["workspace"] in a["workspaces"])]
 
     def reassign(self, tid: int, assignee: str, note: str = "") -> dict:
         t = self.require_task(tid)

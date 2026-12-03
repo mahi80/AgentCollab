@@ -36,6 +36,23 @@ HUB = "agentcollab"  # sender name for pipeline messages
 SIGNED_OUT = re.compile(r"not logged in|please run /login|not signed in|please sign in|login required|"
                         r"run `?\w+ login`?|invalid api key|authentication_error|oauth token has expired|"
                         r"failed to authenticate|oauth session expired|token has been revoked", re.I)
+# The oldest AgentCollab a laptop may run without missing a fix to what runs there (daemon, worker, MCP server).
+# Raised only when such a fix ships: a release that changes only the hub asks nobody to upgrade a laptop.
+LAPTOP_MIN = "0.24.2"
+
+
+def older(version: str | None) -> bool:
+    """Whether a laptop's AgentCollab lacks fixes to what runs on laptops (a missing or odd version: yes)."""
+    def parts(v: str) -> tuple[int, ...]:
+        return tuple(int(x) for x in re.findall(r"\d+", v or "")[:3]) or (0,)
+    return parts(version or "") < parts(LAPTOP_MIN)
+
+
+ENV_RETRIES = int(os.environ.get("AGENTCOLLAB_ENV_RETRIES", "3"))
+ENV_RETRY_AFTER = float(os.environ.get("AGENTCOLLAB_ENV_RETRY_AFTER", "1800"))   # seconds
+ENV_BLOCK = re.compile(r"attempts timed out|stopped responding|printed nothing|"
+                       r"invalid result|not logged in|please run /login|failed to authenticate|oauth|"
+                       r"credit balance|rate.?limit|429|could not be reached|connection (?:refused|reset)", re.I)
 ARCHITECT_GRACE = float(os.environ.get("AGENTCOLLAB_ARCHITECT_GRACE", "90"))  # seconds a routine request waits
                                                                                # for the architect to take it up
 
@@ -502,11 +519,37 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 await say(t["room"], f"🧯 Task #{t['id']} {t['title']}: timed out {t['attempts']}× — blocked. "
                                      f"@here a human should look (reassign or split it).")
             else:
-                await log(HUB, "task.lease_expired", f"task:{t['id']}")
+                await log(HUB, "task.lease_expired", f"task:{t['id']}", {"handed_from": t.get("handed_from")})
                 note = f" Branch `{t['branch']}` and notes are kept." if t["branch"] else ""
-                await say(t["room"], f"♻️ Task #{t['id']} {t['title']}: its holder stopped responding, so it's "
-                                     f"open again (attempt {t['attempts'] + 1} next).{note} @here")
+                who = (f" {t['handed_from']} stopped responding, so another agent that fits may take it"
+                       if t.get("handed_from") else " its holder stopped responding, so it's open again")
+                await say(t["room"], f"♻️ Task #{t['id']} {t['title']}:{who} (attempt {t['attempts'] + 1} next)."
+                                     f"{note} @here")
         return changed
+
+    async def retry_env_blocked(now: float | None = None) -> list[dict]:
+        """A task blocked by its surroundings, not by its work (a laptop asleep, a CLI signed out, a permission
+        answer that never came, runs that timed out) is tried again by itself: every half hour, three times,
+        unless a person paused it or must decide on it. Overnight such tasks used to wait for somebody."""
+        now = now or time.time()
+        paused = {a["task_id"] for a in store.list_approvals("pending") if a["kind"] == "policy"}
+        out = []
+        for t in store.list_tasks():
+            if (t["status"] != "blocked" or t["id"] in paused or (t.get("env_retries") or 0) >= ENV_RETRIES
+                    or now - (t.get("updated_at") or now) < ENV_RETRY_AFTER
+                    or not ENV_BLOCK.search((t["result"] or "")[-3000:])):
+                continue
+            n = (t.get("env_retries") or 0) + 1
+            u = store.update_task(t["id"], status="open", attempts=0, env_retries=n, claimed_by=None,
+                                  claimed_instance=None, lease_expires=None)
+            store.note(t["id"], f"hub: tried again by itself ({n} of {ENV_RETRIES}): it was blocked by a laptop, "
+                                "a sign-in or a timeout, not by its work")
+            await task_changed(u)
+            await log(HUB, "task.env_retry", f"task:{t['id']}", {"retry": n})
+            await say(t["room"], f"🔁 Task #{t['id']} {t['title']}: blocked by a laptop, a sign-in or a timeout, "
+                                 f"so tried again by itself ({n} of {ENV_RETRIES}).")
+            out.append(u)
+        return out
 
     async def hand_unclaimed_permissions(now: float | None = None) -> None:
         """A routine request the architect has not taken up in time (it is busy with a long task) goes to people:
@@ -528,6 +571,10 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             await hand_unclaimed_permissions()
         except Exception as e:      # pylint: disable=broad-exception-caught
             print(f"handing permission requests to people: {e!r}", flush=True)
+        try:
+            await retry_env_blocked()
+        except Exception as e:      # pylint: disable=broad-exception-caught
+            print(f"trying blocked tasks again: {e!r}", flush=True)
         for ws in store.list_workspaces():
             try:
                 if staffing.config(ws)["max_agents"]:
@@ -1310,6 +1357,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                                     f"another laptop when one can take them.")
         elif status == "done":
             store.cli_signed_out(f["machine"], f["preset"], out=False)
+
+    warned_versions: dict[str, str] = {}
 
     async def review_outdated(t: dict, head: str | None) -> dict:
         """New commits on a PR after its review: the approval no longer counts, and the new head is reviewed."""
@@ -2771,6 +2820,13 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                                owner=who["owner"], accept=body.accept, accept_in=body.accept_in)
         if (name, json.dumps(m["report"], sort_keys=True)) not in before:   # only a change is news
             await events.emit("agent", {"machine": name})
+        if older(body.version) and warned_versions.get(name) != body.version:     # said once per version
+            warned_versions[name] = body.version
+            room = next((w for w in sorted(body.repos) if store.get_room(w)), "general")
+            await say(room, f"💻 {name} runs AgentCollab {body.version or 'of an unknown version'}; laptops need "
+                            f"{LAPTOP_MIN} or later, or their agents lack fixes. On that laptop: "
+                            "`python -m pip install -U \"git+https://github.com/mahi80/AgentCollab@main\"`, then "
+                            "start its daemon again.")
         for ws_name in sorted(body.repos):      # the work may have changed since this machine last asked
             ws = store.get_workspace(ws_name)
             try:
