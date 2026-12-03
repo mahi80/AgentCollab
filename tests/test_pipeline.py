@@ -97,8 +97,7 @@ def test_full_pr_pipeline(hub, admin, agent, fake_github):
     pr_task = author.open_pr(t["id"], body="adds /export")
     assert pr_task["status"] == "review" and pr_task["pr_number"] == 1
     assert fake_github.prs[1]["head"]["ref"] == branch and fake_github.prs[1]["base"] == "main"
-    with pytest.raises(HubError, match="finishes when the PR is merged"):
-        author.complete(t["id"], "done")
+    assert author.complete(t["id"], "done")["status"] == "review"     # it finishes when its PR is merged
 
     review = [x for x in admin.tasks() if x["kind"] == "review"][0]
     assert review["assignee"] == "qwen"              # different vendor preferred over claude-desktop

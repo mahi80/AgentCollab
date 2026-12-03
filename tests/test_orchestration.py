@@ -398,9 +398,9 @@ def test_a_laptop_with_an_older_agentcollab_is_said(admin, hub):
     for _ in range(2):
         laptop.machine_heartbeat("desk", "desk.local", "0.1.0", {"shop": "/code/shop"}, [], ["claude"], 0, [])
     said = [m["text"] for m in admin.messages("shop") + admin.messages("general") if "runs AgentCollab" in m["text"]]
-    assert said == ["💻 desk runs AgentCollab 0.1.0; laptops need 0.24.2 or later, or their agents lack fixes. "
+    assert said == ["💻 desk runs AgentCollab 0.1.0; laptops need 0.25.3 or later, or their agents lack fixes. "
                     "On that laptop: `python -m pip install -U \"git+https://github.com/mahi80/AgentCollab@main\"`, "
                     "then start its daemon again."]                                             # once, not each beat
     laptop.machine_heartbeat("desk", "desk.local", __version__, {"shop": "/code/shop"}, [], ["claude"], 0, [])
     from agentcollab.hub import older
-    assert older("0.24.1") and not older("0.24.2") and not older(__version__) and older("")
+    assert older("0.25.2") and not older("0.25.3") and not older(__version__) and older("")

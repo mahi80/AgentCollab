@@ -20,6 +20,9 @@ class HubError(Exception):
     pass
 
 
+AWAY = (502, 503, 504)          # the hub's host says it is restarting or asleep, not the hub refusing
+
+
 class Client:
     def __init__(self, url: str | None = None, token: str | None = None, timeout: float = 90, transport=None,
                  workspace: str | None = None, instance: str | None = None, cwd: str | None = None,
@@ -37,6 +40,8 @@ class Client:
         if transport is not None:
             kw["transport"] = transport
         self.http = httpx.Client(**kw)
+        # how long a call waits out a hub that is away (restarting, asleep) before it reports the failure
+        self.away_for = float(os.environ.get("AGENTCOLLAB_HUB_AWAY", "240"))
         self.workspace: str | None = None
         self.use_workspace(workspace if workspace is not None else os.environ.get("AGENTCOLLAB_WORKSPACE"))
 
@@ -55,7 +60,7 @@ class Client:
             raise HubError(f"cannot reach the hub at {self.url}: {e.__class__.__name__}") from e
 
     def _call(self, method: str, path: str, **kw) -> Any:
-        r = self._request(method, path, **kw)
+        r = self._steady(method, path, **kw)
         for _ in range(3):   # the hub says this agent is calling too fast: slow down as asked, do not fail the work
             pause = r.headers.get("retry-after", "") if r.status_code == 429 else ""
             if not pause.isdigit() or int(pause) > 10:   # a longer wait (wrong tokens from this address) is an error
@@ -67,8 +72,26 @@ class Client:
                 detail = r.json().get("detail", r.text)
             except Exception:
                 detail = r.text
-            raise HubError(f"{r.status_code}: {detail}")
+            if r.status_code in AWAY and detail.lstrip()[:15].lower().startswith(("<!doctype", "<html")):
+                detail = "the hub is restarting or asleep (its host answered with a web page)"
+            raise HubError(f"{r.status_code}: {str(detail)[:2000]}")
         return r.json()
+
+    def _steady(self, method: str, path: str, **kw) -> httpx.Response:
+        """A call that rides out the hub being away for a while (a deploy restarts it in a minute or two; a free
+        host wakes it): a work result reported then must not be lost, or its task stays held by nobody."""
+        waited, pause = 0.0, 2.0
+        while True:
+            try:
+                r = self._request(method, path, **kw)
+                if r.status_code not in AWAY or waited >= self.away_for:
+                    return r
+            except HubError:
+                if waited >= self.away_for:
+                    raise
+            time.sleep(pause)
+            waited += pause
+            pause = min(pause * 2, 30.0)
 
     # identity
     def me(self) -> dict:

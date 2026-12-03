@@ -19,6 +19,7 @@ WEBHOOK_SECRET = "whsec"
 # The stand-in agent CLIs in these tests are small Python programs. Like the real ones they read and write UTF-8,
 # whatever the code page of the machine the tests run on (this reaches child processes only).
 os.environ["PYTHONUTF8"] = "1"
+os.environ.setdefault("AGENTCOLLAB_HUB_AWAY", "0")     # a test hub that is away fails at once
 
 
 class Background(threading.Thread):

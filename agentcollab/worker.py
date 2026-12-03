@@ -318,7 +318,10 @@ class Worker:
         # Claude Code sends an MCP call still running after 2 minutes to the background, and stops one that stays
         # quiet: either makes a permission answer that waits for somebody "an invalid result", and the tool call
         # fails. The hub's permission tool may wait as long as AGENTCOLLAB_PERMISSION_WAIT.
-        return {"PONYTAIL_DEFAULT_MODE": "full", "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS": "0",
+        # MCP_TIMEOUT: how long Claude Code waits for an MCP server to start. A busy laptop (four agents, an
+        # antivirus scan of each Python start) can take longer than its default, and then the run fails with
+        # "MCP tool mcp__agentcollab__permission_prompt ... not found"
+        return {"PONYTAIL_DEFAULT_MODE": "full", "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS": "0", "MCP_TIMEOUT": "90000",
                 "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "0", **os.environ, "AGENTCOLLAB_URL": self.client.url,
                 "AGENTCOLLAB_TOKEN": self.client.token, "AGENTCOLLAB_AGENT": self.name,
                 **self._task_env.get(cwd or "", {})}
@@ -1020,7 +1023,7 @@ class Worker:
                 break
             did = True
             if self._pool is None:
-                self.handle_task(t)
+                self._safe_task(t)
                 break
             self._running.add(self._pool.submit(self._safe_task, t))
         busy = bool(self._running)
@@ -1028,8 +1031,20 @@ class Worker:
         return did
 
     def _safe_task(self, t: dict) -> None:
+        """Run a task so that whatever goes wrong, it does not stay held by this agent with nobody working on it
+        (the hub would say the agent stopped responding once its lease ran out, a quarter of an hour later)."""
         try:
             self.handle_task(t)
+        except HubError as e:
+            if REPLACED in str(e):      # a newer copy of this agent does the work now
+                raise
+            # the hub refused or could not take one step: the work so far is on the branch, so the task goes
+            # back to open for the next attempt, rather than failing it for a hiccup
+            self.log(f"[{self.name}] task #{t['id']}: the hub refused a step ({e}); handing it back")
+            try:
+                self.client.complete(t["id"], f"handed back: the hub refused a step: {e}", "open")
+            except HubError:
+                pass
         except Exception as e:
             self.log(f"[{self.name}] task #{t['id']} crashed: {e!r}")
             try:

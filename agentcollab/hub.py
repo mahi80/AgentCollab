@@ -38,7 +38,7 @@ SIGNED_OUT = re.compile(r"not logged in|please run /login|not signed in|please s
                         r"failed to authenticate|oauth session expired|token has been revoked", re.I)
 # The oldest AgentCollab a laptop may run without missing a fix to what runs there (daemon, worker, MCP server).
 # Raised only when such a fix ships: a release that changes only the hub asks nobody to upgrade a laptop.
-LAPTOP_MIN = "0.24.2"
+LAPTOP_MIN = "0.25.3"
 
 
 def older(version: str | None) -> bool:
@@ -1680,7 +1680,14 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     async def complete(tid: int, body: CompleteIn, me: dict = Depends(principal)):
         before = store.require_task(tid)
         if before["workspace"] and before["kind"] == "work" and body.status == "done" and before["pr_number"]:
-            raise StoreError("this task has a PR: it finishes when the PR is merged", 409)
+            # its pull request is open: the work goes back to review (the push is reviewed again) and finishes when
+            # the PR is merged. Refusing it left the task held by an agent that had moved on, until its lease ran
+            # out and the hub said the agent "stopped responding"
+            if before["status"] in ("claimed", "open"):
+                store.note(tid, f"{me['name']}: {(body.result or '')[-1500:]}")
+                return await task_changed(store.update_task(tid, status="review", lease_expires=None,
+                                                            claimed_instance=None))
+            return before
         if before["kind"] == "change" and body.status == "done" and not over(me, before):
             raise StoreError("a change request is finished with submit_change (its changes, or none), so that a "
                              "person sees what it changes", 409)
