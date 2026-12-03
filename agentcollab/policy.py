@@ -21,7 +21,10 @@ DEFAULT_POLICY: dict = {
                      ".qoder/*", "*/.qoder/*", ".opencode/*", "*/.opencode/*", "opencode.json", "opencode.jsonc",
                      ".github/copilot-instructions.md", ".github/instructions/*", "skills-lock.json",
                      ".mcp.json", ".cursorrules", "CLAUDE.md", "AGENTS.md", "GEMINI.md", "QWEN.md"],
-    "max_tokens_per_task": 400_000,   # all runs of a task, incl. retries and fixes
+    # All runs of a task since a person last gave it a budget. What is counted includes what the CLI reads back
+    # from its cache at every step, so one run of an agent that uses its tools is several hundred thousand (a
+    # one-line fix on CardFlow: 437,000). At 400,000 every task was paused after its first working run.
+    "max_tokens_per_task": 5_000_000,
     "enforce_task_paths": True,       # when a task lists paths, changes elsewhere are drift
     "budget_slack": 1.5,              # a task over its planned size times this (and 20 lines over) pauses; 0 = off
     "max_sandbox_failures": 3,        # sandbox runs in a row that may fail before the task is paused (0 = never)

@@ -619,6 +619,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 if pr.get("merged") or pr.get("merged_at"):
                     await task_changed(store.update_task(t["id"], status="merged"))
                     await say(t["room"], f"🎉 PR #{t['pr_number']} was merged (synced) — task #{t['id']} done")
+                    await settle_children(t)
                     n += 1
                     continue
                 if pr.get("state") == "closed":
@@ -631,9 +632,15 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                     n += 1
                     continue
                 state = gh.ci_status(ws["repo"], t["branch"], ws["required_checks"])
-                if state in ("success", "failure") and state != t["ci_status"]:
-                    await handle_ci(t, state, (pr.get("head") or {}).get("sha") or t["branch"], t["pr_url"])
+                sha = head or t["branch"]
+                if state in ("success", "failure") and (state != t["ci_status"]
+                                                        or (state == "failure" and sha != t["ci_sha"])):
+                    # news: CI's verdict changed, or it failed again on a newer commit. Comparing the verdict
+                    # alone, a fix that did not fix it left the pull request red with nobody on it
+                    await handle_ci(t, state, sha, t["pr_url"])
                     n += 1
+                elif state == "failure" and await ci_fix(t, sha, t["pr_url"]):
+                    n += 1      # its fix could not be started when CI failed: another fix was under way then
             except GitHubError:
                 continue
         return n
@@ -1138,8 +1145,21 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if kept:    # merged all the same; somebody removes the branch by hand, or gives the token that right
             await say(t["room"], f"⚠️ Branch `{t['branch']}` of the merged PR #{t['pr_number']} is still on "
                                  f"GitHub: {kept[:300]}")
+        await settle_children(t)
         await subtask_finished(t)
         return t
+
+    async def settle_children(t: dict) -> None:
+        """A merged pull request has nothing left to fix or review: its fix and review tasks that have not
+        ended end with it, and what they waited on a person for is withdrawn. Left as they were, they stayed
+        under Stuck and To do for good, and an agent could still be handed one."""
+        for k in store.list_tasks(parent_id=t["id"]):
+            if k["kind"] in ("fix", "review") and k["status"] not in ("done", "merged", "failed", "dropped"):
+                note = f"PR #{t['pr_number']} was merged: nothing is left to do here"
+                await task_changed(store.update_task(
+                    k["id"], status="done", result=f"{k['result'] or ''}\n({note})".strip(),
+                    claimed_instance=None, lease_expires=None))
+                await close_pauses(k["id"], note)
 
     async def subtask_finished(t: dict) -> None:
         if not t["parent_id"] or t["kind"] != "work":
@@ -1181,16 +1201,30 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             a = store.request_approval(t["room"], HUB, f"Policy block on task #{t['id']}: {t['title']}", lines,
                                        kind="policy", task_id=t["id"])
             await events.emit("approval", a)
+            how = ("approve to give it one more budget, reject to leave it stopped. The attempt it is in may still "
+                   "finish." if spent_only(t) else "a human can override, or reject to send it back.")
             await say(t["room"], f"🛑 Orchestrator paused task #{t['id']} ({where}) @{t['claimed_by']} {sup}\n{lines}"
-                                 f"\nApproval #{a['id']}: a human can override, or reject to send it back.")
+                                 f"\nApproval #{a['id']}: {how}")
         else:
             await say(t["room"], f"⚠️ Orchestrator ({where}) on task #{t['id']} @{t['claimed_by']} {sup}: stay in "
                                  f"scope and fix these before opening a PR:\n{lines}")
         return await task_changed(t)
 
+    def spent_only(t: dict) -> bool:
+        """Whether a task is paused for nothing but the tokens it has used. That pause is about starting it
+        again, not about what it changed: its agent may finish the attempt it is in."""
+        blocks = [v for v in t["violations"] or [] if v.get("severity") == "block"]
+        return bool(blocks) and all(v.get("rule") == "token_budget" for v in blocks)
+
+    async def close_pauses(tid: int, why: str) -> None:
+        """What a task waited on a person for no longer needs an answer."""
+        for a in store.list_approvals("pending"):
+            if a["task_id"] == tid and a["kind"] == "policy":
+                await events.emit("approval", store.decide_approval(a["id"], HUB, False, why))
+
     async def check_budget(t: dict) -> None:
         pol = policy_for(t)
-        used = store.task_tokens(t["id"]) - (t.get("tokens_base") or 0)   # since a person last reopened it
+        used = store.task_tokens(t["id"]) - (t.get("tokens_base") or 0)   # since a person last gave it a budget
         if used > pol["max_tokens_per_task"] and t["status"] == "claimed" and not t["policy_override"]:
             await enforce(t, t["violations"] + [{"rule": "token_budget", "severity": "block",
                                                   "detail": f"{used} tokens > {pol['max_tokens_per_task']} "
@@ -1303,17 +1337,27 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     def ci_brief(found: str) -> str:
         return f"What failed (from the CI logs; CI runs on the PR merged with its base):\n```\n{found}\n```\n"
 
+    async def ci_fix(t: dict, sha: str, url: str) -> dict | None:
+        """The task that fixes what CI found on this commit. One for each failing commit, and none while another
+        fix of the pull request is under way: what that one pushes is checked again."""
+        mark = f"failed on commit {sha[:8]}"
+        if t["status"] == "blocked" or any(
+                x["kind"] == "fix" and (x["status"] in ("open", "claimed") or mark in (x["detail"] or ""))
+                for x in store.list_tasks(parent_id=t["id"])):
+            return None
+        found = await ci_failed_lines(t, sha)
+        return await start_fix(t, "CI failure", f"CI or a quality check {mark}: {url}\n"
+                               + (ci_brief(found) if found else
+                                  "Read the failing job logs (lint, pylint, bandit, tests, SonarQube). ")
+                               + "Fix the cause, run the same check in your worktree to see it pass, and push.")
+
     async def handle_ci(t: dict, state: str, sha: str, url: str) -> dict:
         t = await task_changed(store.update_task(t["id"], ci_status=state, ci_sha=sha, ci_url=url))
         await log("github", f"ci.{state}", f"task:{t['id']}", {"sha": sha, "url": url})
         if state == "failure":
             await say(t["room"], f"🔴 CI / quality gate failed on PR #{t['pr_number']} ({t['branch']}) "
                                  f"@{t['claimed_by']} {url}")
-            found = await ci_failed_lines(t, sha)
-            await start_fix(t, "CI failure", f"CI or a quality check failed on commit {sha[:8]}: {url}\n"
-                            + (ci_brief(found) if found else
-                               "Read the failing job logs (lint, pylint, bandit, tests, SonarQube). ")
-                            + "Fix the cause, run the same check in your worktree to see it pass, and push.")
+            await ci_fix(t, sha, url)
         else:
             await say(t["room"], f"🟢 CI and quality checks passed on PR #{t['pr_number']} ({t['branch']})")
             for f in store.list_tasks(parent_id=t["id"]):  # CI is green again: stale CI-fix tasks are moot
@@ -1730,19 +1774,26 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await note_blind(me, body.result or "", before["room"])
         paused = before["status"] == "blocked" and any(
             a["task_id"] == tid and a["kind"] == "policy" for a in store.list_approvals("pending"))
-        if paused and not over(me, before) and body.status in ("done", "failed", "blocked"):
+        # Paused for the tokens it has used, not for what it changed: the attempt its agent is in may end. Kept
+        # from ending, a fix that was pushed never sent its pull request back to review, and the task waited,
+        # held by an agent that had moved on, until the hub said that agent "stopped responding".
+        spent = paused and spent_only(before) and not over(me, before)
+        if spent and body.status == "open":
+            # the attempt did not finish, and another is what the pause is about: a person allows it or not
+            store.note(tid, f"{me['name']}: {(body.result or '')[-1500:]}")
+            return await task_changed(store.update_task(tid, claimed_by=None, claimed_instance=None,
+                                                        lease_expires=None))
+        if paused and not spent and not over(me, before) and body.status in ("done", "failed", "blocked"):
             # paused for a person: what the agent says is kept, the decision stays the person's
             store.note(tid, f"{me['name']}: {(body.result or '')[-1500:]}")
             return store.require_task(tid)
         t = store.complete_task(tid, me["name"], body.result, body.status, is_human=over(me, before))
         if body.status == "open" and over(me, before):        # a person gives it another go: a new token budget
-            t = store.update_task(tid, tokens_base=store.task_tokens(tid))
-        if body.status in ("done", "failed") or (body.status == "open" and over(me, before)):
+            t = store.update_task(tid, tokens_base=store.task_tokens(tid), violations=json.dumps(
+                [v for v in t["violations"] or [] if v.get("rule") != "token_budget"]))
+        if spent or body.status in ("done", "failed") or (body.status == "open" and over(me, before)):
             # a task that ended, or that a person sent back to work, no longer waits on its pause
-            for a in store.list_approvals("pending"):
-                if a["task_id"] == tid and a["kind"] == "policy":
-                    why = f"task #{tid} {'reopened' if body.status == 'open' else 'ended'}"
-                    await events.emit("approval", store.decide_approval(a["id"], HUB, False, why))
+            await close_pauses(tid, f"task #{tid} {'reopened' if body.status == 'open' else 'ended'}")
         if (body.status == "open" and t["kind"] == "fix" and "CI failure" in t["title"] and t["parent_id"]
                 and "What failed (from the CI logs" not in (t["detail"] or "")):
             parent = store.require_task(t["parent_id"])          # reopened: brief it with what the logs say
@@ -1799,6 +1850,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         ws = store.require_workspace(t["workspace"])
         if sandbox_blocker(t):
             raise StoreError("this project needs sandbox evidence before a pull request: " + sandbox_blocker(t), 409)
+        spent = t["status"] == "blocked" and spent_only(t)     # paused for its tokens: this attempt may finish
         branch_diff = None
         if gh.enabled and not t["policy_override"]:
             from .policy import check_diff
@@ -1834,6 +1886,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             review_verdict="approve" if reviewed else None,
             reviewed_sha=(pr.get("head") or {}).get("sha") if reviewed else None))
         store.set_patch(tid, None)   # the pushed branch is the change now
+        if spent:
+            await close_pauses(tid, f"task #{tid} is up for review")
         await log(me["name"], "pr.opened", f"task:{tid}", {"pr": pr["number"], "url": pr["html_url"]})
         await say(t["room"], f"🔀 PR #{pr['number']} opened by {t['claimed_by']} for task #{tid}: {pr['html_url']}")
         if not reviewed:
@@ -2125,6 +2179,12 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             raise StoreError("verdict must be 'approve' or 'changes'")
         await note_blind(me, body.comments or "", r["room"])
         parent = store.require_task(r["parent_id"])
+        if parent["status"] == "merged":       # a verdict that comes after the merge changes nothing
+            if r["status"] not in ("done", "merged", "failed", "dropped"):
+                store.complete_task(tid, r["claimed_by"] or me["name"], f"{body.verdict}: {body.comments}\n(PR "
+                                    f"#{parent['pr_number']} was already merged)", "done", is_human=True)
+                await task_changed(store.require_task(tid))
+            return parent
         ws = store.require_workspace(parent["workspace"])
         author = store.get_agent(parent["claimed_by"] or "")
         if body.verdict == "approve" and is_person(me) and not decides(me) and owns(me, author):
@@ -3350,6 +3410,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             if pr.get("merged") and t["status"] != "merged":
                 t = await task_changed(store.update_task(t["id"], status="merged"))
                 await say(t["room"], f"🎉 PR #{pr['number']} merged on GitHub — task #{t['id']} done")
+                await settle_children(t)
             elif not pr.get("merged"):
                 t = await task_changed(store.update_task(t["id"], status="blocked", result="PR closed without merge"))
                 await say(t["room"], f"⛔ PR #{pr['number']} was closed without merging @{t['claimed_by']}")
@@ -3630,14 +3691,26 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                         await run_deploy(a["ref"], "staging", me["name"])
                     elif st["next"] == "operate":    # the go-live gate is the production approval
                         await run_deploy(a["ref"], "production", me["name"])
-        if a["kind"] == "policy" and store.require_task(a["task_id"])["status"] in ("done", "merged", "failed",
-                                                                                 "dropped"):
-            pass        # the task has ended: the answer is recorded, the task stays as it is
-        elif a["kind"] == "policy":
-            pt = store.require_task(a["task_id"])
-            if body.approve:  # human accepts the findings: continue, and don't block this task again
+        pt = store.require_task(a["task_id"]) if a["kind"] == "policy" else None
+        if pt and (pt["status"] in ("done", "merged", "failed", "dropped")
+                   or (pt["pr_number"] and pt["status"] != "blocked")):
+            pass        # the task has ended, or its pull request is with its reviewers: the answer is recorded,
+            #             the task stays as it is
+        elif pt:
+            if body.approve and spent_only(pt):
+                # one more budget, counted from here. The limit stays: it used to be switched off for good
+                pt = store.update_task(
+                    pt["id"], tokens_base=store.task_tokens(pt["id"]),
+                    violations=json.dumps([v for v in pt["violations"] if v.get("rule") != "token_budget"]),
+                    status="claimed" if pt["claimed_by"] else "open", lease_expires=store_lease())
+            elif body.approve:  # human accepts the findings: continue, and don't block this task again
                 pt = store.update_task(pt["id"], policy_override=1,
                                        status="claimed" if pt["claimed_by"] else "open", lease_expires=store_lease())
+            elif spent_only(pt):    # no more budget: it stays stopped until a person reopens it
+                store.note(pt["id"], f"{me['name']} gave it no more tokens: {body.reason}")
+                pt = store.update_task(pt["id"], claimed_by=None, claimed_instance=None, lease_expires=None,
+                                       result=f"stopped by {me['name']}: it had used its token budget. Reopen it "
+                                              "to give it another go.")
             else:
                 store.note(pt["id"], f"{me['name']} rejected the change: {body.reason}")
                 pt = store.update_task(pt["id"], status="claimed" if pt["claimed_by"] else "open",
