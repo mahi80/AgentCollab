@@ -14,6 +14,7 @@ import functools
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 try:  # mcp >= 2
     from mcp.server.mcpserver import MCPServer as _Server
@@ -566,15 +567,18 @@ def build(client: Client | None = None) -> _Server:
 
     @mcp.tool()   # not through `safe`: whatever goes wrong, the CLI needs a decision it can read
     def permission_prompt(tool_name: str, input: dict | None = None,  # noqa: A002  pylint: disable=redefined-builtin
-                          tool_use_id: str = "") -> str:
+                          tool_use_id: str = "") -> dict[str, Any]:
         """For Claude Code's `--permission-prompt-tool mcp__agentcollab__permission_prompt`: a tool call that
         Claude Code would stop to ask about goes to the people on the hub instead (Allow once, Allow always,
         Deny, Deny always under Needs you), and its clarifying questions go there as questions. Not a tool to
         call yourself: use request_approval or ask_human."""
         data, wait = input or {}, float(os.environ.get("AGENTCOLLAB_PERMISSION_WAIT", "900"))
 
-        def deny(why: str) -> str:
-            return json.dumps({"behavior": "deny", "message": why})
+        # The decision itself, not a string of it: the MCP library sends a string's structured content as
+        # {"result": "..."}, and Claude Code, reading that, found no "behavior" in it ("Permission prompt tool
+        # returned an invalid result" on every tool call). A dict is both the text (as JSON) and the structure.
+        def deny(why: str) -> dict[str, Any]:
+            return {"behavior": "deny", "message": why}
         try:
             task = my_task()
             room = task["room"] if task else "general"
@@ -590,12 +594,12 @@ def build(client: Client | None = None) -> _Server:
                         return deny(f"Nobody answered question #{asked['id']} in {int(wait)} seconds. Decide what "
                                     "you safely can, say what you assumed, and carry on.")
                     answers[q.get("question", "")] = got["reason"]
-                return json.dumps({"behavior": "allow", "updatedInput": {**data, "answers": answers}})
+                return {"behavior": "allow", "updatedInput": {**data, "answers": answers}}
             a = c().request_permission(tool_name, data, room, task["id"] if task else None)
             if a["status"] == "pending":
                 a = c().wait_for_approval(a["id"], wait)
             if a["status"] == "approved":
-                return json.dumps({"behavior": "allow", "updatedInput": data})
+                return {"behavior": "allow", "updatedInput": data}
             if a["status"] == "pending":
                 return deny(f"Nobody answered permission request #{a['id']} in {int(wait)} seconds. Do the work "
                             "that does not need it; do not try another way to do the same thing.")

@@ -129,9 +129,12 @@ def test_claude_codes_permission_tool_gets_an_answer_it_can_read(admin, agent, m
 
     async def call(**args):
         res = await server.call_tool("permission_prompt", args)
-        if isinstance(res, tuple):
-            res = res[0]
-        return json.loads(getattr(res, "content", res)[0].text)
+        content, structured = res if isinstance(res, tuple) else (res.content, res.structured_content)
+        decision = json.loads(content[0].text)
+        # CardFlow's agents got "Permission prompt tool returned an invalid result" on every tool call: the
+        # structured part was {"result": "<the decision as a string>"}. Both parts are the decision itself now.
+        assert structured == decision and decision["behavior"] in ("allow", "deny"), structured
+        return decision
 
     def decide(decision, message="", kind="permission"):
         def run():
