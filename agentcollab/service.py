@@ -23,6 +23,7 @@ from pathlib import Path
 LABEL = "com.agentcollab.daemon"
 UNIT = "agentcollab-daemon.service"
 LAUNCHER = "AgentCollab daemon.vbs"     # in the Windows Startup folder
+WSL_LAUNCHER = "AgentCollab WSL daemon.vbs"   # its own name: the WSL daemon and the Windows one run side by side
 
 
 def home() -> Path:
@@ -181,7 +182,7 @@ def install(url: str, daemon_args: list[str], token: str | None, dry_run: bool =
             raise SystemExit("cannot find your Windows profile from here: run this in PowerShell on Windows")
         profile, startup = win or (Path("C:/Users/you"), Path("C:/Users/you/AppData/Roaming/Microsoft/Windows/"
                                                                "Start Menu/Programs/Startup"))
-        vbs_path = startup / LAUNCHER
+        vbs_path = startup / (WSL_LAUNCHER if system == "wsl" else LAUNCHER)
         if system == "wsl":
             cmd_path = profile / ".agentcollab" / "wsl-daemon.cmd"
             # without Windows' own folders (/mnt/c/Program Files (x86)/…): their spaces and brackets would break
@@ -220,8 +221,11 @@ def remove(system: str | None = None) -> list[str]:
     else:
         win = _windows_dirs(system)
         if win:
-            (win[1] / LAUNCHER).unlink(missing_ok=True)
-            (win[0] / ".agentcollab" / "wsl-daemon.cmd").unlink(missing_ok=True)
+            if system == "wsl":
+                (win[1] / WSL_LAUNCHER).unlink(missing_ok=True)
+                (win[0] / ".agentcollab" / "wsl-daemon.cmd").unlink(missing_ok=True)
+            else:
+                (win[1] / LAUNCHER).unlink(missing_ok=True)
     return [f"the daemon no longer starts by itself here; the token stays in {token_path()} "
             "(delete it, or revoke the laptop's token in the web UI)"]
 

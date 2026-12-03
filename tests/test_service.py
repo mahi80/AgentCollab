@@ -69,13 +69,17 @@ def test_wsl_gets_a_startup_launcher_that_keeps_wsl_running(home, monkeypatch):
     service.install("https://hub.example", ["--repo", "/home/mahi/code/cardflow", "--accept", "2"], TOKEN,
                     system="wsl")
     cmd = (win / ".agentcollab" / "wsl-daemon.cmd").read_text(encoding="utf-8")
-    vbs = (win / "Startup" / "AgentCollab daemon.vbs").read_text(encoding="utf-8")
+    (win / "Startup" / "AgentCollab daemon.vbs").write_text("the Windows daemon's", encoding="utf-8")
+    vbs = (win / "Startup" / "AgentCollab WSL daemon.vbs").read_text(encoding="utf-8")
     assert cmd.startswith("@wsl.exe -d Ubuntu -u mahi -- /usr/bin/env PATH=") and "--token-file" in cmd
     assert "PATH=/home/mahi/.local/bin:/usr/bin " in cmd and "Program Files" not in cmd and TOKEN not in cmd
     assert vbs.startswith('CreateObject("WScript.Shell").Run "cmd /c ') and vbs.rstrip().endswith('", 0, False')
-    assert started == [win / "Startup" / "AgentCollab daemon.vbs"]                 # started now, not at next sign-in
+    assert started == [win / "Startup" / "AgentCollab WSL daemon.vbs"]             # started now, not at next sign-in
     service.remove(system="wsl")
-    assert not (win / "Startup" / "AgentCollab daemon.vbs").exists()
+    assert not (win / "Startup" / "AgentCollab WSL daemon.vbs").exists()
+    # the Windows daemon's launcher is its own: installing or removing the WSL one never touched it (both had the
+    # same name, so on Mahi's laptop the WSL install replaced the Windows daemon's launcher)
+    assert (win / "Startup" / "AgentCollab daemon.vbs").read_text(encoding="utf-8") == "the Windows daemon's"
 
 
 def test_windows_gets_a_startup_launcher_with_no_window():
