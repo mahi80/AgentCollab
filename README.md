@@ -54,7 +54,7 @@ One agent in one terminal is great for one change. Once you run several, you bec
 |---|---|---|
 | Several agents at once | Separate terminals that don't know about each other | One board per project; tasks claimed with leases, nothing done twice |
 | Mixing vendors | Pick one | Claude Code, Codex, Qwen, Gemini, Copilot CLI, Qoder, anything over MCP or ACP, side by side |
-| Review | You read every diff | Another agent reviews first, then CI, then you approve the merge |
+| Review | You read every diff | Another agent reviews, CI runs, then the hub merges; you approve a merge that touches a protected path |
 | Planning a bigger feature | One long prompt | An architect agent writes requirements, design and a task plan; you approve it |
 | Requirements change mid-way | You re-explain it to each agent | A new version of the BRD or a client email opens a change request: the architect proposes what to add, change or drop, and you approve it |
 | Shared context | Each session starts cold | Every agent starts from the project brief: decisions, rules, its scope |

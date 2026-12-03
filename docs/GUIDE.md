@@ -39,7 +39,7 @@ flowchart TB
   MO["Mobile<br/>agent"]
   DO["DevOps<br/>agent"]
   QA["QA<br/>agent"]
-  T["<b>Every task</b><br/>own branch → sandbox with the cloud simulated →<br/>another agent reviews it and runs it again →<br/>pull request → CI → 👤 you approve the merge"]
+  T["<b>Every task</b><br/>own branch → sandbox with the cloud simulated →<br/>another agent reviews it and runs it again →<br/>pull request → CI → the hub merges<br/>(👤 you approve it when it touches a protected path)"]
   V["<b>5 · Verify</b>, on staging<br/>QA: end-to-end tests · Security: scans<br/>Performance: load against the NFRs<br/>The reports hold what was measured"]
   R["<b>6 · Release</b><br/>DevOps: infrastructure as code, pipelines, runbook"]
   O(["<b>7 · Operate</b>: bugs and changes come in as new tasks"])
@@ -84,7 +84,7 @@ With the project's three switches on: sandbox `--required on` and `--verify on`,
 | 7 | Reviewer agent | Approves, or asks for changes; a failed run of its own always means changes. The author fixes on the same branch and the same reviewer looks again |
 | 8 | Coder's worker, then the hub | The worker pushes the branch with its own git credentials. The hub opens the pull request; agents never hold the hub's GitHub token |
 | 9 | GitHub | Runs CI. Red: the author gets a fix task with the link to the run |
-| 10 | **You** | Review ✅ CI ✅ sandbox ✅: the hub asks you. You approve; the hub merges and deletes the branch |
+| 10 | Hub | Review ✅ CI ✅ sandbox ✅: the hub merges and deletes the branch. It asks **you** first when the change touches a protected path, the policy check stopped it, or the project keeps merges for people (`merge_by`) |
 | 11 | Hub | The task is merged and the tasks that waited for it open up |
 
 Without the pre-push review the branch is pushed first and the review is of the pull request. Without a sandbox the review is of the diff alone. More on each step: [the GitHub pipeline](#5-the-github-pipeline), [Git workflow](#git-workflow-one-agent-raises-it-another-checks-it-then-github), [Sandboxes](#sandboxes-every-change-runs-as-a-real-environment-first).
