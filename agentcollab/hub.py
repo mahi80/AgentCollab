@@ -53,7 +53,7 @@ ENV_RETRY_AFTER = float(os.environ.get("AGENTCOLLAB_ENV_RETRY_AFTER", "1800"))  
 ENV_BLOCK = re.compile(r"attempts timed out|stopped responding|printed nothing|"
                        r"invalid result|not logged in|please run /login|failed to authenticate|oauth|"
                        r"credit balance|rate.?limit|429|could not be reached|connection (?:refused|reset)", re.I)
-ARCHITECT_GRACE = float(os.environ.get("AGENTCOLLAB_ARCHITECT_GRACE", "90"))  # seconds a routine request waits
+ARCHITECT_GRACE = float(os.environ.get("AGENTCOLLAB_ARCHITECT_GRACE", "300"))  # seconds a routine request waits
                                                                                # for the architect to take it up
 
 

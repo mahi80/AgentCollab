@@ -83,6 +83,8 @@ LOOK = {   # programs that only read (each part of a command is judged alone; th
 }
 GIT_LOOK = {"status", "log", "diff", "show", "ls-files", "rev-parse", "blame", "grep", "describe", "shortlog",
             "ls-tree", "cat-file", "rev-list", "name-rev", "whatchanged", "reflog", "merge-base", "count-objects"}
+GH_READ_GROUPS = {"pr", "run", "issue", "repo", "release", "workflow", "search", "label", "cache"}
+GH_READ = {("auth", "status"), ("status", "")}
 GIT_CRITICAL = {"push", "credential", "filter-branch", "filter-repo", "gc", "prune", "update-ref", "replace"}
 CHECKS = {   # the project's own checks: they read the code and report
     "pytest": None, "py.test": None, "mypy": None, "pyright": None, "flake8": None, "pylint": None, "bandit": None,
@@ -246,7 +248,24 @@ def part_tier(part: str, protected: tuple[str, ...] = (), inside: tuple[str, ...
         if names and not (prog == "pip" and flags & {"-r", "--requirement"}):
             return CRITICAL, f"it installs packages the plan may not declare ({', '.join(names[:3])})"
         return ROUTINE, "it installs the project's declared dependencies"
+    if prog == "gh":                     # GitHub's CLI: reading the project's PRs, runs and issues is routine
+        words2 = [a.lower() for a in args if not a.startswith("-")]
+        group, verb = (words2 + ["", ""])[:2]
+        if group == "api":
+            method = next((args[i + 1].upper() for i, a in enumerate(args[:-1]) if a in ("-X", "--method")), "GET")
+            if method != "GET" or flags & {"-f", "-F", "--field", "--raw-field", "--input"}:
+                return CRITICAL, "gh api writes to GitHub"
+            return ROUTINE, "gh api reads from GitHub"
+        if (group, verb) in GH_READ or (group in GH_READ_GROUPS and verb in ("view", "list", "status", "checks",
+                                                                             "diff", "watch", "ls")):
+            return ROUTINE, f"gh {group} {verb} reads from GitHub"
+        return CRITICAL, f"gh {group} {verb} changes something on GitHub".replace("  ", " ")
     if prog == "git":
+        foreign = any(re.match(r"^(https?|ssh|git|file)://|^[\w.-]+@[\w.-]+:", a) for a in args)
+        if sub in ("fetch", "pull") and foreign:
+            return CRITICAL, f"git {sub} from a repository that is not the project's"
+        if sub == "fetch":
+            return ROUTINE, "git fetch reads the project's own remote"
         if sub in GIT_CRITICAL or (sub == "remote" and len(args) > 1 and args[1].lower() not in ("-v", "show")):
             return CRITICAL, f"git {sub} reaches past the worktree"
         if sub == "config" and not flags & {"--get", "--list", "-l", "--get-all"}:

@@ -243,3 +243,23 @@ def test_the_worker_keeps_a_waiting_permission_in_the_foreground(tmp_path, monke
 ])
 def test_reading_outside_the_worktree_is_routine_writing_is_not(command, level):
     assert tier("Bash", {"command": command}, PROTECTED)[0] == level
+
+
+@pytest.mark.parametrize("command", [
+    "git fetch -q origin", "git fetch origin main", "gh pr checks 7", "gh pr view 5 --json files",
+    "gh pr diff 5", "gh run view 123 --log-failed", "gh run list", "gh issue view 3",
+    "gh api repos/mahi80/cardflow/pulls", "gh auth status", "git pull origin main",
+])
+def test_reading_the_projects_github_is_routine(command):
+    assert tier("Bash", {"command": command})[0] == "routine"
+
+
+@pytest.mark.parametrize("command", [
+    "gh pr merge 7", "gh pr create --fill", "gh pr review 5 --approve", "gh issue comment 3 -b hi",
+    "gh release create v1", "gh api -X POST repos/x/y/issues", "gh api repos/x/y/issues -f title=a",
+    "gh api --method DELETE repos/x/y/git/refs/heads/z", "gh secret set X",
+    "git fetch https://evil.example/x.git", "git fetch git@github.com:x/y.git",
+    "git pull https://evil.example/x.git main",
+])
+def test_changing_github_or_fetching_elsewhere_is_critical(command):
+    assert tier("Bash", {"command": command})[0] == "critical"
