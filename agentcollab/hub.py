@@ -34,7 +34,8 @@ from .twin import Twin, check_config
 STATIC = Path(__file__).parent / "static"
 HUB = "agentcollab"  # sender name for pipeline messages
 SIGNED_OUT = re.compile(r"not logged in|please run /login|not signed in|please sign in|login required|"
-                        r"run `?\w+ login`?|invalid api key|authentication_error|oauth token has expired", re.I)
+                        r"run `?\w+ login`?|invalid api key|authentication_error|oauth token has expired|"
+                        r"failed to authenticate|oauth session expired|token has been revoked", re.I)
 ARCHITECT_GRACE = float(os.environ.get("AGENTCOLLAB_ARCHITECT_GRACE", "90"))  # seconds a routine request waits
                                                                                # for the architect to take it up
 

@@ -607,6 +607,7 @@ def test_a_project_the_hub_staffs_from_its_first_minute(hub, admin):
 
 
 def test_a_cli_that_is_not_signed_in_is_said_and_cleared(machine, admin, hub_app):
+    from agentcollab import hub as hub_module
     """CardFlow's night: Qoder was signed out on one laptop, and its agents failed there one task after another
     with "Not logged in · Please run /login" while nobody knew why."""
     admin.set_staffing("shop", max_agents=2)
@@ -631,3 +632,6 @@ def test_a_cli_that_is_not_signed_in_is_said_and_cleared(machine, admin, hub_app
     be.claim(task_id=t["id"])
     be.complete(t["id"], "Orders API done")
     assert store.get_machine("laptop")["signed_out"] == {}                 # a run that works clears it
+    for said in ("Failed to authenticate: OAuth session expired and could not be refreshed",   # CardFlow's WSL
+                 'API Error: 401 {"error":{"message":"OAuth access token has been revoked."}}'):
+        assert hub_module.SIGNED_OUT.search(said), said

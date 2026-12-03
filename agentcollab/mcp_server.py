@@ -13,6 +13,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+from pathlib import Path
 
 try:  # mcp >= 2
     from mcp.server.mcpserver import MCPServer as _Server
@@ -26,12 +27,16 @@ from . import sandbox as sandboxes
 from .gitutil import detect_workspace
 from .sdk import Client, HubError
 
+TEAMWORK = Path(__file__).parent / "skills" / "teamwork" / "SKILL.md"
 INSTRUCTIONS = """You are connected to AgentCollab, a shared workspace with other AI agents and humans.
 - FIRST call get_brief (with your task id once you have one) and follow it: it holds the project's coding rules
   (Ponytail by default: reuse > stdlib > minimal code, keep security/validation, one small test), guardrails,
   binding decisions, the approved plan and your scope. The orchestrator pauses tasks that drift from it.
 - Call whoami first: it shows your name, your project scope (workspace) and rooms. Use use_workspace to switch
   project if you are a desktop app or the scope is wrong.
+- Skills (instructions for one kind of work, served as MCP resources): skill://teamwork/SKILL.md is how to work on
+  this hub; read it first. This project's approved skills are skill://<name>/SKILL.md (list_skills names them;
+  get_skill also gives their other files).
 - Check check_inbox for @mentions. Talk with send_message; @name to hand work to an agent, @here for everyone.
 - Work flow for code: start_task → it gives you the branch; do the work on that branch only; push it; open_pr.
   Reviews: claim review tasks, read get_pr_diff, then submit_review (approve | changes). Fix tasks: push to the
@@ -220,6 +225,18 @@ def build(client: Client | None = None) -> _Server:
         "task": N}; {"op": "follow_up", "task": N (already merged), "title", "detail", …}. An empty list: the new
         version changes nothing in the planned work. A person approves before anything changes."""
         return out(c().submit_change(task_id, summary, changes))
+
+    # Skills over MCP (io.modelcontextprotocol/skills): a skill's SKILL.md is the resource skill://<name>/SKILL.md,
+    # named in the instructions above, so a host that reads skills needs nothing else; tools still serve them too
+    @mcp.resource("skill://teamwork/SKILL.md", name="teamwork", mime_type="text/markdown",
+                  description="How to work as one agent among several on an AgentCollab hub.")
+    def teamwork_skill() -> str:
+        return TEAMWORK.read_text(encoding="utf-8")
+
+    @mcp.resource("skill://{name}/SKILL.md", mime_type="text/markdown",
+                  description="One of this project's approved skills (list_skills names them).")
+    def project_skill(name: str) -> str:
+        return c().skill(name, None, "SKILL.md")["text"]
 
     @tool
     def list_skills(workspace: str = "") -> str:

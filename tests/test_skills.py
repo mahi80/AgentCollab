@@ -5,6 +5,7 @@ ones, an agent loads one by name, a worker lays them out in each task's worktree
 import asyncio
 import functools
 import json
+import pathlib
 import subprocess
 import sys
 
@@ -347,7 +348,16 @@ def test_skills_as_mcp_tools_and_in_the_web_ui(admin, agent, hub):
                     "- references/errors.md")                                         # the SKILL.md, not the lot
         assert (await call("get_skill", name="api-review", file="references/errors.md")) == "Use problem+json.\n"
         assert "error: 404" in await call("get_skill", name="nope")
+        # Skills over MCP: the same skills as resources, skill://<name>/SKILL.md, named in the instructions
+        assert "skill://teamwork/SKILL.md" in server.instructions
+        teamwork = await server.read_resource("skill://teamwork/SKILL.md")
+        text = getattr(list(teamwork)[0], "content", None) or getattr(list(teamwork)[0], "text", "")
+        assert text.startswith("---\nname: teamwork\n")
+        mine = await server.read_resource("skill://api-review/SKILL.md")
+        assert (getattr(list(mine)[0], "content", None) or getattr(list(mine)[0], "text", "")) == SKILL
     asyncio.run(tools())
+
+
 
     c = httpx.Client(base_url=hub, follow_redirects=False)
     assert c.post("/ui/login", data={"token": ADMIN}).status_code == 303
@@ -361,3 +371,10 @@ def test_skills_as_mcp_tools_and_in_the_web_ui(admin, agent, hub):
     assert "front matter" in r.text
     docs = c.get("/ui/panel/docs?room=shop").text
     assert "🧩 api-review" in docs and '<span class="pill">skill</span>' in docs
+
+
+def test_the_teamwork_skill_is_one_file_for_the_plugin_and_the_mcp_server():
+    """The Claude Code plugin ships it, and the MCP server serves it as skill://teamwork/SKILL.md: one text."""
+    root = pathlib.Path(__file__).parent.parent
+    assert (root / "plugins/agentcollab/skills/teamwork/SKILL.md").read_bytes() == (
+        root / "agentcollab/skills/teamwork/SKILL.md").read_bytes()
