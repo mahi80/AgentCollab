@@ -1145,13 +1145,24 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         ws = store.get_workspace(workspace) if workspace else None
         pol = merged_policy(ws["policy"] if ws else None)
         parts = [f"# Project brief: {workspace or 'cross-project'}" + (f" ({ws['repo']})" if ws else "")]
+        from .policy import _match
+        # a task whose scope names a protected file (CI gates in .github/workflows/ci.yml, say) is there to change
+        # it: it may, and the pull request waits for a person, as the orchestrator pauses it at the PR
+        scope = list((task or {}).get("paths") or [])
+        if task and task.get("parent_id") and task.get("kind") in ("fix", "review"):     # the fix of a PR: its scope
+            scope += (store.get_task(task["parent_id"]) or {}).get("paths") or []
+        granted = sorted({x for x in scope if _match(x, pol["protected_paths"])})
         parts.append("## Guardrails (enforced by the orchestrator; violations pause your task)\n"
                      f"- Max {pol['max_diff_lines']} changed lines / {pol['max_files']} files per task; "
                      "split bigger work.\n"
-                     f"- Never touch: {', '.join(pol['protected_paths'])}.\n"
-                     f"- New dependencies ({', '.join(pol['dependency_files'][:4])}…) need a stated reason.\n"
+                     f"- Never touch: {', '.join(pol['protected_paths'])}"
+                     + (f", except what your task is for: {', '.join(granted)}. Change that as the task asks; a "
+                        "person approves the pull request before it merges (it pauses at the PR, which is "
+                        "expected, not a failure).\n" if granted else ".\n")
+                     + f"- New dependencies ({', '.join(pol['dependency_files'][:4])}…) need a stated reason.\n"
                      f"- Token budget per task: {pol['max_tokens_per_task']:,}.\n"
-                     "- No secrets in code. Work only on your task's branch. Never merge; never edit CI config.")
+                     "- No secrets in code. Work only on your task's branch. Never merge"
+                     + ("." if granted else "; never edit CI config."))
         parts.append("## Code quality" + QUALITY_RULES)
         box = (ws["sandbox"] if ws else None) or {}
         if box:

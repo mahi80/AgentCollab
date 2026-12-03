@@ -264,6 +264,12 @@ def test_brief_is_the_shared_state(admin, agent):
     for needle in ("Max 300 changed lines", "Use PostgreSQL", "#1 Parser — qwen", "only change: src/export/*",
                    "Code quality"):
         assert needle in b, needle
+    assert "never edit CI config" in b and "except what your task is for" not in b
+    # CardFlow's #76/#95: a task about the CI gates was told "never edit CI config", so its agent changed nothing
+    t3 = admin.create_task("app", "CI quality gates", paths=[".github/workflows/ci.yml", "pyproject.toml"])
+    b = admin.brief(task_id=t3["id"])
+    assert "except what your task is for: .github/workflows/ci.yml" in b and "never edit CI config" not in b
+    assert "a person approves the pull request before it merges" in b
 
 
 def test_supervisor_corrects_or_pauses_drift(admin, agent):
