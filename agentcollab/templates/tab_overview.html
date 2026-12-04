@@ -26,12 +26,14 @@
     hx-post="/ui/project/{{ ws|urlencode }}/safe?by={{ by }}&amp;room={{ room|urlencode }}" hx-target="#panel" hx-swap="outerHTML"
     aria-pressed="{{ 'true' if safe_by == by else 'false' }}" class="{{ 'on' if safe_by == by else '' }}">{{ word }}</button>{% endfor %}</span>
   <span class="sub">{% if safe_by == 'laptop' %}by the hub's rules, at once, and reported to the hub's record{% else %}each one is asked of the hub{% endif %}</span></p>
-  <p><b>Critical</b> ones (network, pushes, new packages, secrets, protected paths, any change outside the
-  agent's own task folder) always come to a person. <b>Routine</b> ones, which the rules cannot fully read
-  (a script, code written into the command, reading outside the project), are answered by
+  <p><b>What reaches past the project</b> (network, pushes, GitHub, secrets, protected paths, the machine, a
+  deletion or a change outside the project) always comes to a person. The rest, <b>routine</b> requests the rules
+  cannot fully read (a script, code written into the command) and <b>changes elsewhere inside the project</b>
+  (its main folder, another task's folder, a package the plan did not name), are answered by
   <span class="seg" role="group" aria-label="Who answers routine requests">{% for by, word in [('architect', 'the architect'), ('people', 'people')] %}<button
     hx-post="/ui/project/{{ ws|urlencode }}/routine?by={{ by }}&amp;room={{ room|urlencode }}" hx-target="#panel" hx-swap="outerHTML"
-    aria-pressed="{{ 'true' if routine_by == by else 'false' }}" class="{{ 'on' if routine_by == by else '' }}">{{ word }}</button>{% endfor %}</span></p>
+    aria-pressed="{{ 'true' if routine_by == by else 'false' }}" class="{{ 'on' if routine_by == by else '' }}">{{ word }}</button>{% endfor %}</span>
+  <span class="sub">{% if routine_by == 'architect' %}What the architect asks itself, a reviewer of the project answers. A token budget or a size the architect decides once per task. You are called only when no agent answers within 5 minutes.{% else %}Every request that is not safe comes to people.{% endif %}</span></p>
   <p><b>Programs the rules cannot read</b> (a script, <code>python -c</code>, a tool they do not know), started in
   the agent's own task folder with nothing on the line that reaches outside it:
   <span class="seg" role="group" aria-label="Programs the rules cannot read">{% for by, word in [('ask', 'ask as routine'), ('agents', 'run without asking')] %}<button

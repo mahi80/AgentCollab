@@ -325,7 +325,7 @@ def test_the_hub_allows_work_in_the_agents_own_folder_at_once(admin, agent):
     # a routine request says why it is routine: the architect reads that, not "it changes only its own worktree"
     run = be.request_permission("Bash", {"command": "python scripts/x.py"}, task_id=t["id"], cwd=folder, own=True)
     assert run["tier"] == "routine" and run["detail"].startswith("routine: python is not a known read-only command")
-    brief = next(x for x in admin.tasks(room="shop") if x["kind"] == "permission")["detail"]
+    brief = [x for x in admin.tasks(room="shop") if x["kind"] == "permission"][-1]["detail"]
     assert "they cannot read everything it does" in brief and "a change inside the agent's own worktree" not in brief
 
 

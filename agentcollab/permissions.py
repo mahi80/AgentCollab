@@ -812,6 +812,22 @@ def _move(line: _Line, prog: str, target: str | None) -> tuple[str, str]:
     return SAFE, "reading only"
 
 
+# Critical requests a project's architect may answer, where the project lets it answer routine ones: the change
+# stays inside the project (its main folder, another task's folder, its scratch files), or it is a package the plan
+# did not name. Every other critical request is a person's: a secret, a protected path, the network, GitHub, the
+# machine, a deletion or a change outside the project. A reason not listed here is a person's.
+IN_PROJECT = "it changes files of the project outside its own task folder"
+GUARDED = re.compile(r"it changes files in the project's main folder or another task's, not in its own task folder"
+                     r"|" + re.escape(IN_PROJECT) + r"|it edits a file of the project outside its own task folder"
+                     r"|git worktree changes other folders of the project"
+                     r"|it installs packages the plan may not declare \(.*\)")
+
+
+def for_a_person(level: str, why: str) -> bool:
+    """Whether a request is one only a person answers: a critical one the architect may not."""
+    return level == CRITICAL and not GUARDED.fullmatch(why)
+
+
 def _elsewhere(spot: Spot) -> tuple[str, str]:
     where = "the project's main folder or another task's" if spot[0] == PROJECT else "a folder outside the project"
     return CRITICAL, f"it changes files in {where}, not in its own task folder"
@@ -824,8 +840,11 @@ def _change(line: _Line, places: list[tuple[str, int, int]], what: str, legacy: 
     kinds = {k for k, _, _ in places}
     up = min([low for k, low, _ in places if k == "rel"] or [0])
     spot = line.chain
-    if kinds & {"out", "project", "scratch", "log"} or ("rel" in kinds and spot[0] != AWAY and spot[1] + up < 0):
+    escapes = "rel" in kinds and spot[0] != AWAY and spot[1] + up < 0
+    if kinds & {"out", "scratch", "log"} or escapes:
         return CRITICAL, "it works outside the worktree"
+    if "project" in kinds:
+        return CRITICAL, IN_PROJECT
     if "rel" in kinds and spot[0] in (AWAY, PROJECT):
         return _elsewhere(spot)
     if "blind" in kinds:
@@ -1225,6 +1244,8 @@ def tier(tool: str, data: dict, protected: tuple[str, ...] = (), inside: tuple[s
             mine = kind == "own" or (kind == "rel" and lowest >= 0 and g.own is True)
             if mine and not SECRETS.search(path) and not re.search(r"(^|[\\/])\.git([\\/]|$)", path):
                 return SAFE, "it edits a file in its own task folder"
+            if kind == "project" and not SECRETS.search(path) and not re.search(r"(^|[\\/])\.git([\\/]|$)", path):
+                return CRITICAL, "it edits a file of the project outside its own task folder"
             return CRITICAL, "it edits outside the agent's worktree"
         if tool in ("Read", "Grep", "Glob", "LS"):
             if SECRETS.search(path) or SECRETS.search(str(data.get("pattern") or "") if tool == "Glob" else ""):

@@ -1,0 +1,166 @@
+"""People are asked what is theirs to decide. The project's own agents answer the rest.
+
+On CardFlow, 97 of the last 201 approvals came to its admin, and one or two of them were a business decision: 48
+were routine requests the architect was too busy for or had asked itself, 35 were "critical" for being outside a
+task folder, six were token budgets."""
+
+import pytest
+
+from agentcollab import permissions as P
+
+from .test_ui_home import signed_in
+
+HX = {"HX-Request": "true"}
+CODE = "/c/code"
+MAIN = f"{CODE}/shop"
+
+
+def _project(admin, agent, reviewer=True):
+    admin.create_workspace("shop", "mahi80/shop")
+    arch = agent("shop-architect", "claude-code", ["plan", "orchestrate"], workspaces=["shop"])
+    be = agent("shop-backend", "claude-code", ["code"], workspaces=["shop"])
+    rev = agent("shop-reviewer", "qoder-cli", ["review"], workspaces=["shop"]) if reviewer else None
+    t = admin.create_task("shop", "Add CSV export", requires=["code"])
+    t = be.claim(task_id=t["id"])
+    folder = f"{CODE}/.shop-worktrees/" + t["branch"].replace("/", "__")
+    return arch, be, rev, t, folder
+
+
+def _tasks(admin):
+    return [x for x in admin.tasks(room="shop") if x["kind"] == "permission"]
+
+
+def _mine(hub):
+    """How many things the Overview says wait for the signed-in person."""
+    import re
+    page = re.sub(r"<[^>]+>", " ", signed_in(hub).get("/ui/panel/overview?room=shop", headers=HX).text)
+    return int(re.search(r"Waiting for you\s*(\d+)", page).group(1))
+
+
+@pytest.mark.parametrize("why, persons", [
+    ("it changes files of the project outside its own task folder", False),
+    ("it changes files in the project's main folder or another task's, not in its own task folder", False),
+    ("it edits a file of the project outside its own task folder", False),
+    ("git worktree changes other folders of the project", False),
+    ("it installs packages the plan may not declare (requests)", False),
+    ("it works outside the worktree", True), ("it deletes outside the worktree", True),
+    ("it reads secrets or environment variables", True), ("it changes a protected path", True),
+    ("curl reaches the network", True), ("git push reaches past the worktree", True),
+    ("gh release create changes something on GitHub", True), ("apt changes the machine, not the project", True),
+    ("it changes files in a folder outside the project, not in its own task folder", True),
+    ("a reason nobody has written yet", True),
+])
+def test_only_what_stays_inside_the_project_is_an_agents_to_answer(why, persons):
+    assert P.for_a_person(P.CRITICAL, why) is persons
+    assert not P.for_a_person(P.ROUTINE, why)
+
+
+def test_a_change_elsewhere_in_the_project_goes_to_the_architect_and_calls_nobody(admin, agent, hub):
+    arch, be, _, t, folder = _project(admin, agent)
+    a = be.request_permission("Bash", {"command": f"sed -i 's/a/b/' {MAIN}/src/x.py"}, task_id=t["id"],
+                              cwd=folder, own=True, resets=True)
+    assert a["status"] == "pending" and a["tier"] == "critical" and a["detail"].startswith("guarded: ")
+    job = _tasks(admin)
+    assert len(job) == 1 and job[0]["requires"] == ["plan"] and "NOT in the agent's own task folder" in job[0]["detail"]
+    said = [m["text"] for m in admin.messages("shop") if f"Permission #{a['id']}" in m["text"]]
+    assert said and "@here" not in said[0] and "The project's architect answers it" in said[0]
+    assert _mine(hub) == 0
+    arch.claim(task_id=job[0]["id"])
+    got = arch.architect_permission(a["id"], True, "the export needs that constant in the shared module")
+    assert got["status"] == "approved" and got["decided_by"] == "shop-architect"
+
+
+@pytest.mark.parametrize("command", ["curl https://example.com/x", "cat .env", "git push origin main",
+                                     "rm -rf /c/code/shop/build", "sed -i s/a/b/ ~/.bashrc"])
+def test_what_reaches_past_the_project_is_a_persons_and_no_agent_may_answer_it(admin, agent, command):
+    arch, be, _, t, folder = _project(admin, agent)
+    a = be.request_permission("Bash", {"command": command}, task_id=t["id"], cwd=folder, own=True, resets=True)
+    assert a["status"] == "pending" and a["detail"].startswith("⚠️ critical: ") and not _tasks(admin)
+    assert any(f"Permission #{a['id']} @here" in m["text"] for m in admin.messages("shop"))
+    with pytest.raises(Exception, match="403"):
+        arch.architect_permission(a["id"], True, "looks fine")
+
+
+def test_what_the_architect_asks_a_reviewer_answers(admin, agent):
+    arch, be, rev, t, folder = _project(admin, agent)
+    plan = admin.create_task("shop", "Review the design", requires=["plan"])
+    arch.claim(task_id=plan["id"])
+    a = arch.request_permission("Bash", {"command": "python scripts/check_design.py"}, task_id=plan["id"])
+    job = _tasks(admin)
+    assert a["tier"] == "routine" and len(job) == 1 and job[0]["requires"] == ["review"]
+    assert not any("@here" in m["text"] for m in admin.messages("shop") if f"#{a['id']}" in m["text"])
+    with pytest.raises(Exception, match="403"):
+        arch.architect_permission(a["id"], True, "fine by me")           # not its own
+    with pytest.raises(Exception, match="403"):
+        be.architect_permission(a["id"], True, "fine by me")             # not a coder's either
+    rev.claim(task_id=job[0]["id"])
+    assert rev.architect_permission(a["id"], True, "it only reads docs/")["decided_by"] == "shop-reviewer"
+    # a reviewer answers the architect's requests only: another agent's are the architect's
+    b = be.request_permission("Bash", {"command": "python scripts/x.py"}, task_id=t["id"], cwd=folder, own=True)
+    with pytest.raises(Exception, match="403"):
+        rev.architect_permission(b["id"], True, "fine")
+
+
+def test_with_no_reviewer_the_architects_request_is_a_persons(admin, agent):
+    arch, *_ = _project(admin, agent, reviewer=False)
+    plan = admin.create_task("shop", "Review the design", requires=["plan"])
+    arch.claim(task_id=plan["id"])
+    a = arch.request_permission("Bash", {"command": "python scripts/check_design.py"}, task_id=plan["id"])
+    assert not _tasks(admin) and any(f"Permission #{a['id']} @here" in m["text"] for m in admin.messages("shop"))
+
+
+def test_a_request_no_agent_answers_comes_to_people_once(admin, agent, hub, hub_app):
+    arch, be, _, t, folder = _project(admin, agent)
+    a = be.request_permission("Bash", {"command": "python scripts/x.py"}, task_id=t["id"], cwd=folder, own=True)
+    admin.run_recovery()
+    assert _mine(hub) == 0                                   # the architect has it: nobody else is called
+    hub_app.state.agent_answer_wait = 0                      # ...and the architect is away
+    admin.run_recovery()
+    admin.run_recovery()
+    said = [m["text"] for m in admin.messages("shop") if "so a person answers it" in m["text"]]
+    assert len(said) == 1 and f"#{a['id']} @here: no agent answered it" in said[0]
+    assert _mine(hub) == 1
+    assert admin.decide_permission(a["id"], "allow_once")["status"] == "approved"
+
+
+def test_where_people_answer_routine_requests_they_answer_the_guarded_ones_too(admin, agent):
+    arch, be, _, t, folder = _project(admin, agent)
+    admin.workspace_settings("shop", routine_by="people")
+    a = be.request_permission("Bash", {"command": f"sed -i 's/a/b/' {MAIN}/src/x.py"}, task_id=t["id"],
+                              cwd=folder, own=True, resets=True)
+    assert not _tasks(admin) and any(f"Permission #{a['id']} @here" in m["text"] for m in admin.messages("shop"))
+
+
+def test_a_token_budget_is_the_architects_once_and_then_a_persons(admin, agent, hub):
+    admin.create_workspace("shop", "mahi80/shop", policy={"max_tokens_per_task": 1000})
+    arch = agent("shop-architect", "claude-code", ["plan", "orchestrate"], workspaces=["shop"])
+    be = agent("shop-backend", "claude-code", ["code"], workspaces=["shop"])
+    t = admin.create_task("shop", "Add CSV export", requires=["code"])
+    be.claim(task_id=t["id"])
+    be.record_run(t["id"], "work", 900, 200, 5, 0)           # 1100 > 1000: paused
+    a = [x for x in admin.approvals("pending") if x["kind"] == "policy"][0]
+    assert admin.task(t["id"])["status"] == "blocked" and a["detail"].startswith("for the architect: ")
+    job = _tasks(admin)
+    assert len(job) == 1 and "token_budget: allow gives it one more budget" in job[0]["detail"]
+    assert _mine(hub) == 0                                   # it does not wait for a person
+    with pytest.raises(Exception, match="403"):
+        be.architect_permission(a["id"], True, "I need more")            # not the agent that used them up
+    arch.claim(task_id=job[0]["id"])
+    arch.architect_permission(a["id"], True, "on track: two of three files are done")
+    assert admin.task(t["id"])["status"] == "claimed" and not admin.approvals("pending")
+    assert admin.task(job[0]["id"])["status"] == "done"
+    be.record_run(t["id"], "work", 900, 200, 5, 0)           # the second budget is used up too
+    again = [x for x in admin.approvals("pending") if x["kind"] == "policy"][0]
+    assert not again["detail"].startswith("for the architect: ") and len(_tasks(admin)) == 1    # a person's now
+    with pytest.raises(Exception, match="403"):
+        arch.architect_permission(again["id"], True, "once more")
+
+
+def test_a_secret_is_never_the_architects(admin, agent):
+    arch, be, _, t, _ = _project(admin, agent)
+    leak = 'diff --git a/src/app.py b/src/app.py\n+++ b/src/app.py\n+password = "hunter2hunter2"\n'
+    be.heartbeat(t["id"], diff=leak)
+    a = [x for x in admin.approvals("pending") if x["kind"] == "policy"][0]
+    assert not a["detail"].startswith("for the architect: ") and not _tasks(admin)
+    with pytest.raises(Exception, match="403"):
+        arch.architect_permission(a["id"], True, "it is only a default")

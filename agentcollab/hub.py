@@ -790,6 +790,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             try:
                 await recover_once()
                 await tend_projects()
+                await hand_to_people()
                 if loop.time() - last_reconcile > reconcile_interval:
                     last_reconcile = loop.time()
                     await asyncio.to_thread(lambda: None)
@@ -821,6 +822,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     app.add_middleware(Gate, max_body=body_mb * 1024 * 1024, counts=counts)
     app.state.failures, app.state.counts = failures, counts
     app.state.store = store
+    app.state.agent_answer_wait = 300.0  # a request an agent should answer goes to people after this long
     app.state.stall_after = 1200.0      # an approved pull request still open after this long is said to be stuck
     app.state.merge_retry = reconcile_interval      # a merge that was refused is tried again after this, doubling
     app.state.staffing = staffing
@@ -1447,11 +1449,32 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await log(HUB, "policy.violation", f"task:{t['id']}", {"where": where, "violations": violations})
         if blocking and t["status"] == "claimed":
             t = store.update_task(t["id"], status="blocked", lease_expires=None)
-            a = store.request_approval(t["room"], HUB, f"Policy block on task #{t['id']}: {t['title']}", lines,
-                                       kind="policy", task_id=t["id"])
+            # a budget or a size is the architect's to judge: is the work on track and needs the room, or is it
+            # looping? Once for a task's tokens; the second time, and every other finding (a secret, a protected
+            # path, agent configuration, a licence, a failing sandbox), is a person's
+            ws = store.get_workspace(t["workspace"]) if t["workspace"] else None
+            own = all(v["rule"] in ("token_budget", "over_budget") for v in blocking)
+            again = any(v["rule"] == "token_budget" for v in blocking) and (t.get("tokens_base") or 0) > 0
+            approver = (answers_for({"name": t["claimed_by"] or ""}, ws)
+                        if own and not again and ws and ws.get("routine_by", "architect") == "architect" else None)
+            head = "for the architect: a budget or a size, which the project's own agents judge\n" if approver else ""
+            a = store.request_approval(t["room"], HUB, f"Policy block on task #{t['id']}: {t['title']}",
+                                       head + lines, kind="policy", task_id=t["id"])
             await events.emit("approval", a)
             how = ("approve to give it one more budget, reject to leave it stopped. The attempt it is in may still "
                    "finish." if spent_only(t) else "a human can override, or reject to send it back.")
+            if approver:
+                how = f"the project's {approver[1]} decides it (a person may too)."
+                await task_changed(store.create_task(
+                    t["room"], f"Permission #{a['id']}: policy pause on task #{t['id']}",
+                    f"permission: {a['id']}\nThe hub paused task #{t['id']} ({t['title']}), held by "
+                    f"{t['claimed_by']}:\n{lines}\n\nYou decide instead of a person. token_budget: allow gives it "
+                    "one more budget of the same size (once: the next time a person decides), deny leaves it "
+                    "stopped. over_budget: allow accepts the size, deny sends it back to be cut down. Allow when "
+                    "the work is on track for the task as planned and needs the room. Deny when it repeats "
+                    "itself, or has grown past what the task asked for.\n\n"
+                    f"The task:\n{(t['detail'] or '')[:2000]}", "hub", kind="permission",
+                    requires=[approver[0]], workspace=ws["name"], parent_id=t["id"]))
             await say(t["room"], f"🛑 Orchestrator paused task #{t['id']} ({where}) @{t['claimed_by']} {sup}\n{lines}"
                                  f"\nApproval #{a['id']}: {how}")
         else:
@@ -3969,6 +3992,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     async def recovery_run(me: dict = Depends(lead)):
         changed = await recover_once()
         synced = await reconcile_github()
+        await hand_to_people()
         await log(me["name"], "recovery.run", "", {"requeued": len(changed), "synced": synced})
         return {"requeued": [t["id"] for t in changed], "github_synced": synced}
 
@@ -4234,6 +4258,55 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                             "/api paths (docs/GUIDE.md, \"When the hub's host answers instead of the hub\").")
         return {"allowed": sum(x.n for x in body.allowed), "blocked": turned_away}
 
+    def answers_for(asker: dict, ws: dict) -> tuple[str, str] | None:
+        """Which agent of the project answers this agent's requests: (the capability its task asks for, what to
+        call it). The architect; for what the architect asks itself, a reviewer of the project, since nobody
+        answers their own request. None when the project has no such agent: a person answers then."""
+        caps = (store.get_agent(asker["name"]) or {}).get("capabilities") or []
+        need, word = ("review", "reviewer") if "plan" in caps else ("plan", "architect")
+        for other in store.list_agents():
+            if other["name"] != asker["name"] and need in (other.get("capabilities") or []) \
+                    and other.get("kind") != "human" \
+                    and (not other.get("workspaces") or ws["name"] in other["workspaces"]):
+                return need, word
+        return None
+
+    def with_an_agent() -> set[int]:
+        """The requests an agent of their project is answering right now: they do not wait for a person. One
+        that no agent answered in time is handed to people (`hand_to_people`) and is no longer among them."""
+        out = set()
+        for t in store.list_tasks():
+            if t["kind"] == "permission" and t["status"] in ("open", "claimed"):
+                m = re.match(r"Permission #(\d+):", t["title"])
+                if m and not store.recall(HUB, f"to-people:{m.group(1)}"):
+                    out.add(int(m.group(1)))
+        return out
+    app.state.with_an_agent = with_an_agent
+
+    async def hand_to_people() -> int:
+        """A request no agent answered within `agent_answer_wait` is put in front of people, once: the agent
+        that should have answered is away, busy, or could not decide. Until then nobody was called for it."""
+        n = 0
+        for a in store.list_approvals("pending"):
+            if a["kind"] not in ("permission", "policy") or store.recall(HUB, f"to-people:{a['id']}"):
+                continue
+            if not (a["detail"] or "").startswith(("routine: ", "guarded: ", "for the architect: ")):
+                continue
+            waited = time.time() - a["created_at"]
+            held = a["id"] in with_an_agent()
+            if waited < (app.state.agent_answer_wait if held else 20):
+                continue
+            if not held and not any(t["kind"] == "permission" and t["title"].startswith(f"Permission #{a['id']}:")
+                                    for t in store.list_tasks()):
+                continue        # it was a person's from the start, and they were called then
+            store.remember(HUB, f"to-people:{a['id']}", "1")
+            why = (f"no agent answered it in {int(app.state.agent_answer_wait // 60)} minutes" if held
+                   else "the agent asked could not decide it")
+            await say(a["room"], f"🔐 #{a['id']} @here: {why}, so a person answers it: {a['action'][:140]}")
+            await events.emit("approval", a)
+            n += 1
+        return n
+
     @app.post("/api/permissions")
     async def ask_permission(body: PermissionIn, me: dict = Depends(principal),
                              x_cwd: str | None = Header(default=None)):
@@ -4261,28 +4334,35 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                     "decided_by": rule["created_by"],
                     "reason": f"standing answer #{rule['id']}: {rule['behavior']} {rule['pattern'] or body.tool}"}
         crit = level == permissions.CRITICAL
-        # the first line is for a person: why it came to somebody ("routine: " also marks what an architect may answer)
-        head = f"⚠️ critical: {why}" if crit else f"routine: {why}"
+        # a person's: a critical request no agent may answer (a secret, a protected path, the network, GitHub, the
+        # machine, anything outside the project). The rest an agent of the project answers, where the project
+        # lets its architect answer: routine ones, and critical ones that stay inside the project ("guarded")
+        persons = permissions.for_a_person(level, why)
+        by_agents = bool(ws) and ws.get("routine_by", "architect") == "architect" and not persons
+        approver = answers_for(me, ws) if by_agents else None
+        # the first line says whose it is ("routine: " and "guarded: " mark what an agent may answer)
+        head = f"⚠️ critical: {why}" if persons else f"guarded: {why}" if crit else f"routine: {why}"
         a = store.request_approval(room, me["name"], line, f"{head}\n\n"
                                    + permissions.detail(body.input), kind="permission", task_id=body.task_id,
                                    ref=body.tool, options=permissions.scopes(body.input, ground=g, tool=body.tool))
-        await log(me["name"], "permission.asked", f"approval:{a['id']}", {"what": line[:200], "tier": level})
+        await log(me["name"], "permission.asked", f"approval:{a['id']}", {"what": line[:200], "tier": level,
+                                                                          "for": approver or "people"})
         await events.emit("approval", a)
-        await say(room, f"🔐 Permission #{a['id']} @here: {me['name']} wants to "
-                       + (line.split(": ", 1)[1] if permissions.command_of(body.input) else f"use {line}")
-                       + (f" (⚠️ {why})" if crit else ""),
-                  sender=me["name"])
-        asker_plans = "plan" in ((store.get_agent(me["name"]) or {}).get("capabilities") or [])
-        if level == permissions.ROUTINE and asker_plans:
-            # the architect asked it itself: it cannot answer its own request, and while it waits it answers
-            # nobody else's either, so a person answers this one at once
-            await say(room, f"🔐 Permission #{a['id']} @here: the architect asked this itself, so a person "
-                            f"answers it: {line[:120]}")
-        elif level == permissions.ROUTINE and ws and ws.get("routine_by", "architect") == "architect":
-            # the project's architect answers it; a person still may, and whoever answers first decides
+        wants = line.split(": ", 1)[1] if permissions.command_of(body.input) else f"use {line}"
+        if approver:
+            # an agent answers it; people are not called for it, and hear of it only if no agent answers
+            await say(room, f"🔐 Permission #{a['id']}: {me['name']} wants to {wants}"
+                            + (f" (⚠️ {why})" if crit else "") + f". The project's {approver[1]} answers it.",
+                      sender=me["name"])
             await task_changed(store.create_task(
-                room, f"Permission #{a['id']}: {line[:90]}", architect_brief(a, task, why), "hub", kind="permission",
-                requires=["plan"], workspace=ws["name"], parent_id=task["id"] if task else None))
+                room, f"Permission #{a['id']}: {line[:90]}", architect_brief(a, task, why, crit), "hub",
+                kind="permission", requires=[approver[0]], workspace=ws["name"],
+                parent_id=task["id"] if task else None))
+        else:
+            none = (" No other agent of the project can answer what its architect asks, so a person does."
+                    if by_agents else "")
+            await say(room, f"🔐 Permission #{a['id']} @here: {me['name']} wants to {wants}"
+                            + (f" (⚠️ {why})" if crit else "") + none, sender=me["name"])
         return {**a, "tier": level}
 
     def permissions_again(room: str | None = None, limit: int = 200) -> dict:
@@ -4338,10 +4418,18 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             raise HTTPException(403, "name a room of yours, or ask a lead or an admin for all of them")
         return permissions_again(room)
 
-    def architect_brief(a: dict, task: dict | None, why: str) -> str:
-        """What the architect reads to answer a routine request: the request, why it is routine, and the work."""
+    def architect_brief(a: dict, task: dict | None, why: str, guarded: bool = False) -> str:
+        """What the architect reads to answer a request: the request, why it came to it, and the work."""
         work = (f"The agent is working on task #{task['id']}: {task['title']}\n{(task['detail'] or '')[:2500]}\n"
                 if task else "The agent named no task.\n")
+        if guarded:
+            return (f"permission: {a['id']}\n{a['requester']} asks to run:\n{a['action']}\n\n{a['detail'][:4000]}\n\n"
+                    f"The hub's rules stopped it: {why}. It stays inside the project (no secret, no protected "
+                    "path, no network, nothing on GitHub or the machine: those go to a person), but it is NOT in "
+                    "the agent's own task folder, where its work belongs. Allow it only if you can read exactly "
+                    "what it changes, the task needs that change there, and it does not undo another agent's "
+                    "work or add something the design does not call for. If in doubt, deny it and say what the "
+                    f"agent should do in its own folder instead.\n\n{work}")
         return (f"permission: {a['id']}\n{a['requester']} asks to run:\n{a['action']}\n\n{a['detail'][:4000]}\n\n"
                 f"The hub's rules judged it routine: {why}. They found nothing critical in it (no push, no network "
                 "program, no secret, no protected path, no change they can see outside the agent's own task "
@@ -4352,18 +4440,35 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     async def architect_decides(aid: int, body: ArchitectDecisionIn, me: dict = Depends(principal)):
         """A project's architect answers a routine permission request of that project (never a critical one)."""
         a = store.get_approval(aid)
-        if not a or a["kind"] != "permission":
+        if not a or a["kind"] not in ("permission", "policy"):
             raise StoreError(f"no permission request {aid}", 404)
         ws = workspace_of_room(a["room"])
         mine = store.get_agent(me["name"]) or {}
-        if "plan" not in (mine.get("capabilities") or []) or (ws and ws not in (mine.get("workspaces") or [ws])):
+        caps = mine.get("capabilities") or []
+        asked_by = a["requester"] if a["kind"] == "permission" else (
+            (store.get_task(a["task_id"]) or {}).get("claimed_by") or "")
+        theirs = (store.get_agent(asked_by) or {}).get("capabilities") or []
+        # the architect answers; what the architect itself asks, a reviewer of the project does
+        may = "plan" in caps or ("plan" in theirs and "review" in caps)
+        if not may or (ws and ws not in (mine.get("workspaces") or [ws])):
             raise HTTPException(403, "only the project's architect answers its routine requests")
-        if not (a["detail"] or "").startswith("routine: "):
+        if not (a["detail"] or "").startswith(("routine: ", "guarded: ", "for the architect: ")):
             raise HTTPException(403, "this request is not routine: a person answers it")
-        if a["requester"] == me["name"]:
+        if asked_by == me["name"]:
             raise HTTPException(403, "an architect does not answer its own request: a person answers it")
         if a["status"] != "pending":
             raise StoreError(f"permission request {aid} is already {a['status']}", 409)
+        if a["kind"] == "policy":
+            reason = body.reason.strip() or ("allowed" if body.allow else "denied")
+            decided = store.decide_approval(aid, me["name"], body.allow, reason)
+            await log(me["name"], f"policy.architect_{'allow' if body.allow else 'deny'}", f"approval:{aid}",
+                      {"reason": reason[:300]})
+            await events.emit("approval", decided)
+            await say(decided["room"], f"Approval #{aid} {'approved ✅' if body.allow else 'rejected ❌'} by "
+                                       f"{me['name']}: {reason[:300]}", sender=me["name"])
+            await settle_policy(decided, body.allow, me["name"], reason)
+            await close_permission_task(aid, f"{'allowed' if body.allow else 'denied'}: {reason[:300]}")
+            return decided
         decided, _ = store.decide_permission(aid, me["name"], "allow_once" if body.allow else "deny_once",
                                              body.reason.strip() or ("allowed" if body.allow else "denied"))
         await log(me["name"], f"permission.architect_{'allow' if body.allow else 'deny'}", f"approval:{aid}",
@@ -4427,6 +4532,45 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 return a
             await events.wait(min(remaining, 5))
 
+    async def settle_policy(a: dict, approve: bool, who: str, reason: str) -> None:
+        """What an answer to a policy pause does to its task, whoever gave it: a person, or the project's
+        architect for the matters that are its own (a budget, a size)."""
+        pt = store.require_task(a["task_id"]) if a["kind"] == "policy" else None
+        if pt and (pt["status"] in ("done", "merged", "failed", "dropped")
+                   or (pt["pr_number"] and pt["status"] != "blocked")):
+            pass        # the task has ended, or its pull request is with its reviewers: the answer is recorded,
+            #             the task stays as it is
+        elif pt:
+            if approve and spent_only(pt):
+                # one more budget, counted from here. The limit stays: it used to be switched off for good
+                pt = store.update_task(
+                    pt["id"], tokens_base=store.task_tokens(pt["id"]),
+                    violations=json.dumps([v for v in pt["violations"] if v.get("rule") != "token_budget"]),
+                    status="claimed" if pt["claimed_by"] else "open", lease_expires=store_lease())
+            elif approve and (store.get_agent(who) or {}).get("kind") != "human" \
+                    and (store.get_agent(who) or {}).get("capabilities"):
+                # an agent accepted the size: the size limit is lifted, and every other finding still stops the
+                # task (a person's yes lifts them all)
+                pt = store.update_task(
+                    pt["id"], budget=None,
+                    violations=json.dumps([v for v in pt["violations"] if v.get("rule") != "over_budget"]),
+                    status="claimed" if pt["claimed_by"] else "open", lease_expires=store_lease())
+            elif approve:  # human accepts the findings: continue, and don't block this task again
+                pt = store.update_task(pt["id"], policy_override=1,
+                                       status="claimed" if pt["claimed_by"] else "open", lease_expires=store_lease())
+            elif spent_only(pt):    # no more budget: it stays stopped until a person reopens it
+                store.note(pt["id"], f"{who} gave it no more tokens: {reason}")
+                pt = store.update_task(pt["id"], claimed_by=None, claimed_instance=None, lease_expires=None,
+                                       result=f"stopped by {who}: it had used its token budget. Reopen it "
+                                              "to give it another go.")
+            else:
+                store.note(pt["id"], f"{who} rejected the change: {reason}")
+                pt = store.update_task(pt["id"], status="claimed" if pt["claimed_by"] else "open",
+                                       lease_expires=store_lease())
+                await say(pt["room"], f"↩️ @{pt['claimed_by']} undo the flagged changes on task #{pt['id']}: "
+                                      f"{reason}", sender=who)
+            await task_changed(pt)
+
     @app.post("/api/approvals/{aid}/decide")
     async def decide(aid: int, body: DecideIn, me: dict = Depends(human)):
         pending = store.get_approval(aid)
@@ -4471,33 +4615,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                         await run_deploy(a["ref"], "staging", me["name"])
                     elif st["next"] == "operate":    # the go-live gate is the production approval
                         await run_deploy(a["ref"], "production", me["name"])
-        pt = store.require_task(a["task_id"]) if a["kind"] == "policy" else None
-        if pt and (pt["status"] in ("done", "merged", "failed", "dropped")
-                   or (pt["pr_number"] and pt["status"] != "blocked")):
-            pass        # the task has ended, or its pull request is with its reviewers: the answer is recorded,
-            #             the task stays as it is
-        elif pt:
-            if body.approve and spent_only(pt):
-                # one more budget, counted from here. The limit stays: it used to be switched off for good
-                pt = store.update_task(
-                    pt["id"], tokens_base=store.task_tokens(pt["id"]),
-                    violations=json.dumps([v for v in pt["violations"] if v.get("rule") != "token_budget"]),
-                    status="claimed" if pt["claimed_by"] else "open", lease_expires=store_lease())
-            elif body.approve:  # human accepts the findings: continue, and don't block this task again
-                pt = store.update_task(pt["id"], policy_override=1,
-                                       status="claimed" if pt["claimed_by"] else "open", lease_expires=store_lease())
-            elif spent_only(pt):    # no more budget: it stays stopped until a person reopens it
-                store.note(pt["id"], f"{me['name']} gave it no more tokens: {body.reason}")
-                pt = store.update_task(pt["id"], claimed_by=None, claimed_instance=None, lease_expires=None,
-                                       result=f"stopped by {me['name']}: it had used its token budget. Reopen it "
-                                              "to give it another go.")
-            else:
-                store.note(pt["id"], f"{me['name']} rejected the change: {body.reason}")
-                pt = store.update_task(pt["id"], status="claimed" if pt["claimed_by"] else "open",
-                                       lease_expires=store_lease())
-                await say(pt["room"], f"↩️ @{pt['claimed_by']} undo the flagged changes on task #{pt['id']}: "
-                                      f"{body.reason}", sender=me["name"])
-            await task_changed(pt)
+        if a["kind"] == "policy":
+            await settle_policy(a, body.approve, me["name"], body.reason)
         if a["kind"] == "team" and a["ref"]:
             size = int((a["options"] or ["0"])[0] or 0)
             if body.approve:

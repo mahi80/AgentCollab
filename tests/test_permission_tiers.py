@@ -142,7 +142,8 @@ def test_the_architects_own_routine_request_goes_to_a_person_at_once(admin, agen
     assert not [x for x in admin.tasks(room="cardflow") if x["kind"] == "permission"]   # no task for itself
     with pytest.raises(Exception, match="403"):
         arch.architect_permission(a["id"], True, "fine by me")
-    assert any("the architect asked this itself" in m["text"] for m in admin.messages("cardflow"))
+    assert any("No other agent of the project can answer what its architect asks, so a person does" in m["text"]
+               for m in admin.messages("cardflow"))
     admin.decide_permission(a["id"], "allow_once")
     assert arch.wait_for_approval(a["id"], 5)["status"] == "approved"
     assert t["id"]

@@ -360,9 +360,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         can = app.state.can_decide
         # a routine permission request the project's architect is answering does not wait for a person: it comes
         # to people only if the architect could not answer it
-        with_architect = {int(m.group(1)) for t in store.list_tasks()
-                          if t["kind"] == "permission" and t["status"] in ("open", "claimed")
-                          for m in [re.match(r"Permission #(\d+):", t["title"])] if m}
+        with_architect = app.state.with_an_agent()
         out = [a for a in reversed(store.list_approvals("pending")) if (not room or a["room"] == room)
                and (everything or a["id"] not in with_architect)]
         for a in out:
