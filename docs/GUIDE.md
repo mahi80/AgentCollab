@@ -174,6 +174,8 @@ You see the same on a room's Work tab and on the Live, Tasks, Changes, Docs, App
 
 Every run starts from one prompt, put together by the hub and the worker: the coding rules ([Ponytail](#10-code-quality-ponytail--sonarqube-style-gates)), the brief, the role (its persona and what "done" means) and the task (what to deliver, its scope, a template for a document).
 
+The brief ends with **how to write the report**: what happened in the first line (done, not done, blocked, and what is needed from a person), then what changed in five points or fewer, what was not checked, and the one next step and whose it is; commands, paths and errors word for word; no preamble. A report is posted in the project's room, where its person reads it, often on a phone, and the next agent starts from it. The shape follows the skill [i-have-adhd](https://github.com/ayghri/i-have-adhd); keeping commands and errors verbatim is [caveman](https://github.com/JuliusBrussee/caveman)'s rule. Both are switches a person turns on in a session of their own (`/i-have-adhd`, `/caveman`); an agent the hub runs starts every task anew, so here the rules are part of what it starts from. A review, a plan and a design have forms of their own and are not shortened.
+
 **Skills** are how a team does one kind of work: a folder with a `SKILL.md` (a name, a description, then the instructions) and the files it refers to, the layout [skills.sh](https://skills.sh) and the agent CLIs share. The hub keeps a skill as a project document of kind `skill`, and gives the approved ones to every sub-agent:
 
 | | |

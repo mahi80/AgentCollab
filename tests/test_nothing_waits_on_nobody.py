@@ -212,6 +212,16 @@ def test_a_fix_with_nothing_left_to_change_is_done_once_it_is_on_the_pull_reques
     assert not any(m.startswith(f"⛔ Task #{fix['id']}") for m in said[-3:])
 
 
+def test_a_reviewer_is_not_told_to_keep_to_five_points(admin, agent, fake_github):
+    """A report is short for the person who reads it. A review lists every finding: its author needs them all."""
+    author, reviewer, t, _ = _pr(admin, agent)
+    review = [x for x in admin.tasks() if x["kind"] == "review"][0]
+    assert "## Your report" not in reviewer.brief(task_id=review["id"])
+    assert "## Your report" in author.brief(task_id=t["id"])
+    fix = _asked_for_changes(admin, reviewer)
+    assert "in five points or fewer" in author.brief(task_id=fix["id"])
+
+
 def test_a_review_that_read_the_fix_does_not_hide_that_it_was_made(admin, agent, fake_github):
     """The same task: a later review of the pull request had read the commit the fix made. The hub asked the last
     review what the fix was asked for, got the fix's own commit, and said the pull request had not moved."""

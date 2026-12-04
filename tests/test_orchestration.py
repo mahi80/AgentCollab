@@ -286,6 +286,12 @@ def test_brief_is_the_shared_state(admin, agent):
                    "Code quality"):
         assert needle in b, needle
     assert "never edit CI config" in b and "except what your task is for" not in b
+    # what it says at the end is read by a person on a phone: how to write it is part of what it starts from
+    assert b.rstrip().endswith("No preamble, no retelling of the task, no thanks.")
+    assert "## Your report (its person reads it on a phone" in b and "- First line: what happened." in b
+    assert "stay in the folder you are started in and give paths from there" in b
+    plan = admin.new_requirement("app", "Reports", workspace="app")
+    assert "## Your report" not in admin.brief(task_id=plan["id"])      # a plan has a form of its own; so has a review
     # CardFlow's #76/#95: a task about the CI gates was told "never edit CI config", so its agent changed nothing
     t3 = admin.create_task("app", "CI quality gates", paths=[".github/workflows/ci.yml", "pyproject.toml"])
     b = admin.brief(task_id=t3["id"])

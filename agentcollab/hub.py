@@ -74,6 +74,18 @@ IDLE_HELD = 120     # seconds nothing has touched a task that its worker holds w
 # itself wrote the words before it: an agent's own report may quote a page
 HANDED_BACK = "handed back: the hub refused a step: "
 NO_CHANGES = "(no changes were made)"      # how a worker ends the report of a task that changed no file
+# How a task's report is written. A report is posted in the project's room, where its person reads it, often on a
+# phone, and the next agent starts from it. The shape (what happened first, few numbered points, one next step, no
+# preamble) follows the rules of the skill i-have-adhd (github.com/ayghri/i-have-adhd, MIT); keeping commands and
+# errors word for word is caveman's (github.com/JuliusBrussee/caveman, Apache-2.0). Both are switches a person turns
+# on in a session of their own; an agent the hub runs starts every task anew, so here it is part of the brief.
+REPORT_RULES = """## Your report (its person reads it on a phone, and the next agent starts from it)
+- First line: what happened. Done, not done or blocked; and if you need a person, what you need from them.
+- Then what you changed, in five points or fewer of one line each (put small things together). Steps that follow \
+each other are numbered.
+- What you did not check or could not run: one line each.
+- Last line: the one next step, and whose it is.
+- Commands, paths, names and error messages exactly as they are. No preamble, no retelling of the task, no thanks."""
 TOO_LONG_FOR = "this change is too long for a reviewing agent"    # how a reviewer's worker says its CLI has no room
 NEW_KINDS = {"design": "0.28.0"}            # kinds of task, and the first AgentCollab whose workers know them
 HOST_PAGE = re.compile(r"(?P<lead>^" + re.escape(HANDED_BACK) + r"|the hub could not open the pull request: )"
@@ -1439,6 +1451,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                             f"{task['jira_key']}\n" if task.get("jira_key") else "")
                          + ("Open findings:\n" + "\n".join(f"- {v['rule']}: {v['detail']}"
                                                             for v in task["violations"]) if task["violations"] else ""))
+            if task["kind"] in ("work", "fix", "doc", "cherry-pick"):   # a review lists every finding; a plan, a
+                parts.append(REPORT_RULES)                              # design and a change have forms of their own
         return "\n\n".join(parts)
 
     async def ci_failed_lines(t: dict, sha: str | None) -> str:
