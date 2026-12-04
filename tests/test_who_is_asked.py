@@ -164,3 +164,15 @@ def test_a_secret_is_never_the_architects(admin, agent):
     assert not a["detail"].startswith("for the architect: ") and not _tasks(admin)
     with pytest.raises(Exception, match="403"):
         arch.architect_permission(a["id"], True, "it is only a default")
+
+
+def test_a_request_nobody_answered_does_not_wait_for_you_for_good(admin, agent, hub, hub_app):
+    """CardFlow's #257 stood under "Waiting for you" five hours after its task was merged."""
+    arch, be, _, t, folder = _project(admin, agent)
+    a = be.request_permission("Bash", {"command": "curl https://example.com/x"}, task_id=t["id"], cwd=folder, own=True)
+    admin.run_recovery()
+    assert _mine(hub) == 1
+    hub_app.state.permission_keeps = 0
+    admin.run_recovery()
+    gone = [x for x in admin.approvals() if x["id"] == a["id"]][0]
+    assert gone["status"] == "rejected" and "stopped waiting" in gone["reason"] and _mine(hub) == 0

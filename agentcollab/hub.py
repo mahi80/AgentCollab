@@ -850,6 +850,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     app.add_middleware(Gate, max_body=body_mb * 1024 * 1024, counts=counts)
     app.state.failures, app.state.counts = failures, counts
     app.state.store = store
+    app.state.permission_keeps = 3600.0  # a permission request nobody answered is withdrawn after this long
     app.state.agent_answer_wait = 300.0  # a request an agent should answer goes to people after this long
     app.state.stall_after = 1200.0      # an approved pull request still open after this long is said to be stuck
     app.state.merge_retry = reconcile_interval      # a merge that was refused is tried again after this, doubling
@@ -4365,6 +4366,15 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         that should have answered is away, busy, or could not decide. Until then nobody was called for it."""
         n = 0
         for a in store.list_approvals("pending"):
+            if a["kind"] == "permission" and time.time() - a["created_at"] > app.state.permission_keeps:
+                # the agent that asked gave up long ago (it waits a quarter of an hour): left pending, the request
+                # stood under "Waiting for you" for good, and a yes to it would have allowed nothing
+                gone = store.decide_approval(a["id"], HUB, False, "nobody answered in time: the agent that asked "
+                                             "stopped waiting, and asks again if it still needs this")
+                await close_permission_task(a["id"], "withdrawn: nobody answered in time")
+                await events.emit("approval", gone)
+                n += 1
+                continue
             if a["kind"] not in ("permission", "policy") or store.recall(HUB, f"to-people:{a['id']}"):
                 continue
             if not (a["detail"] or "").startswith(("routine: ", "guarded: ", "for the architect: ")):
