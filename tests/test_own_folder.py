@@ -488,3 +488,33 @@ def test_uv_run_still_asks_for_what_it_cannot_vouch_for(line):
     from agentcollab import permissions as P
     g = P.ground_of((".env",), ("-worktrees/agent__a__",), "/c/code/.app-worktrees/agent__a__t1", True, True, False, "o/r")
     assert P.tier("Bash", {"command": line}, ground=g)[0] == "routine"
+
+
+@pytest.mark.parametrize("line", [
+    "export PYTHONPATH=$PWD/src; rtk pytest tests/e2e -q -x 2>&1 | tail -30",
+    "export PYTHONPATH=$PWD/src; sed -i 's/a/b/' tests/e2e/test_acceptance.py; rtk pytest tests -q 2>&1 | tail",
+    "PYTHONPATH=${PWD}/src pytest -q", "PYTHONPATH=src pytest -q",
+    "GIT_EDITOR=true git rebase --continue", "GIT_EDITOR=: git rebase --continue",
+])
+def test_a_line_may_find_its_own_code_and_run_git_with_no_editor(line):
+    """Five of the seven requests after 0.28.6: `export PYTHONPATH=$PWD/src` and `GIT_EDITOR=true git rebase`."""
+    from agentcollab import permissions as P
+    g = P.ground_of((".env",), ("-worktrees/agent__a__",), "/c/code/.app-worktrees/agent__a__t1", True, True, False, "o/r")
+    assert P.tier("Bash", {"command": line}, ground=g)[0] == "safe"
+
+
+@pytest.mark.parametrize("line", [
+    "export PYTHONPATH=$PWD/../../other; pytest", "export PYTHONPATH=/tmp/evil; pytest", "PYTHONPATH=../x pytest",
+    "export PYTHONPATH=$HOME/x; pytest", "export PATH=$PWD/bin; ls", "GIT_EDITOR='rm -rf x' git rebase --continue",
+    "export EDITOR=vim; git commit",
+])
+def test_a_variable_that_brings_in_other_code_still_asks(line):
+    from agentcollab import permissions as P
+    g = P.ground_of((".env",), ("-worktrees/agent__a__",), "/c/code/.app-worktrees/agent__a__t1", True, True, False, "o/r")
+    assert P.tier("Bash", {"command": line}, ground=g)[0] != "safe"
+
+
+def test_no_editor_does_not_make_a_push_safe():
+    from agentcollab import permissions as P
+    g = P.ground_of((".env",), ("-worktrees/agent__a__",), "/c/code/.app-worktrees/agent__a__t1", True, True, False, "o/r")
+    assert P.tier("Bash", {"command": "GIT_EDITOR=true git push origin main"}, ground=g)[0] == "critical"

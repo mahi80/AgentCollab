@@ -386,6 +386,28 @@ def _uv_run(rest: list[str]) -> list[str]:
     return rest[i:]
 
 
+NO_EDITOR = {"git_editor", "git_sequence_editor", "editor", "visual"}    # set to `true` or `:`, nothing is opened
+
+
+def _from_here(value: str) -> str:
+    """`$PWD/src` is `./src`: the folder the line runs in, which the rules know."""
+    bare = value.strip("'\"")
+    found = re.fullmatch(r"\$(?:PWD|\{PWD\}|\(pwd\))(/.*)?", bare)
+    return "." + (found.group(1) or "") if found else value
+
+
+def _harmless(name: str, value: str, kind: str) -> bool:
+    """A variable a command may be given without becoming another command: one that only changes what it prints
+    or which of the project's own code it finds, pointing nowhere outside; or an editor set to nothing, which is
+    how `git rebase --continue` is run where nobody can type (CardFlow's #248)."""
+    low = name.lower()
+    if low in NO_EDITOR:
+        return value.strip("'\"") in ("true", ":", "/bin/true", "/usr/bin/true")
+    if low == "pythonpath":     # code is loaded from there: the agent's own folder, and no way up out of it
+        return kind in ("rel", "own") and ".." not in value
+    return low in PLAIN_ENV and kind not in ("out", "blind")
+
+
 def _canon(path: str) -> str:
     """One spelling for a path however a shell wrote it: C:\\x, C:/x, /c/x and /mnt/c/x are the same folder."""
     p = path.strip().strip("'\"").replace("\\", "/").lower()
@@ -979,20 +1001,20 @@ def _judge_words(line: _Line, part: str, substituted: bool = False) -> tuple[str
     if words and all(ASSIGNS.fullmatch(w) for w in words):
         for w in words:                     # NAME=value alone: it holds for every command after it
             name, value = w.split("=", 1)
-            kind = _place(value, g, line.tainted)[0] if value else "rel"
+            kind = _place(_from_here(value), g, line.tainted)[0] if value else "rel"
             if kind == "out":
                 line.tainted = line.tainted | {name}
             mine = (bool(re.search(r"[a-z]", name)) or len(name) <= 2 or name.lower() in SCRIPT_NAMES) \
                 and not exported                                        # the line's own variable
-            if not mine and (name.lower() not in PLAIN_ENV or kind in ("out", "blind")):
+            if not mine and not _harmless(name, value, kind):
                 return ROUTINE, f"it sets {name}, which can change what the commands after it run"
         return SAFE, "it sets a variable"
     sets: list[tuple[str, str]] = []
     words = _unwrap(words, sets)
     odd = ""            # a variable that can make this command run something else, or one that points outside
     for name, value in sets:
-        kind = _place(value, g, line.tainted)[0] if value else "rel"
-        if name.lower() not in PLAIN_ENV or kind in ("out", "blind"):
+        kind = _place(_from_here(value), g, line.tainted)[0] if value else "rel"
+        if not _harmless(name, value, kind):
             odd = odd or name
     if not words:
         return SAFE, "nothing to run"
