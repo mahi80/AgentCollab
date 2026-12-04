@@ -288,6 +288,7 @@ Run here end to end with three daemons as three people's laptops (a lead's and t
 
 - A room opens on Work when it has tasks or something waiting, otherwise on Chat.
 - **The left-hand side is a tree.** Each project, closed, says its stage, how much is done, 🔔 what waits for you and ⛔ what is stuck. Open, it has **👑 Overview** (the stage and its gate, progress, what waits for you, what is stuck, the team by role, the last merges and what it has cost), the **Board**, and its **roles** (Architect, Backend, ML, Frontend, DevOps…), each with one line on what it is doing and the agents in it, each with the task it is on. *Backend's tasks* opens the board showing only that role's cards. Rooms that are no project, agents on no project and people come after, folded. What you open stays open.
+- **🗺 Map.** The tab beside the Overview draws the project's tasks as boxes, left to right by what each depends on, with a line to the task that comes next. A box's colour is its state: waiting for the tasks before it, ready, being worked on, in review, stuck, done. Reviews, fixes and permission tasks are not boxes: they belong to their task. Open a box (or any task, anywhere) and the popup starts with the steps of its way, Planned → Working → Pull request → CI → Review → Merged, the one it is at marked, and the tasks before and after it as links you can follow.
 - A card on the board opens its task: the detail, the progress log, the diff, pause and resume.
 - **Drag a card** (with a mouse; on a phone the buttons in the task do the same):
 

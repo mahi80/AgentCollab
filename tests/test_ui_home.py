@@ -276,7 +276,7 @@ def test_the_frame_a_phone_and_a_keyboard_can_use(hub, admin):
     assert '<a href="/">' in dock and 'data-go="side-rooms" class="on"' in dock
     assert '<a href="/" class="on" aria-current="page">' in between(c.get("/").text, '<nav class="dock"', "</nav>")
     tabs = between(page, '<nav class="tabs"', "</nav>")              # a tab is a link: the keyboard reaches it
-    assert 'href="/?room=shop&amp;tab=tasks"' in tabs and tabs.count("<a ") == tabs.count(" href=") == 11
+    assert 'href="/?room=shop&amp;tab=tasks"' in tabs and tabs.count("<a ") == tabs.count(" href=") == 12
     assert 'class="active" href="/?room=shop&amp;tab=chat" aria-current="page"' in tabs
     # a tab says which it is, so the page's script can keep its place when it is drawn again; and a list is held
     # back only while a field in it is being typed in, not because a button in it was the last thing clicked

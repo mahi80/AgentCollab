@@ -27,7 +27,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from jinja2 import Environment, FileSystemLoader, pass_context
 from markupsafe import Markup, escape
 
-from . import __version__, agentq
+from . import __version__, agentq, flowmap
 from . import tree as treeview
 from .people import ACCESS, TRUSTED, decides, is_admin, may_run, who_decides
 from .policy import merged_policy, over_budget, parse_diff
@@ -37,14 +37,14 @@ COOKIE = "ac_token"
 SIGNIN_COOKIE = "ac_signin"     # what a sign-in remembers while the browser is away at Google
 # hub event type -> tabs whose content it changes
 TAB_EVENTS = {
-    "task": ("overview", "work", "tasks", "changes", "progress", "twin"),
+    "task": ("overview", "map", "work", "tasks", "changes", "progress", "twin"),
     "approval": ("overview", "work", "approvals", "progress"),
     "artifact": ("docs", "changes", "approvals", "twin"), "diff": ("changes",),
     "agent": ("live", "work", "overview"), "locks": ("locks",), "audit": ("audit",), "deploy": ("progress",),
     "workspace": ("overview", "work", "progress", "twin"),
 }
 HOME_EVENTS = ("task", "approval", "room", "workspace", "message")     # what changes a card on the front page
-TABS = ["overview", "work", "chat", "changes", "docs", "progress", "tasks", "approvals", "twin", "live", "locks",
+TABS = ["overview", "map", "work", "chat", "changes", "docs", "progress", "tasks", "approvals", "twin", "live", "locks",
         "audit"]
 # The board: its columns, which column a task's status puts it in, and how many tasks a column shows.
 BOARD = (("todo", "To do"), ("doing", "In progress"), ("review", "In review"), ("blocked", "Blocked"),
@@ -480,6 +480,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             ctx.update(await overview_ctx(request, me, room, ws))
         elif tab == "work":
             ctx.update(await work_ctx(request, me, room, ws))
+        elif tab == "map":
+            ctx["flow"] = flow_of(room)
         elif tab == "chat":
             ctx.update(room_obj=store.require_room(room), messages=store.list_messages(room, limit=200),
                        kinds=kinds())
@@ -727,8 +729,17 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
     async def task_modal(request: Request, tid: int, room: str = "general", back: str = "work"):
         me = need(request)
         t = store.require_task(tid)
+        near = {x["id"]: x for x in store.list_tasks(room=t["room"])}
+        links = {"after": [near[d] for d in t["depends_on"] if d in near],
+                 "then": [x for x in near.values() if t["id"] in (x["depends_on"] or [])
+                          and x["kind"] not in flowmap.SIDE]}
         return HTMLResponse(render("modal_task.html", t={**t, "wait": app.state.merge_wait(t)}, me=me, room=room,
-                                   back=back))
+                                   back=back, steps=flowmap.steps(t), links=links))
+
+    def flow_of(room: str) -> dict:
+        """The room's tasks as a map: a node each, linked to what comes next (flowmap.layout)."""
+        tasks = store.list_tasks(room=room)
+        return flowmap.layout(tasks, {t["id"]: why for t in tasks if (why := app.state.stalled(t))})
 
     def why_stuck(t: dict) -> str:
         lines = (t.get("result") or "").strip().splitlines()

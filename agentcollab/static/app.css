@@ -716,3 +716,32 @@ details.design-doc[open] { padding-bottom: 14px; }
 details.design-doc[open] > summary { border-bottom: 1px solid var(--line); margin-bottom: 12px; }
 details.design-doc .doc .tablewrap, details.design-doc pre { background: var(--panel); }
 textarea.doc-edit { min-height: min(58vh, 620px); tab-size: 2; }
+
+/* the map: a box per task, a line to the task that comes next */
+.flow-key { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 10px; }
+.flow-key .key { border-radius: 999px; padding: 2px 10px; font-size: 13px; border: 1px solid var(--line); }
+.flow-scroll { overflow: auto; border: 1px solid var(--line); border-radius: var(--card); background: var(--panel); max-height: calc(100dvh - 230px); }
+.flow-canvas { position: relative; }
+.flow-canvas svg { position: absolute; inset: 0; }
+.flow-canvas path { fill: none; stroke: var(--edge); stroke-width: 1.5; }
+.flow-canvas path.done { stroke: var(--go); }
+.fnode { position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 2px; text-align: left; padding: 6px 10px;
+  border: 1px solid var(--line); border-left-width: 6px; border-radius: 10px; background: var(--panel); color: var(--text); cursor: pointer; font: inherit; overflow: hidden; }
+.fnode:hover { box-shadow: 0 2px 10px rgba(21, 19, 29, .16); }
+.fnode .ft { font-weight: 600; font-size: 13px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fnode .fs { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fnode.waiting, .key.waiting { border-left-color: var(--edge); }
+.fnode.ready, .key.ready { border-left-color: var(--accent); background: var(--violet-soft); }
+.fnode.working, .key.working { border-left-color: var(--busy); background: var(--violet-soft); }
+.fnode.review, .key.review { border-left-color: #b98900; background: var(--sun-soft); }
+.fnode.stuck, .key.stuck { border-left-color: var(--bad); background: var(--red-soft); }
+.fnode.done, .key.done { border-left-color: var(--go); background: var(--green-soft); }
+.fnode.waiting { background: var(--well); }
+.steps { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; padding: 0; margin: 0 0 10px; }
+.steps li { padding: 3px 10px; border-radius: 999px; font-size: 13px; background: var(--well); color: var(--muted); }
+.steps li.past { background: var(--green-soft); color: var(--ok); }
+.steps li.on { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.steps li.on.stuck { background: var(--bad); }
+.near { margin: 0 0 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.near .chip { border: 1px solid var(--line); border-radius: 999px; background: var(--panel); padding: 2px 10px; font: inherit; font-size: 13px; cursor: pointer; color: var(--link); }
+.near .chip.done { color: var(--ok); }
