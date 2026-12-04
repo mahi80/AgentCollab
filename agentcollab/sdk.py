@@ -604,11 +604,15 @@ class Client:
                                                              "presets": presets or {}})
 
     def request_permission(self, tool: str, tool_input: dict | None = None, room: str | None = None,
-                           task_id: int | None = None) -> dict:
-        """Ask whether a tool call may run. 'status' is approved or rejected at once when a person's standing
-        answer covers it; while it is pending, wait_for_approval(id) returns the person's decision."""
+                           task_id: int | None = None, cwd: str | None = None, own: bool | None = None,
+                           resets: bool | None = None) -> dict:
+        """Ask whether a tool call may run. 'status' is approved or rejected at once when the hub's rules or a
+        person's standing answer cover it; while it is pending, wait_for_approval(id) returns the decision.
+        `cwd`: the folder the agent's CLI was started in. `own`: its worker says that folder is the agent's own to
+        change (a task's worktree). `resets`: the CLI returns there after a line that left it."""
+        where = {k: v for k, v in (("cwd", cwd), ("own", own), ("resets", resets)) if v is not None}
         return self._call("POST", "/api/permissions", json={"tool": tool, "input": tool_input or {}, "room": room,
-                                                            "task_id": task_id})
+                                                            "task_id": task_id, **where})
 
     def permission_context(self, task_id: int | None = None, room: str | None = None) -> dict:
         """What a laptop needs to answer its agent's safe requests the way the hub would (see local.py)."""

@@ -75,6 +75,7 @@ class _Talk:
         task = env.get("AGENTCOLLAB_TASK", "")
         self.task_id = int(task) if task.isdigit() else None
         self.edits = bool(env.get("AGENTCOLLAB_EDITS"))
+        self.here = env.get("AGENTCOLLAB_HERE", "")      # the folder this agent was started in
         self.hub = Client(env["AGENTCOLLAB_URL"], env["AGENTCOLLAB_TOKEN"]) if env.get("AGENTCOLLAB_TOKEN") else None
         self.local = Local(self.hub) if self.hub else None     # what this laptop answers by itself (local.py)
         self.room: str | None = None
@@ -189,12 +190,13 @@ class _Talk:
         raw = call.get("rawInput") if isinstance(call.get("rawInput"), dict) else {}
         asked = {**raw, **({} if raw else {"what": str(call.get("title") or params.get("title") or kind)})}
         try:
-            if self.task_id is not None and self.local.allows(kind, asked, self.task_id):
+            if self.task_id is not None and self.local.allows(kind, asked, self.task_id, self.here, self.edits):
                 return pick(ALLOW)      # safe by the hub's rules: nobody is asked
             if self.room is None and self.task_id is not None:
                 self.room = self.hub.task(self.task_id)["room"]
             try:
-                a = self.hub.request_permission(kind, asked, self.room, self.task_id)
+                a = self.hub.request_permission(kind, asked, self.room, self.task_id, self.here or None,
+                                                self.edits, False)
             except HubBlocked as e:     # the hub's host answered in its place: the hub is told afterwards
                 self.local.turned_away(kind, asked, self.task_id, self.room, e)
                 return pick(DENY)

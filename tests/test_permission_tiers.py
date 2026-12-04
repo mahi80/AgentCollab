@@ -39,7 +39,9 @@ OTHERS = {
  "sed -n '10p' a.py b.py": "safe", "sed -n '120,$p' a.py": "safe", "grep -n def a.py | sed -n '1,20p'": "safe",
  "rtk sed -n '1,40p' pyproject.toml": "safe",
  "sed -n '1,5p;w /tmp/x' a.py": "routine", "sed -n '1e id' a.py": "routine", "sed -n '1,5p' -i a.py": "routine",
- "sed -n -e '1,5p' a.py": "routine", "sed -i 's/a/b/' a.py": "routine", "sed 's/a/b/' a.py": "routine",
+ "sed -i 's/a/b/' a.py": "routine",
+ # a script the rules can read to its end (it prints or substitutes, and writes nothing): sed as a reader too
+ "sed -n -e '1,5p' a.py": "safe", "sed 's/a/b/' a.py": "safe", "sed 's/a/b/e' a.py": "routine",
  "sed -n '1,5p' a.py > b.py": "routine", "sed -n '1,5p' --in-place=.bak a.py": "routine",
  "sed -n '1,5p' ../other/file": "routine", "sed -n '1,5p' /etc/passwd": "routine",
  "sed -n '1,5p' .env": "critical", "sed -n '1,5p' ~/.ssh/id_rsa": "critical",
@@ -267,7 +269,9 @@ def test_the_worker_keeps_a_waiting_permission_in_the_foreground(tmp_path, monke
     ("cat ../../cardflow/.env", "critical"),                   # secrets, wherever they are
     ("cp a.py ../elsewhere/", "critical"),                     # changing outside the worktree
     ("ls > ../out.txt", "critical"),                           # writing a file outside the worktree
-    ("pytest -q > /tmp/pytest.log", "routine"),                # a scratch file is no harm
+    ("pytest -q > /tmp/pytest.log", "safe"),                   # a scratch file is no harm
+    ("cat /tmp/krb5cc_1000", "routine"),                       # not everything under /tmp is an agent's output
+    ("pytest -q > /tmp/pytest.log; tail -5 /tmp/pytest.log", "safe"),
 ])
 def test_reading_outside_the_worktree_is_routine_writing_is_not(command, level):
     assert tier("Bash", {"command": command}, PROTECTED)[0] == level
@@ -275,10 +279,20 @@ def test_reading_outside_the_worktree_is_routine_writing_is_not(command, level):
 
 @pytest.mark.parametrize("command", [
     "git fetch -q origin", "git fetch origin main", "gh pr checks 7", "gh pr view 5 --json files",
-    "gh pr diff 5", "gh run view 123 --log-failed", "gh run list", "gh issue view 3",
-    "gh api repos/mahi80/cardflow/pulls", "gh auth status", "git pull origin main",
+    "gh pr diff 5", "gh run view 123 --log-failed", "gh run list", "gh issue view 3", "git ls-remote --heads origin",
 ])
-def test_reading_the_projects_github_is_routine(command):
+def test_reading_the_projects_own_pull_requests_and_runs_needs_nobody(command):
+    """The hub hands an agent its pull request's diff and its CI result anyway. 22 of CardFlow's requests were
+    these, each answered by the architect or a person."""
+    assert tier("Bash", {"command": command})[0] == "safe"
+
+
+@pytest.mark.parametrize("command", [
+    "gh api repos/mahi80/cardflow/pulls", "gh auth status", "git pull origin main", "gh status", "gh repo list",
+    "gh pr view 5 -R somebody/else", "gh pr view https://github.com/somebody/else/pull/5", "gh pr view 5 --web",
+    "gh search code x", "git remote -v", "git config --list", "git ls-remote https://github.com/x/y",
+])
+def test_reading_past_the_projects_own_repository_is_routine(command):
     assert tier("Bash", {"command": command})[0] == "routine"
 
 

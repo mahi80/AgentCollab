@@ -20,16 +20,24 @@
     {% if needs %}<a class="btn" href="/?room={{ room|urlencode }}&amp;tab=work">Answer on the board</a>{% endif %}</div>
 </section>
 <article class="card ov-perm"><header><b>🔐 Permission requests</b></header>
-  <p><b>Safe</b> ones (reading, the project's own checks) need nobody. They are allowed by
+  <p><b>Safe</b> ones need nobody: reading, the project's own checks, and what an agent changes in its own task
+  folder in ways the rules can read (files, formatters, its own commits). They are allowed by
   <span class="seg" role="group" aria-label="Who allows safe requests">{% for by, word in [('laptop', "the agent's laptop"), ('hub', 'the hub')] %}<button
     hx-post="/ui/project/{{ ws|urlencode }}/safe?by={{ by }}&amp;room={{ room|urlencode }}" hx-target="#panel" hx-swap="outerHTML"
     aria-pressed="{{ 'true' if safe_by == by else 'false' }}" class="{{ 'on' if safe_by == by else '' }}">{{ word }}</button>{% endfor %}</span>
   <span class="sub">{% if safe_by == 'laptop' %}by the hub's rules, at once, and reported to the hub's record{% else %}each one is asked of the hub{% endif %}</span></p>
-  <p><b>Critical</b> ones (network, pushes, protected paths, anything outside the worktree) always come to a
-  person. <b>Routine</b> ones, changes inside an agent's own worktree, are answered by
+  <p><b>Critical</b> ones (network, pushes, new packages, secrets, protected paths, any change outside the
+  agent's own task folder) always come to a person. <b>Routine</b> ones, which the rules cannot fully read
+  (a script, code written into the command, reading outside the project), are answered by
   <span class="seg" role="group" aria-label="Who answers routine requests">{% for by, word in [('architect', 'the architect'), ('people', 'people')] %}<button
     hx-post="/ui/project/{{ ws|urlencode }}/routine?by={{ by }}&amp;room={{ room|urlencode }}" hx-target="#panel" hx-swap="outerHTML"
     aria-pressed="{{ 'true' if routine_by == by else 'false' }}" class="{{ 'on' if routine_by == by else '' }}">{{ word }}</button>{% endfor %}</span></p>
+  <p><b>Programs the rules cannot read</b> (a script, <code>python -c</code>, a tool they do not know), started in
+  the agent's own task folder with nothing on the line that reaches outside it:
+  <span class="seg" role="group" aria-label="Programs the rules cannot read">{% for by, word in [('ask', 'ask as routine'), ('agents', 'run without asking')] %}<button
+    hx-post="/ui/project/{{ ws|urlencode }}/runs?by={{ by }}&amp;room={{ room|urlencode }}" hx-target="#panel" hx-swap="outerHTML"
+    aria-pressed="{{ 'true' if run_by == by else 'false' }}" class="{{ 'on' if run_by == by else '' }}">{{ word }}</button>{% endfor %}</span>
+  <span class="sub">{% if run_by == 'agents' %}Nobody sees these before they run. A program can do whatever the laptop's account can: this is safe to leave on where agents run in a sandbox or a container.{% else %}Cloud, cluster, database and deploy tools are asked about either way.{% endif %}</span></p>
   {% set safe = decided.hub + decided.laptop %}
   <p class="sub">Lately {{ safe }} safe request{{ ' was' if safe == 1 else 's were' }} allowed without asking you{% if decided.laptop %} ({{ decided.laptop }} of them on the agent's laptop){% endif %}{% if decided.architect %}, and the architect answered {{ decided.architect }}{% endif %}.</p>
 </article>

@@ -404,7 +404,7 @@ class Worker:
             self._task_env[cwd] = {**self._task_env.get(cwd, {}), "AGENTCOLLAB_TASK": str(task_id)}
         try:
             if self.adapter is not None:
-                env = {**self._env(cwd), "AGENTCOLLAB_EDITS": "1" if edits else ""}    # may it change files here?
+                env = {**self._env(cwd, edits), "AGENTCOLLAB_EDITS": "1" if edits else ""}  # may it change files here?
                 code, raw, usage = self.adapter.run(prompt, cwd or self.cwd, env, self.timeout,
                                                     run_id=f"ac-t{task_id}-{int(time.time())}" if task_id else "")
             else:
@@ -422,17 +422,21 @@ class Worker:
                 except Exception as e:  # metrics must never break the work
                     LOG.debug("recording run for task %s failed: %r", task_id, e)
 
-    def _env(self, cwd: str | None = None) -> dict:
+    def _env(self, cwd: str | None = None, edits: bool = False) -> dict:
         # Claude Code sends an MCP call still running after 2 minutes to the background, and stops one that stays
         # quiet: either makes a permission answer that waits for somebody "an invalid result", and the tool call
         # fails. The hub's permission tool may wait as long as AGENTCOLLAB_PERMISSION_WAIT.
         # MCP_TIMEOUT: how long Claude Code waits for an MCP server to start. A busy laptop (four agents, an
         # antivirus scan of each Python start) can take longer than its default, and then the run fails with
         # "MCP tool mcp__agentcollab__permission_prompt ... not found"
+        # AGENTCOLLAB_HERE, AGENTCOLLAB_OWN: where this CLI is started, and whether that folder is the agent's own to
+        # change (a task's worktree). Its permission requests are judged by it: in its own folder a change needs
+        # nobody, in the project's main folder it needs a person
         return {"PONYTAIL_DEFAULT_MODE": "full", "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS": "0", "MCP_TIMEOUT": "90000",
                 "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "0", **os.environ, "AGENTCOLLAB_URL": self.client.url,
                 "AGENTCOLLAB_TOKEN": self.client.token, "AGENTCOLLAB_AGENT": self.name,
-                **self._task_env.get(cwd or "", {})}
+                "AGENTCOLLAB_HERE": os.path.abspath(cwd or self.cwd or os.getcwd()),
+                "AGENTCOLLAB_OWN": "1" if edits else "0", **self._task_env.get(cwd or "", {})}
 
     def _run_cli(self, prompt: str, cwd: str | None = None, edits: bool = False,
                  on_stdin: bool = False) -> tuple[int, str]:
@@ -446,7 +450,7 @@ class Worker:
             argv = self.command + [prompt]
         if edits:
             argv += edit_flags(self.command)
-        env = self._env(cwd)
+        env = self._env(cwd, edits)
         why = batch_file(argv[0])
         if why:
             return 126, why
@@ -513,7 +517,12 @@ class Worker:
             self.log(f"[{self.name}] skipping #{m['id']}: agent-to-agent chain too long, waiting for a human")
             return
         self.log(f"[{self.name}] mention #{m['id']} from {m['sender']} in {room}")
-        prompt = (self.preamble(room) + "\nRecent conversation:\n" + self.room_context(room)
+        # a reply runs in the folder the worker was started in (the project's main folder), not in a task's
+        prompt = (self.preamble(room)
+                  + "You answer from the project's main folder, not from a task's folder: read whatever you "
+                    "need, change no file here (a change here waits for a person, every time). If the answer is "
+                    "a change to the code, say what has to change: that is a task's work.\n"
+                  + "\nRecent conversation:\n" + self.room_context(room)
                   + f"\n\nRespond to this message from {m['sender']}:\n{m['text']}")
         self.client.set_status("busy")
         code, out = self.run_cli(prompt)

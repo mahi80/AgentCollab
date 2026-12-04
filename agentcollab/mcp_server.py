@@ -619,9 +619,14 @@ def build(client: Client | None = None, local: Local | None = None) -> _Server:
 
         def deny(why: str) -> dict[str, Any]:
             return {"behavior": "deny", "message": why}
+        # where this CLI was started, and whether that folder is the agent's own to change: its worker says so.
+        # Claude Code returns there after a line that ends elsewhere, so a `cd` holds for that line only.
+        cwd = os.environ.get("AGENTCOLLAB_HERE") or os.getcwd()
+        own = {"1": True, "0": False}.get(os.environ.get("AGENTCOLLAB_OWN", ""))
         try:
             named = os.environ.get("AGENTCOLLAB_TASK", "")      # the task the worker started this CLI for
-            if tool_name != "AskUserQuestion" and named.isdigit() and here().allows(tool_name, data, int(named)):
+            if tool_name != "AskUserQuestion" and named.isdigit() \
+                    and here().allows(tool_name, data, int(named), cwd, own, True):
                 return {"behavior": "allow", "updatedInput": data}      # safe by the hub's rules: nobody is asked
             task = my_task()
             room = task["room"] if task else "general"
@@ -639,7 +644,7 @@ def build(client: Client | None = None, local: Local | None = None) -> _Server:
                     answers[q.get("question", "")] = got["reason"]
                 return {"behavior": "allow", "updatedInput": {**data, "answers": answers}}
             try:
-                a = c().request_permission(tool_name, data, room, task["id"] if task else None)
+                a = c().request_permission(tool_name, data, room, task["id"] if task else None, cwd, own, True)
             except HubBlocked as e:
                 here().turned_away(tool_name, data, task["id"] if task else None, room, e)
                 return deny(f"The hub's host turned this request away before the hub saw it ({e}). Nobody denied "

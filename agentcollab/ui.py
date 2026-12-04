@@ -463,6 +463,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                 "away": away,
                 "routine_by": store.require_workspace(ws).get("routine_by") or "architect",
                 "safe_by": store.require_workspace(ws).get("safe_by") or "laptop",
+                "run_by": store.require_workspace(ws).get("run_by") or "ask",
                 "merge_by": store.require_workspace(ws).get("merge_by") or "agents",
                 "decided": answered_without_people(room),
                 "stage": (await api(request, "GET", f"/api/workspaces/{ws}/stage"))[1],
@@ -493,6 +494,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                 a["can_decide"] = app.state.can_decide(me, a)
                 a["who_decides"] = who_decides(a)
             ctx["approvals"] = aps
+            ctx["again"] = app.state.permissions_again(room)        # what today's rules would do with them
         elif tab == "changes":
             _, ctx["changes"] = await api(request, "GET", "/api/changes", params={"workspace": ws} if ws else {})
         elif tab == "docs":
@@ -771,6 +773,14 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         """Who allows a project's safe permission requests: each agent's laptop (by the hub's rules), or the hub."""
         me = need(request, mutate=True)
         status, body = await api(request, "PUT", f"/api/workspaces/{ws}", json={"safe_by": by})
+        return await back_to(request, me, "overview", room, err(status, body), "overview")
+
+    @app.post("/ui/project/{ws}/runs", include_in_schema=False)
+    async def run_by(request: Request, ws: str, by: str, room: str = "general"):
+        """Whether a project's agents run programs the rules cannot read, in their own task folder, without
+        asking: `agents`, or `ask` (somebody looks at each)."""
+        me = need(request, mutate=True)
+        status, body = await api(request, "PUT", f"/api/workspaces/{ws}", json={"run_by": by})
         return await back_to(request, me, "overview", room, err(status, body), "overview")
 
     @app.post("/ui/project/{ws}/routine", include_in_schema=False)

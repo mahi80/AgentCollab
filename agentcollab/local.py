@@ -71,10 +71,13 @@ class Local:
                 self._known.pop(task_id, None)
 
     # ----- the answer -----
-    def allows(self, tool: str, data: dict, task_id: int | None) -> str | None:
+    def allows(self, tool: str, data: dict, task_id: int | None, here: str = "", own: bool | None = None,
+               resets: bool = False) -> str | None:
         """Why this request may run without asking the hub; None when the hub is to be asked (which says nothing
-        about whether it would be allowed)."""
-        if task_id is None or not self.rules or not permissions.command_of(data):
+        about whether it would be allowed). `here`: the folder the agent's CLI was started in; `own`: its worker
+        says that folder is the agent's own to change; `resets`: the CLI returns there after a line that left
+        it."""
+        if task_id is None or not self.rules:
             return None
         ctx = self.context(task_id)
         if not ctx or ctx.get("local") is not True or ctx.get("rules") != self.rules:
@@ -85,7 +88,9 @@ class Local:
             denied = [(str(d["tool"]), str(d["pattern"])) for d in ctx.get("denies") or []]
         except (TypeError, KeyError):
             return None         # not what the hub sends: nothing is answered by it
-        level, why = permissions.tier(tool, data, protected, inside)
+        ground = permissions.ground_of(protected, inside, here, own, resets, ctx.get("run") is True,
+                                       str(ctx.get("repo") or ""))
+        level, why = permissions.tier(tool, data, ground=ground)
         if level != permissions.SAFE:
             return None
         command = permissions.command_of(data)

@@ -155,6 +155,7 @@ create table if not exists workspaces(
     routine_by text not null default 'architect',  -- who answers routine permission requests: architect | people
     merge_by text not null default 'agents',       -- who merges a reviewed, green PR: agents (the hub) | people
     safe_by text not null default 'laptop',        -- who allows an agent's safe requests: its laptop | the hub
+    run_by text not null default 'ask',            -- a program the rules cannot read, in its own folder: ask | agents
     twin text not null default '{}',              -- mirrors in real systems: {"jira": {...}, "confluence": {...}}
     sandbox text not null default '{}',           -- per-task Docker environment: {"compose": ..., "test": [...]}
     staffing text not null default '{}',          -- the architect's team and how many the hub may run (staffing.py)
@@ -1410,11 +1411,14 @@ class Store:
 
     def update_workspace(self, name: str, **fields) -> dict:
         allowed = {"deploy", "pre_push_review", "merge_method", "ci_required", "review_required", "policy",
-                   "required_checks", "rules", "twin", "sandbox", "staffing", "routine_by", "merge_by", "safe_by"}
+                   "required_checks", "rules", "twin", "sandbox", "staffing", "routine_by", "merge_by", "safe_by",
+                   "run_by"}
         if fields.get("routine_by") not in (None, "architect", "people"):
             raise StoreError("routine_by is architect or people")
         if fields.get("safe_by") not in (None, "laptop", "hub"):
             raise StoreError("safe_by is laptop or hub")
+        if fields.get("run_by") not in (None, "ask", "agents"):
+            raise StoreError("run_by is ask or agents")
         if fields.get("merge_by") not in (None, "agents", "people"):
             raise StoreError("merge_by is agents or people")
         bad = set(fields) - allowed
@@ -2064,7 +2068,7 @@ class Store:
 
     # ---------- permissions ----------
     def find_rule(self, agent: str, room: str, tool: str, command: str,
-                  protected: tuple[str, ...] = (), inside: tuple[str, ...] = ()) -> dict | None:
+                  protected: tuple[str, ...] = (), inside: tuple[str, ...] = (), ground=None) -> dict | None:
         """The standing answer that covers this tool call, if a person gave one. A deny wins over an allow. A line
         of several commands is allowed when standing allows cover each of its risky parts (its kinds: `git rm`),
         so a look-around that differs in one flag does not ask again."""
@@ -2075,7 +2079,7 @@ class Store:
                 if r["behavior"] == behavior and covers(r["pattern"], command):
                     return r
         allows_ = [r for r in rows if r["behavior"] == "allow"]
-        if command and covered([r["pattern"] for r in allows_], command, protected, inside):
+        if command and covered([r["pattern"] for r in allows_], command, protected, inside, ground, tool):
             return allows_[0]
         return None
 

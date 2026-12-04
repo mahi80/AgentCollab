@@ -316,6 +316,7 @@ class WorkspaceSettingsIn(BaseModel):
     pre_push_review: bool | None = None   # internal MR: another agent approves before anything is pushed
     routine_by: str | None = None         # who answers routine permission requests: architect | people
     safe_by: str | None = None            # who allows safe permission requests: the agent's laptop | hub
+    run_by: str | None = None             # a program the rules cannot read, in the agent's own folder: ask | agents
     merge_by: str | None = None           # who merges a reviewed, green PR: agents | people
     merge_method: str | None = None
     ci_required: bool | None = None
@@ -469,6 +470,9 @@ class PermissionIn(BaseModel):
     input: dict = Field(default_factory=dict)            # what the tool would be called with
     room: str | None = None                              # default: the task's room, else general
     task_id: int | None = None
+    cwd: str | None = Field(default=None, max_length=600)    # the folder the agent's CLI was started in
+    own: bool | None = None                              # its worker says that folder is the agent's own to change
+    resets: bool | None = None                           # its CLI returns to that folder after a line that left it
 
 
 class PermissionLine(BaseModel):
@@ -1372,10 +1376,17 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                      f"- Token budget per task: {pol['max_tokens_per_task']:,}.\n"
                      "- No secrets in code. Work only on your task's branch. Never merge"
                      + ("." if granted else "; never edit CI config.")
-                     + "\n- Shell commands: stay in the folder you are started in and give paths from there "
-                       "(`cat src/app/x.py`), one command to a line. Reading and the project's own checks need "
-                       "nobody. A line that leaves the folder (`cd`, `..`, a full path), reaches the network or "
-                       "changes the machine waits for a person, and your task waits with it.")
+                     + "\n- Shell commands: you work in your task's own folder; give paths from there "
+                       "(`cat src/app/x.py`). What you change there needs nobody: files, formatters, `sed -i`, "
+                       "your own commits. Reading anywhere in the project, its checks, and its pull requests and "
+                       "runs on GitHub need nobody either. "
+                     + ("A script or code written into the command line runs without asking unless the line shows "
+                        "it reaching outside your folder. " if (ws or {}).get("run_by") == "agents" else
+                        "A script or code written into the command line is looked at first (put it in one "
+                        "command, not ten). ")
+                     + "A change outside your task's folder, a push, the network, a new package, a secret or a "
+                       "protected path waits for a person, and your task waits with it: `cd` elsewhere only to "
+                       "read there.")
         parts.append("## Code quality" + QUALITY_RULES)
         box = (ws["sandbox"] if ws else None) or {}
         if box:
@@ -4019,10 +4030,12 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await say(a["room"], f"💬 @{a['requester']} answer to #{aid}: {a['reason']}", sender=me["name"])
         return a
 
-    def permission_ground(me: dict, task_id: int | None, room: str | None) -> tuple:
-        """What a permission request is judged against: its task, its room and project, the project's protected
-        paths, and what counts as inside the agent's own worktree. The hub judges by it, and so does a laptop
-        that answers its agent's safe requests by itself: it is handed the same."""
+    def permission_ground(me: dict, task_id: int | None, room: str | None, here: str = "",
+                          own: bool | None = None, resets: bool = False) -> tuple:
+        """What a permission request is judged against: its task, its room and project, and the ground the rules
+        stand on (the project's protected paths, which folders are the agent's own, where its line starts, what
+        the project lets its agents run). The hub judges by it, and so does a laptop that answers its agent's
+        safe requests by itself: it is handed the same."""
         task = store.require_task(task_id) if task_id is not None else None
         room = store.require_room(room or (task["room"] if task else "general"))["name"]
         # the task and the room a request names in its body are in the agent's own projects, like any it names
@@ -4031,19 +4044,27 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         from .policy import merged_policy
         protected = permissions.fragments(merged_policy(ws["policy"] if ws else None)["protected_paths"])
         # a full path into its own worktree is inside it, and so is the checkout its worker makes it for a review
-        inside = (f"-worktrees/agent__{me['name']}__", f"-worktrees/review__{me['name']}__")
-        return task, room, ws, protected, inside
+        inside = [f"-worktrees/agent__{me['name']}__", f"-worktrees/review__{me['name']}__"]
+        if task and task.get("branch") and task.get("assignee") == me["name"]:
+            # the task it works on, whoever's name its branch carries: a task that changed hands keeps its branch,
+            # and its folder is named after the branch
+            inside.append(f"-worktrees/{task['branch'].replace('/', '__')}/")
+        ground = permissions.ground_of(protected, inside, here or "", own, resets,
+                                       (ws or {}).get("run_by", "ask") == "agents", (ws or {}).get("repo") or "")
+        return task, room, ws, ground
 
     @app.get("/api/permissions/context")
     async def permission_context(task_id: int | None = None, room: str | None = None,
                                  me: dict = Depends(principal)):
         """What a laptop needs to answer its agent's safe requests the way the hub would: the project's protected
-        paths, the agent's own worktrees, what a person denied it from now on, and which rules the hub judges by
-        (`rules`: a laptop with other rules asks the hub). `local` false: this project keeps safe requests with
-        the hub. Good for `ttl` seconds; a laptop that cannot get it asks the hub about everything."""
-        _, room, ws, protected, inside = permission_ground(me, task_id, room)
+        paths, the agent's own folders, whether the project lets its agents run programs the rules cannot read,
+        what a person denied that agent from now on, and which rules the hub judges by (`rules`: a laptop with
+        other rules asks the hub). `local` false: this project keeps safe requests with the hub. Good for `ttl`
+        seconds; a laptop that cannot get it asks the hub about everything."""
+        _, room, ws, g = permission_ground(me, task_id, room)
         return {"room": room, "task_id": task_id, "local": (ws or {}).get("safe_by", "laptop") == "laptop",
-                "rules": permissions.fingerprint(), "protected": list(protected), "inside": list(inside),
+                "rules": permissions.fingerprint(), "protected": list(g.protected), "inside": list(g.inside),
+                "run": g.runs, "repo": g.repo,
                 "denies": store.standing_denials(me["name"], room), "ttl": PERMISSION_CONTEXT_TTL}
 
     @app.post("/api/permissions/log")
@@ -4051,7 +4072,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         """A laptop reports what it answered by itself, after the fact: the safe requests it allowed by the hub's
         rules (they are on the record like the ones the hub allows), and the requests the hub's host turned
         away before the hub saw them (nobody denied those: people are told once a day what their host does)."""
-        _, room, _, _, _ = permission_ground(me, body.task_id, body.room)
+        _, room, _, _ = permission_ground(me, body.task_id, body.room)
         for x in body.allowed:
             await log(me["name"], "permission.local", f"room:{room}",
                       {"what": x.what[:200], "why": x.why[:200], "n": x.n, "task": body.task_id})
@@ -4071,17 +4092,21 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         return {"allowed": sum(x.n for x in body.allowed), "blocked": turned_away}
 
     @app.post("/api/permissions")
-    async def ask_permission(body: PermissionIn, me: dict = Depends(principal)):
+    async def ask_permission(body: PermissionIn, me: dict = Depends(principal),
+                             x_cwd: str | None = Header(default=None)):
         """An agent asks whether it may make a tool call it cannot make on its own. A standing answer decides at
         once (status approved or rejected, no id); otherwise it waits for a person like any approval."""
-        task, room, ws, protected, inside = permission_ground(me, body.task_id, body.room)
-        level, why = permissions.tier(body.tool, body.input, protected, inside)
-        line = (f"{body.tool}: {permissions.describe(body.tool, body.input, inside)}"   # what a person reads
+        # an older laptop says where its agent runs only in a header: that counts when it is one of the agent's
+        # own folders, and says nothing otherwise
+        task, room, ws, g = permission_ground(me, body.task_id, body.room, body.cwd or x_cwd or "", body.own,
+                                              bool(body.resets))
+        level, why = permissions.tier(body.tool, body.input, ground=g)
+        line = (f"{body.tool}: {permissions.describe(body.tool, body.input, g.inside)}"   # what a person reads
                 if permissions.command_of(body.input) else permissions.summary(body.tool, body.input))
         # a critical request goes to a person every time: no standing answer covers it
         rule = None if level == permissions.CRITICAL else store.find_rule(
-            me["name"], room, body.tool, permissions.command_of(body.input), protected, inside)
-        if not rule and level == permissions.SAFE:      # it only reads, or runs the project's checks
+            me["name"], room, body.tool, permissions.command_of(body.input), ground=g)
+        if not rule and level == permissions.SAFE:      # it reads, runs the project's checks, or changes its own folder
             await log(me["name"], "permission.auto", f"room:{room}", {"what": line[:200], "why": why})
             return {"id": None, "kind": "permission", "room": room, "action": line, "rule": None,
                     "status": "approved", "decided_by": "hub", "tier": level,
@@ -4093,11 +4118,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                     "decided_by": rule["created_by"],
                     "reason": f"standing answer #{rule['id']}: {rule['behavior']} {rule['pattern'] or body.tool}"}
         crit = level == permissions.CRITICAL
-        # the first line is for a person: why a critical one needs them; a routine one stays in its worktree
-        head = f"⚠️ critical: {why}" if crit else "routine: it changes only its own worktree"
+        # the first line is for a person: why it came to somebody ("routine: " also marks what an architect may answer)
+        head = f"⚠️ critical: {why}" if crit else f"routine: {why}"
         a = store.request_approval(room, me["name"], line, f"{head}\n\n"
                                    + permissions.detail(body.input), kind="permission", task_id=body.task_id,
-                                   ref=body.tool, options=permissions.scopes(body.input, protected, inside))
+                                   ref=body.tool, options=permissions.scopes(body.input, ground=g, tool=body.tool))
         await log(me["name"], "permission.asked", f"approval:{a['id']}", {"what": line[:200], "tier": level})
         await events.emit("approval", a)
         await say(room, f"🔐 Permission #{a['id']} @here: {me['name']} wants to "
@@ -4117,13 +4142,67 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 requires=["plan"], workspace=ws["name"], parent_id=task["id"] if task else None))
         return {**a, "tier": level}
 
+    def permissions_again(room: str | None = None, limit: int = 200) -> dict:
+        """The permission requests that reached somebody, judged again by the rules as they are now: how many
+        would need nobody today, and why the rest would still ask. `as_recorded`: with nothing assumed about where
+        each ran (requests kept before 0.28.3 do not say). `in_its_folder`: had its laptop said it ran in its own
+        task folder, as a 0.28.3 laptop does for a task's run."""
+        from .policy import merged_policy
+        asked = [a for a in store.list_approvals() if a["kind"] == "permission"
+                 and (not room or a["room"] == room)][:limit]
+        out = {"asked": len(asked), "answered_by": {}, "as_recorded": {}, "in_its_folder": {}, "unread": 0,
+               "still": {}}
+        for a in asked:
+            by = a.get("decided_by") or "nobody yet"
+            by = "the architect" if "plan" in ((store.get_agent(by) or {}).get("capabilities") or []) else (
+                by if by == "nobody yet" else "people")
+            out["answered_by"][by] = out["answered_by"].get(by, 0) + 1
+            data, whole = permissions.recorded(a["detail"])
+            if data is None:
+                out["unread"] += 1
+                continue
+            task = store.get_task(a["task_id"]) if a.get("task_id") else None
+            ws = store.get_workspace(task["workspace"]) if task and task.get("workspace") else None
+            ws = ws or store.get_workspace(workspace_of_room(a["room"]) or "")
+            protected = permissions.fragments(merged_policy(ws["policy"] if ws else None)["protected_paths"])
+            inside = [f"-worktrees/agent__{a['requester']}__", f"-worktrees/review__{a['requester']}__"]
+            if task and task.get("branch") and task.get("assignee") == a["requester"]:
+                inside.append(f"-worktrees/{task['branch'].replace('/', '__')}/")
+            text = permissions.command_of(data) or str(data.get("file_path") or "")
+            here = re.search(r"[A-Za-z]:[\\/][^\s'\"]*?-worktrees[\\/][^\\/\s'\"]+|/[^\s'\"]*?-worktrees/[^/\s'\"]+",
+                             text)       # the task folder its own line names, if it names one
+            repo, runs = (ws or {}).get("repo") or "", (ws or {}).get("run_by", "ask") == "agents"
+            for key, g in (("as_recorded", permissions.ground_of(protected, inside, repo=repo)),
+                           ("in_its_folder", permissions.ground_of(
+                               protected, inside, here.group(0) if here else "", True, True, runs, repo))):
+                level, why = permissions.tier(a.get("ref") or "Bash", data, ground=g)
+                if not whole and level == permissions.SAFE:     # part of it was not kept: nobody can say it is safe
+                    level, why = permissions.ROUTINE, "too long to have been kept whole"
+                out[key][level] = out[key].get(level, 0) + 1
+                if key == "in_its_folder" and level != permissions.SAFE:
+                    out["still"][f"{level}: {why}"] = out["still"].get(f"{level}: {why}", 0) + 1
+        out["still"] = [{"why": k, "n": n} for k, n in sorted(out["still"].items(), key=lambda kv: -kv[1])]
+        return out
+    app.state.permissions_again = permissions_again
+
+    @app.get("/api/permissions/replay")
+    async def permission_replay(room: str | None = None, me: dict = Depends(human)):
+        """What today's rules would do with the permission requests that reached somebody (the last 200)."""
+        if room:
+            fence(me, workspace_of_room(room))
+        elif not decides(me):
+            raise HTTPException(403, "name a room of yours, or ask a lead or an admin for all of them")
+        return permissions_again(room)
+
     def architect_brief(a: dict, task: dict | None, why: str) -> str:
         """What the architect reads to answer a routine request: the request, why it is routine, and the work."""
         work = (f"The agent is working on task #{task['id']}: {task['title']}\n{(task['detail'] or '')[:2500]}\n"
                 if task else "The agent named no task.\n")
         return (f"permission: {a['id']}\n{a['requester']} asks to run:\n{a['action']}\n\n{a['detail'][:4000]}\n\n"
-                f"The hub judged it routine ({why}): a change inside the agent's own worktree, nothing that reaches "
-                f"outside it.\n\n{work}")
+                f"The hub's rules judged it routine: {why}. They found nothing critical in it (no push, no network "
+                "program, no secret, no protected path, no change they can see outside the agent's own task "
+                "folder), but they cannot read everything it does: that is what you look at. Deny it if what it "
+                f"runs reaches outside that folder or the project's own code.\n\n{work}")
 
     @app.post("/api/permissions/{aid}/architect")
     async def architect_decides(aid: int, body: ArchitectDecisionIn, me: dict = Depends(principal)):
