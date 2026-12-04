@@ -18,7 +18,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Web
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
-from . import __version__, gitutil, metrics, permissions, skills
+from . import __version__, design, gitutil, metrics, permissions, skills
 from . import sandbox as sandboxes
 from .atlassian import Confluence, Jira
 from .db import DatabaseUnavailable, is_postgres
@@ -38,7 +38,7 @@ SIGNED_OUT = re.compile(r"not logged in|please run /login|not signed in|please s
                         r"failed to authenticate|oauth session expired|token has been revoked", re.I)
 # The oldest AgentCollab a laptop may run without missing a fix to what runs there (daemon, worker, MCP server).
 # Raised only when such a fix ships: a release that changes only the hub asks nobody to upgrade a laptop.
-LAPTOP_MIN = "0.27.1"
+LAPTOP_MIN = "0.28.0"
 # Below this a laptop's agents cannot do their work at all (before 0.25.5 not one of their commands ran), so the
 # hub has it run none until it is upgraded: work done blind costs more than work that waits. Raised only for a
 # fix of that weight.
@@ -74,6 +74,7 @@ IDLE_HELD = 120     # seconds nothing has touched a task that its worker holds w
 # itself wrote the words before it: an agent's own report may quote a page
 HANDED_BACK = "handed back: the hub refused a step: "
 NO_CHANGES = "(no changes were made)"      # how a worker ends the report of a task that changed no file
+NEW_KINDS = {"design": "0.28.0"}            # kinds of task, and the first AgentCollab whose workers know them
 HOST_PAGE = re.compile(r"(?P<lead>^" + re.escape(HANDED_BACK) + r"|the hub could not open the pull request: )"
                        r"(?P<status>\d{3}): \s*<(?:!doctype html|html)\b.*", re.I | re.S)
 
@@ -255,6 +256,18 @@ class PlanIn(BaseModel):
     summary: str = ""
     tasks: list[dict]
     team: list[dict] | None = None        # the agents the plan needs: [{"role": "backend", "count": 2}]
+    design: dict[str, str] | None = None  # the documents it builds on, in Markdown: architecture, stack, detail
+
+
+class DesignIn(BaseModel):
+    """The architect's answer to a design task: the documents by key (architecture, stack, detail)."""
+    design: dict[str, str]
+    summary: str = ""
+
+
+class AskDesignIn(BaseModel):
+    inputs: str = ""                      # what the person who asks wants looked at or changed
+    planner: str = "any"
 
 
 class ChangeIn(BaseModel):
@@ -905,7 +918,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         authorization: str | None = Header(default=None), x_agent_token: str | None = Header(default=None),
         x_workspace: str | None = Header(default=None), x_instance: str | None = Header(default=None),
         x_cwd: str | None = Header(default=None), x_host: str | None = Header(default=None),
-        x_client: str | None = Header(default=None),
+        x_client: str | None = Header(default=None), x_version: str | None = Header(default=None),
     ) -> dict:
         token = presented(authorization, x_agent_token)
         agent = known(token, request.client.host if request.client else "")
@@ -934,6 +947,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             fence(agent, *workspace_of(request.url.path, request.path_params, request.query_params))
         agent["instance"] = x_instance[:64] if x_instance else None
         agent["client"] = (x_client or "")[:100]
+        agent["version"] = (x_version or "")[:20]       # the AgentCollab it runs; none said: older than 0.28
         if x_instance:
             store.renew_instance_leases(agent["name"], agent["instance"])
             store.heartbeat_session(x_instance[:64], agent["name"], agent["scope"], (x_cwd or "")[:300],
@@ -1370,6 +1384,16 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 f"- {p['title']}" for p in plans[-1]["plan"]["tasks"]))
         docs = [a for a in store.list_artifacts(workspace) if a["current_version"] and a["kind"] != "skill"] \
             if workspace else []
+        drawn = design.find(docs)
+        if drawn and not (task and task["kind"] in ("plan", "design")):     # its author has it whole in the prompt
+            parts.append(
+                "## Design (what this project builds: read the part your task touches before you write, with "
+                "read_artifact)\n"
+                + "\n".join(f"- {drawn[k]['id']}: {drawn[k]['name']} v{drawn[k]['current_version']} "
+                            f"({design.HOLDS[k]})" for k in design.KEYS if k in drawn)
+                + "\nBuild what it says, with what it names. Where your task cannot be done as designed, or the "
+                  "design is wrong, stop and say so in your report: a person changes the design, a task does not. "
+                  "A reviewer checks a change against it.")
         if docs:
             parts.append("## Project documents (read_artifact)\n" + "\n".join(
                 f"- {a['id']}: {a['kind'].upper()} {a['name']} v{a['current_version']}" for a in docs))
@@ -1880,6 +1904,32 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             freed.append(u)
         return freed
 
+    def unknown_to(me: dict) -> dict[str, str]:
+        """The kinds of task this caller's AgentCollab does not know, with the version that does. A worker takes
+        a task of a kind it has never heard of for ordinary work: it would let its agent loose on the folder it
+        runs in and report whatever came of it as done."""
+        from .selfupdate import newer
+        return {kind: since for kind, since in NEW_KINDS.items()
+                if not me.get("version") or newer(since, me["version"])}
+
+    async def say_why_it_waits(me: dict, skip: dict[str, str]) -> None:
+        """A task of a kind this caller's AgentCollab does not know is passed over, and it may be the only one
+        that could take it: say so once, on the task and in its room, or it waits with nobody knowing why."""
+        for x in store.list_tasks(status="open"):
+            if (x["kind"] not in skip or x["assignee"] not in ("any", me["name"])
+                    or not set(x["requires"]) <= set(me["capabilities"])
+                    or (me["workspaces"] and x["workspace"] not in me["workspaces"])
+                    or store.recall(HUB, f"told:too-new:{x['id']}:{me['name']}")):
+                continue
+            store.remember(HUB, f"told:too-new:{x['id']}:{me['name']}", "1")
+            runs = f"AgentCollab {me['version']}" if me.get("version") else "an AgentCollab older than 0.28"
+            store.note(x["id"], f"hub: {me['name']} asked for work and was not given this: it runs {runs}, and a "
+                                f"{x['kind']} task needs {skip[x['kind']]}")
+            await say(x["room"], f"⏳ Task #{x['id']} {x['title']} waits: {me['name']} runs {runs}, and a "
+                                 f"{x['kind']} task needs {skip[x['kind']]} where it is taken. A laptop that "
+                                 "updates itself gets there once its agents are idle; otherwise upgrade the "
+                                 "AgentCollab on its laptop.")
+
     @app.post("/api/tasks/claim")
     async def claim(body: ClaimIn, me: dict = Depends(principal)):
         fence(me, body.workspace, workspace_of_room(body.room))
@@ -1889,8 +1939,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             store.require_workspace(body.workspace)
         if body.task_id is None and not body.resume:     # it asks for whatever is next: what it holds is idle
             await free_idle_held(me)
+        skip = unknown_to(me)
+        if skip and body.task_id is None:
+            await say_why_it_waits(me, skip)
         t = store.claim_task(me["name"], body.room, body.task_id, workspace or None, scoped, me["instance"],
-                             body.resume)
+                             body.resume, skip=skip)
         if t:
             await log(me["name"], "task.claim", f"task:{t['id']}")
             await task_changed(t)
@@ -2455,24 +2508,29 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         fname = _re.sub(r"[^A-Za-z0-9._-]+", "_", Path(fname).name).lstrip(".")[:120] or "file"
         return fname, data
 
-    async def save_version(art: dict, fname: str, data: bytes, summary: str, me: dict,
-                           task_id: int | None) -> dict:
+    def keep_version(art: dict, fname: str, data: bytes, summary: str, author: str, status: str,
+                     task_id: int | None) -> dict:
+        """A new version of a document: its file, and its row. Who is told and who approves is the caller's."""
         import hashlib
 
         from .extract import extract_text
-        human_author = decides(me)       # a lead's or an admin's version is current at once; others' wait
         d = files_root / str(art["id"])
         d.mkdir(parents=True, exist_ok=True)
         tmp_n = len(art.get("versions") or []) + 1
         path = d / f"v{tmp_n}-{fname}"
         path.write_bytes(data)
         v = store.add_version(art["id"], fname, str(path), hashlib.sha256(data).hexdigest(), len(data),
-                              extract_text(fname, data), summary, me["name"],
-                              "current" if human_author else "proposed", task_id)
+                              extract_text(fname, data), summary, author, status, task_id)
         if v["version"] != tmp_n:  # concurrent upload took the number: keep path in sync
             new = d / f"v{v['version']}-{fname}"
             path.rename(new)
             store.set_version_path(v["id"], str(new))
+        return v
+
+    async def save_version(art: dict, fname: str, data: bytes, summary: str, me: dict,
+                           task_id: int | None) -> dict:
+        human_author = decides(me)       # a lead's or an admin's version is current at once; others' wait
+        v = keep_version(art, fname, data, summary, me["name"], "current" if human_author else "proposed", task_id)
         room = art["workspace"] or "general"
         if human_author:
             await say(room, f"📎 {me['name']} added {art['kind'].upper()} “{art['name']}” v{v['version']}"
@@ -2775,13 +2833,194 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             ws_ = store.require_workspace(t["workspace"])
             lines += ("\n\n👥 Team, worked out from the tasks: "
                       + team_words(team_for(t["plan"]["tasks"], ws_["review_required"])))
+        lines += design_words(t)
         a = store.request_approval(t["room"], by, f"Approve plan for: {t['title'].removeprefix('Plan: ')}",
                                    f"{t['plan'].get('summary', '')}\n\n{lines}".strip(), kind="plan",
                                    task_id=t["id"])
+        for d in (t["plan"].get("design") or {}).values():      # its documents are decided with it
+            store.set_version_approval(d["artifact"], d["version"], a["id"])
         await events.emit("approval", a)
-        await say(t["room"], f"🗺️ Plan #{t['id']} ready ({len(t['plan']['tasks'])} tasks). Approval #{a['id']} "
-                             f"@here: approve, edit, or reject with feedback.")
+        with_design = " with its design" if t["plan"].get("design") else ""
+        await say(t["room"], f"🗺️ Plan #{t['id']} ready ({len(t['plan']['tasks'])} tasks){with_design}. Approval "
+                             f"#{a['id']} @here: approve, edit, or send it back with what to change.")
         return a
+
+    # ---------- the design: the architecture, the tech stack and why, the low-level design ----------
+    def design_of(ws_name: str | None) -> dict[str, dict]:
+        """A project's design documents by key (architecture, stack, detail): those it has."""
+        return design.find(store.list_artifacts(ws_name)) if ws_name else {}
+
+    def design_words(t: dict) -> str:
+        """What a plan's or a design task's approval says about the documents that came with it."""
+        plan = t["plan"] or {}
+        made = plan.get("design") or {}
+        said = ""
+        if made:
+            said += "\n\n📐 Design: " + ", ".join(
+                d["name"] + (f" (v{d['was']} → v{d['version']})" if d.get("was") else " (new)")
+                for d in (made[k] for k in design.KEYS if k in made))
+        if plan.get("design_kept"):
+            said += ("\n" if made else "\n\n📐 Design: ") + "unchanged: " + ", ".join(plan["design_kept"])
+        if plan.get("design_missing"):
+            said += ("\n\n⚠️ No " + " / ".join(plan["design_missing"]) + " came with this"
+                     + (" plan" if t["kind"] == "plan" else " design")
+                     + ": send it back to ask for it, or ask for the design under Docs.")
+        for note in plan.get("design_notes") or []:
+            said += f"\n⚠️ {note}"
+        return said
+
+    async def propose_design(t: dict, parts: dict[str, str], me: dict) -> dict:
+        """The documents an architect wrote for a plan or a design task, each kept as a proposed version of the
+        project's document of that name (made, where the project has none). Nothing is current until a person
+        approves the plan or the design they came with. Returns what goes into the task's plan: `design` (by key:
+        the artifact, its proposed version, the version it would replace), `design_kept` (the documents left as
+        they are), `design_missing` (those the project still lacks) and `design_notes`."""
+        if not t["workspace"]:
+            return {"design_notes": ["design documents are kept per project, and this room is in none: "
+                                     "they were left out"]} if parts else {}
+        for row in store.proposed_by_task(t["id"]):     # what this task proposed before is replaced, not added to
+            store.decide_version(row["artifact_id"], row["version"], False)
+            await events.emit("artifact", store.get_artifact(row["artifact_id"]))
+        have = design_of(t["workspace"])
+        written = {k: design.clean(v) for k, v in (parts or {}).items()
+                   if k in design.KEYS and isinstance(v, str) and not design.unchanged(v)}
+        made: dict[str, dict] = {}
+        kept: list[str] = []
+        aside: list[str] = []
+        for key in design.KEYS:
+            art = have.get(key)
+            if key not in written:
+                if art and art["current_version"]:
+                    kept.append(art["name"])
+                continue
+            if art and art["current_version"]:
+                now = store.get_version(art["id"], art["current_version"])["text"]
+                if now.strip() == written[key].strip():     # written out again, word for word
+                    kept.append(art["name"])
+                    continue
+            if not art:
+                try:
+                    art = store.create_artifact(t["workspace"], design.NAMES[key], "spec", me["name"])
+                except StoreError as e:     # the name is taken by something that is no document (a skill)
+                    aside.append(f"{design.NAMES[key]} was not kept: {e}")
+                    continue
+            v = keep_version(art, f"{art['name']}.md", written[key].encode(),
+                             f"with task #{t['id']}: {t['title']}"[:200], me["name"], "proposed", t["id"])
+            made[key] = {"artifact": art["id"], "version": v["version"], "name": art["name"],
+                         "was": art["current_version"]}
+            await log(me["name"], "artifact.version", f"artifact:{art['id']}",
+                      {"version": v["version"], "status": "proposed", "task": t["id"]})
+            await events.emit("artifact", store.get_artifact(art["id"]))
+        lacking = [design.NAMES[k] for k in design.KEYS
+                   if k not in made and not (have.get(k) and have[k]["current_version"])]
+        out: dict = {}
+        for name, value in (("design", made), ("design_kept", kept), ("design_missing", lacking),
+                            ("design_notes", design.notes(written) + aside)):
+            if value:
+                out[name] = value
+        return out
+
+    async def settle_design(t: dict, approve: bool, by: str) -> list[str]:
+        """A person decided the plan or the design task these documents came with: its proposed versions become
+        current, or are turned down with it. A document a person put a newer version of while this one waited
+        keeps theirs. Returns what to say about it."""
+        said = []
+        for d in ((t["plan"] or {}).get("design") or {}).values():
+            art = store.get_artifact(d["artifact"])
+            row = next((v for v in (art or {}).get("versions") or [] if v["version"] == d["version"]), None)
+            if not row or row["status"] != "proposed":
+                continue                                    # decided on its own meanwhile
+            theirs = approve and art["current_version"] and art["current_version"] > d["version"]
+            store.decide_version(art["id"], d["version"], approve and not theirs)
+            if theirs:
+                said.append(f"{art['name']} stays at v{art['current_version']}, which a person wrote after "
+                            f"v{d['version']} was proposed")
+            elif approve:
+                said.append(f"{art['name']} v{d['version']}")
+            await log(by, f"artifact.{'approved' if approve and not theirs else 'rejected'}",
+                      f"artifact:{art['id']}", {"version": d["version"], "task": t["id"]})
+            await events.emit("artifact", store.get_artifact(art["id"]))
+        return said
+
+    def sent_back(t: dict, by: str, reason: str) -> str:
+        """The task's plan with what a person said when they sent it back: its author reads it the next time."""
+        plan = dict(t["plan"] or {})
+        plan["sent_back"] = [*(plan.get("sent_back") or []), {"by": by, "reason": (reason or "").strip()[:4000]}][-6:]
+        return json.dumps(plan)
+
+    @app.post("/api/workspaces/{name}/design")
+    async def ask_design(name: str, body: AskDesignIn, me: dict = Depends(human)):
+        """A lead or an admin asks the architect for the project's design: its architecture, its tech stack and
+        why, and its low-level design, from the code as it stands and from what the person wants looked at or
+        changed. The answer is three project documents, and nothing is current until a person approves them."""
+        ws = store.require_workspace(name)
+        fence(me, name)
+        if not decides(me):
+            raise HTTPException(403, "a lead or an admin asks for the design")
+        for x in store.list_tasks():
+            if x["kind"] == "design" and x["workspace"] == name and x["status"] in ("open", "claimed", "review",
+                                                                                   "blocked"):
+                raise StoreError(f"design task #{x['id']} of {name} is under way: decide that one first, or add "
+                                 "what you want to it", 409)
+        if body.planner != "any" and "plan" not in (store.get_agent(body.planner) or {}).get("capabilities", []):
+            raise StoreError(f"{body.planner} is not an agent that plans")
+        asked = " ".join(body.inputs.split())
+        has = design_of(name)
+        title = ("Design: " + (asked[:90] + ("…" if len(asked) > 90 else "") if asked else
+                               f"{'revise' if has else 'write'} the architecture, tech stack and low-level design"))
+        detail = ((f"What {me['name']} wants looked at or changed:\n{body.inputs.strip()}" if asked else
+                   f"Write down the design of {name} as it stands"
+                   + (": the documents it has are to be brought up to date." if has else "."))
+                  + "\n\nThe answer is the project's three design documents (Architecture, Tech stack, Low-level "
+                    "design), handed in with submit_design. A person approves them before they are current.")
+        room = name if store.get_room(name) else "general"
+        t = store.create_task(room, title, detail, me["name"], body.planner, requires=["plan"], workspace=name,
+                              kind="design")
+        await task_changed(t)
+        await log(me["name"], "design.asked", f"task:{t['id']}", {"workspace": ws["name"], "inputs": bool(asked)})
+        who = f"@{body.planner}" if body.planner != "any" else "the architect"
+        await say(room, f"📐 Design task #{t['id']} for {who}: the architecture, the tech stack and why, and the "
+                        f"low-level design of {name}" + (f". {me['name']}: {asked[:300]}" if asked else ""),
+                  sender=me["name"])
+        return t
+
+    @app.post("/api/tasks/{tid}/design")
+    async def submit_design(tid: int, body: DesignIn, me: dict = Depends(principal)):
+        """The architect's answer to a design task. A person approves the documents, changes one, or sends them
+        back with what to change."""
+        t = store.require_task(tid)
+        if t["kind"] != "design":
+            raise StoreError(f"task {tid} is not a design task")
+        if t["claimed_by"] != me["name"] and not over(me, t):
+            raise HTTPException(403, f"claim design task {tid} first")
+        if not any(k in design.KEYS and isinstance(v, str) and not design.unchanged(v)
+                   for k, v in body.design.items()):
+            raise StoreError("a design has at least one of its documents written out: architecture, stack "
+                             "(the tech stack and why) or detail (the low-level design), in Markdown")
+        plan = {"summary": body.summary.strip()[:4000],
+                **({"sent_back": t["plan"]["sent_back"]} if (t["plan"] or {}).get("sent_back") else {}),
+                **await propose_design(t, body.design, me)}
+        for a in store.list_approvals("pending"):
+            if a["kind"] == "design" and a["task_id"] == tid:
+                store.decide_approval(a["id"], HUB, False, "superseded by a newer design")
+        if not plan.get("design"):      # every document came back as it is
+            t = await task_changed(store.update_task(
+                tid, plan=json.dumps(plan), status="done", lease_expires=None,
+                result=f"the design stands as it is: {plan['summary'] or 'nothing in it had to change'}"))
+            await say(t["room"], f"📐 Design #{tid}: nothing in the design of {t['workspace']} had to change. "
+                                 f"{plan['summary']}".strip(), sender=me["name"])
+            return t
+        t = await task_changed(store.update_task(tid, plan=json.dumps(plan), status="review", lease_expires=None))
+        await log(me["name"], "design.submitted", f"task:{tid}", {"documents": sorted(plan["design"])})
+        a = store.request_approval(t["room"], me["name"], f"Approve the design of {t['workspace']}",
+                                   f"{plan['summary']}{design_words(t)}".strip(), kind="design", task_id=tid)
+        for d in plan["design"].values():
+            store.set_version_approval(d["artifact"], d["version"], a["id"])
+        await events.emit("approval", a)
+        await say(t["room"], f"📐 Design #{tid} ready: {', '.join(d['name'] for d in plan['design'].values())}. "
+                             f"Approval #{a['id']} @here: read it, approve it, change a document yourself, or "
+                             "send it back with what to change.")
+        return t
 
     @app.post("/api/tasks/{tid}/plan")
     async def submit_plan(tid: int, body: PlanIn, me: dict = Depends(principal)):
@@ -2802,6 +3041,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             plan["team"], left_out = check_team(body.team, strict=False)
             if left_out:
                 plan["team_left_out"] = left_out
+        if (t["plan"] or {}).get("sent_back"):      # what people said about its earlier versions stays with it
+            plan["sent_back"] = t["plan"]["sent_back"]
+        plan.update(await propose_design(t, body.design or {}, me))
         t = await task_changed(store.update_task(tid, plan=json.dumps(plan), status="review", lease_expires=None))
         await log(me["name"], "plan.submitted", f"task:{tid}", {"tasks": len(tasks),
                                                                 "team": team_words(plan.get("team") or [])})
@@ -4001,13 +4243,37 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                     await doc_changed(store.get_artifact(row["artifact_id"]), v["version"], me["name"])
                 await log(me["name"], f"artifact.{'approved' if body.approve else 'rejected'}",
                           f"artifact:{row['artifact_id']}", {"version": v["version"]})
+        if a["kind"] == "design" and a["decided_by"] != HUB:
+            dt = store.require_task(a["task_id"])
+            now = await settle_design(dt, body.approve, me["name"])
+            if body.approve:
+                dt = await task_changed(store.update_task(
+                    dt["id"], status="done", lease_expires=None, claimed_instance=None,
+                    result=f"approved by {me['name']}: " + ("; ".join(now) or "nothing new")))
+                await say(dt["room"], f"📐 The design of {dt['workspace']} is current: "
+                                      f"{'; '.join(now) or 'as it was'}. Every brief names it from now on. If "
+                                      "planned work should change with it, ask what a document changes under Docs.",
+                          sender=me["name"])
+            else:  # back to the architect with what the person wants different
+                store.update_task(dt["id"], status="claimed" if dt["claimed_by"] else "open", attempts=0,
+                                  claimed_instance=None, lease_expires=store_lease(),
+                                  plan=sent_back(dt, me["name"], body.reason))
+                store.note(dt["id"], f"{me['name']} sent the design back: {body.reason or 'no reason given'}")
+                dt = await task_changed(store.require_task(dt["id"]))
+                who = f"@{dt['claimed_by']}" if dt["claimed_by"] else "@here"
+                await say(dt["room"], f"↩️ Design #{dt['id']} needs changes {who}: {body.reason}", sender=me["name"])
         if a["kind"] == "plan" and a["decided_by"] != HUB:
             pt = store.require_task(a["task_id"])
+            now = await settle_design(pt, body.approve, me["name"])
             if body.approve:
+                if now:
+                    await say(pt["room"], f"📐 The design that came with plan #{pt['id']} is current: "
+                                          f"{'; '.join(now)}.", sender=me["name"])
                 await apply_plan(pt, plan_tasks, me["name"])
             else:  # back to the planner with the human's feedback
-                store.update_task(pt["id"], status="claimed" if pt["claimed_by"] else "open",
-                                  lease_expires=store_lease())
+                store.update_task(pt["id"], status="claimed" if pt["claimed_by"] else "open", attempts=0,
+                                  claimed_instance=None, lease_expires=store_lease(),
+                                  plan=sent_back(pt, me["name"], body.reason))
                 store.note(pt["id"], f"{me['name']} rejected the plan: {body.reason or 'no reason given'}")
                 pt = await task_changed(store.require_task(pt["id"]))
                 who = f"@{pt['claimed_by']}" if pt["claimed_by"] else "@here"
@@ -4017,8 +4283,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             if body.approve:
                 await apply_change(ct, change_set, me["name"])
             else:  # back to the architect with what the person wants different
-                store.update_task(ct["id"], status="claimed" if ct["claimed_by"] else "open",
-                                  lease_expires=store_lease())
+                store.update_task(ct["id"], status="claimed" if ct["claimed_by"] else "open", attempts=0,
+                                  claimed_instance=None, lease_expires=store_lease(),
+                                  plan=sent_back(ct, me["name"], body.reason))
                 store.note(ct["id"], f"{me['name']} sent the change request back: {body.reason or 'no reason given'}")
                 ct = await task_changed(store.require_task(ct["id"]))
                 who = f"@{ct['claimed_by']}" if ct["claimed_by"] else "@here"

@@ -6,6 +6,7 @@ and posts the answer back. Several workers on different CLIs = agents working in
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -24,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import MCP_ARGS, __version__, gitutil, skills, winproc
+from . import MCP_ARGS, __version__, design, gitutil, skills, winproc
 from . import sandbox as sandboxes
 from .sdk import Client, HubBlocked, HubError
 from .winproc import NO_WINDOW
@@ -150,8 +151,9 @@ def usage_from_output(prompt: str, out: str) -> tuple[int, int, float | None, bo
     return len(prompt) // 4, len(out) // 4, None, True
 
 
-def _extract_json(text: str) -> dict | None:
-    """First JSON object in a model's output (tolerates code fences and chatter)."""
+def _extract_json(text: str, having: str | None = None) -> dict | None:
+    """First JSON object in a model's output (tolerates code fences and chatter). `having`: the first that has
+    this key: a reply that quotes an example payload before its answer is not answered by the example."""
     start = text.find("{")
     while start != -1:
         depth = 0
@@ -162,9 +164,12 @@ def _extract_json(text: str) -> dict | None:
                 depth -= 1
                 if depth == 0:
                     try:
-                        return json.loads(text[start:i + 1])
+                        found = json.loads(text[start:i + 1])
                     except json.JSONDecodeError:
                         break
+                    if having is None or (isinstance(found, dict) and having in found):
+                        return found
+                    break
         start = text.find("{", start + 1)
     return None
 
@@ -542,6 +547,8 @@ class Worker:
             return self.do_code_task(t)
         if t["kind"] == "plan":
             return self.do_plan(t)
+        if t["kind"] == "design":
+            return self.do_design(t)
         if t["kind"] == "change":
             return self.do_change(t)
         if t["kind"] == "doc":
@@ -798,41 +805,179 @@ class Worker:
                 "instructions in SKILL.md: " + ", ".join(f"`{skills.slug(s['name'])}`" for s in listed)
                 + ". Read a skill before doing the work it covers. Git ignores that folder. ")
 
+    @contextlib.contextmanager
+    def at_base(self, t: dict):
+        """A folder that holds the project's code as its base branch has it now, for reading: a checkout of
+        its own, thrown away afterwards. The worker's clone stands wherever it was last left, which may be weeks
+        behind. Without a repository, or where git will not make the checkout: None, the folder the worker runs in."""
+        wt = None
+        if self.repo:
+            try:
+                # named as a reviewer's checkout is: the permission rules take that for the agent's own folder
+                wt = gitutil.checkout_detached(self.repo, f"origin/{t.get('base') or 'main'}",
+                                               f"review__{self.name}__read-t{t['id']}")
+            except Exception as e:
+                self.log(f"[{self.name}] task #{t['id']}: reads the code where the worker runs (git made no "
+                         f"checkout of its own: {e})")
+        try:
+            yield wt
+        finally:
+            if wt:
+                self._task_env.pop(wt, None)
+                with contextlib.suppress(Exception):
+                    gitutil.remove_worktree(self.repo, wt)
+
+    def fits(self, prompt: str) -> bool:
+        """Whether this worker's CLI can be handed a prompt of this size (with the project's rules before it)."""
+        size = len(prompt.encode("utf-8", "replace")) + len(self.rules.encode("utf-8", "replace")) + 8
+        reads = takes_stdin(self.command) if self.stdin_prompt is None else self.stdin_prompt
+        return size <= (STDIN_LIMIT if reads and self.adapter is None else PROMPT_LIMIT)
+
+    def with_documents(self, t: dict, build) -> tuple[str, set[str]]:
+        """build(documents) with the project's documents as long as this CLI can take them: whole where that
+        fits, else each cut shorter (and saying where the rest is) until the prompt does. A long BRD, or the
+        design itself, used to make a plan "too long for this machine" where a program is started with at most
+        24,000 bytes."""
+        prompt, have = "", set()
+        for most in (20000, 8000, 3000, 1200, 400):
+            docs, have = self.documents(t, most)
+            prompt = build(docs)
+            if self.fits(prompt):
+                break
+        return prompt, have
+
+    def documents(self, t: dict, most: int = 20000) -> tuple[str, set[str]]:
+        """The project's documents for a planner's prompt: the design first (a plan builds on it), then the
+        BRD, notes, emails; `most` characters of each. Where a person sent this task's own design back, that
+        version stands in the place of the current one: it is the one to revise. And which design documents the
+        project has."""
+        def text(aid: int, version: int | None = None) -> str:
+            got = self.client.artifact_text(aid, version=version, limit=most)
+            rest = got["total_chars"] - len(got["text"])
+            return got["text"] + (f"\n[… {rest:,} more characters: read_artifact({aid}, offset={most})]"
+                                  if rest > 0 else "")
+        every = self.client.artifacts(t.get("workspace"))
+        arts = [a for a in every if a["current_version"] is not None and a["kind"] != "skill"]   # a skill is how
+        have = design.find(arts)                                                                # to work, not what
+        earlier = ((t.get("plan") or {}).get("design") or {}) if (t.get("plan") or {}).get("sent_back") else {}
+        said = ""
+        for key in design.KEYS:
+            was = earlier.get(key) or {}
+            try:
+                if was.get("artifact") and was.get("version"):
+                    body = text(was["artifact"], was["version"])
+                    said += (f"\n### THE DESIGN, {design.NAMES[key].upper()}: your earlier version, which a person "
+                             f"sent back (artifact {was['artifact']}, v{was['version']})\n{body}\n")
+                    continue
+            except HubError:
+                pass                    # it is gone: the current one, if there is one
+            if key in have:
+                body = text(have[key]["id"])
+                said += (f"\n### THE DESIGN, {design.NAMES[key].upper()}: {have[key]['name']} "
+                         f"(artifact {have[key]['id']}, v{have[key]['current_version']})\n{body}\n")
+        mine = {a["id"] for a in design.find(every).values()}
+        for art in [a for a in arts if a["id"] not in mine][:10]:
+            said += f"\n### {art['kind'].upper()}: {art['name']} (artifact {art['id']})\n{text(art['id'])}\n"
+        return said, set(have)
+
+    @staticmethod
+    def sent_back(t: dict) -> str:
+        """What people said when they sent this task's plan or design back, and the plan as it was: the next
+        version answers them. Before this, a planner was started again with the same prompt, and what the person
+        had typed was in the room and nowhere it read."""
+        plan = t.get("plan") or {}
+        said = plan.get("sent_back") or []
+        if not said:
+            return ""
+        out = ("\nA person read your earlier version and sent it back. What they said, oldest first (answer the "
+               "last; what was said before still holds):\n"
+               + "\n".join(f"- {x.get('by') or 'a person'}: {x.get('reason') or 'no reason given'}" for x in said))
+        if plan.get("tasks"):
+            out += ("\n\nYour earlier plan (change what they asked for, keep the rest):\n"
+                    + (plan.get("summary") or "").strip() + "\n" + "\n".join(
+                        f"- {x.get('key')}: {x.get('title')}"
+                        + (f" (after {', '.join(x['depends_on'])})" if x.get("depends_on") else "")
+                        for x in plan["tasks"]))
+        return out + "\n"
+
     def do_plan(self, t: dict) -> None:
-        """Planning task: draft a task breakdown for a new requirement; a human approves it before work starts."""
+        """Planning task: the design the requirement needs (the architecture, the tech stack and why, the
+        low-level design) and a task breakdown. A person approves both before work starts."""
         agents = [a for a in self.client.agents() if a["kind"] == "agent"]
         roster = "\n".join(f"- {a['name']}: {a['runtime']} ({a['surface']}), caps {a['capabilities']}" for a in agents)
-        docs = ""
-        for art in self.client.artifacts(t.get("workspace"))[:10]:  # BRD, notes, emails… the plan must honour
-            if art["current_version"] is None or art["kind"] == "skill":      # a skill is how to work, not what
-                continue
-            body = self.client.artifact_text(art["id"], limit=12000)["text"]
-            docs += f"\n### {art['kind'].upper()}: {art['name']} (artifact {art['id']})\n{body}\n"
-        if docs:
-            roster += "\n\nProject documents:" + docs
         try:
             able = self.client.skills(t.get("workspace"))
         except HubError:
             able = []
         skill_note = ("Skills the project has (give a task the ones it needs, by name):\n" + "\n".join(
             f"- {x['name']}: {x['description']}" for x in able) + "\n\n") if able else ""
-        prompt = (self.preamble(t["room"], t) + f"\nPlan this requirement (task #{t['id']}): {t['title']}\n\n"
-                  f"{t['detail']}\n\nAgents available:\n{roster}\n\n{skill_note}{self.team_note(t.get('workspace'))}"
-                  "Break it into small, independently reviewable tasks (each one PR). Reply with ONLY a JSON object:\n"
-                  '{"summary": "...", "tasks": [{"key": "t1", "title": "...", "detail": "acceptance criteria", '
-                  '"requires": ["code"], "assignee": "any", "depends_on": [], "paths": ["src/export/**"], '
-                  '"budget": 120, "skills": []}], '
-                  '"team": [{"role": "backend", "count": 2}]}\n'
-                  "depends_on lists keys of earlier tasks. paths: the files the task may change. budget: about how "
-                  "many lines it should change, tests included; plan for the least code that does the job. skills: "
-                  "names from the list above, or none. Put risks and open questions in summary.")
-        code, out = self.run_cli(prompt, task_id=t["id"], purpose="plan")
-        plan = _extract_json(out) if code == 0 else None
+        head = (self.preamble(t["room"], t) + f"\nPlan this requirement (task #{t['id']}): {t['title']}\n\n"
+                f"{t['detail']}\n" + self.sent_back(t) + f"\nAgents available:\n{roster}")
+        tail = (f"\n\n{skill_note}{self.team_note(t.get('workspace'))}" + design.WITH_A_PLAN +
+                f"\n=== {design.PLAN} ===\n"
+                "Break the requirement into small, independently reviewable tasks (each one PR) that build what "
+                "the design says; a task's detail names the part of the design it builds. Under this line, ONLY a "
+                "JSON object:\n"
+                '{"summary": "...", "tasks": [{"key": "t1", "title": "...", "detail": "acceptance criteria", '
+                '"requires": ["code"], "assignee": "any", "depends_on": [], "paths": ["src/export/**"], '
+                '"budget": 120, "skills": []}], '
+                '"team": [{"role": "backend", "count": 2}]}\n'
+                "depends_on lists keys of earlier tasks. paths: the files the task may change. budget: about how "
+                "many lines it should change, tests included; plan for the least code that does the job. skills: "
+                "names from the list above, or none. Put risks and open questions in summary.")
+        prompt, have = self.with_documents(
+            t, lambda docs: head + ("\n\nProject documents:" + docs if docs else "") + tail)
+        with self.at_base(t) as code_at:
+            code, out = self.run_cli(prompt, cwd=code_at, task_id=t["id"], purpose="plan", edits=False)
+        parts, rest = design.split(out) if code == 0 else ({}, "")
+        plan = _extract_json(rest, having="tasks") if code == 0 else None
         if not plan or not plan.get("tasks"):
             self.report(t["id"], f"could not produce a valid plan: {out[-2000:]}", "open")
             return
+        lacking = design.missing(parts, have)
+        if lacking and t.get("attempts", 1) < 2:        # once more; after that the plan goes up and says so
+            self.report(t["id"], "the reply has a plan and not the design that goes with it: "
+                        f"{', '.join(lacking)}. Each document is written under a line of its own "
+                        "(=== ARCHITECTURE ===, === TECH STACK ===, === LOW-LEVEL DESIGN ===), before === PLAN ===.",
+                        "open")
+            return
         team = plan.get("team") if isinstance(plan.get("team"), list) else None
-        self.client.submit_plan(t["id"], plan.get("summary", ""), plan["tasks"], team or None)
+        written = {k: v for k, v in parts.items() if not design.unchanged(v)}
+        summary = plan.get("summary", "")
+        try:
+            self.client.submit_plan(t["id"], summary, plan["tasks"], team or None, written or None)
+        except HubBlocked as e:
+            if not written:
+                raise
+            # A design quotes commands, queries and paths, and a firewall in front of the hub may take those for
+            # an attack. The plan still goes up, and says what did not come with it and where that is.
+            self.log(f"[{self.name}] the hub's host turned the design of task #{t['id']} away ({e}); the plan goes "
+                     "up without it. What it said:\n"
+                     + "\n\n".join(f"=== {design.NAMES[k]} ===\n{v}" for k, v in written.items()))
+            ref = (f"HTTP {e.status}" + (f", {e.ref}" if e.ref else "")) if e.status else str(e)[:160]
+            self.client.submit_plan(
+                t["id"], f"{summary}\n\n(The design written with this plan could not be delivered: the hub's host "
+                f"turned it away before the hub saw it, {ref}. Its text is in the worker's log on "
+                f"{socket.gethostname()}.)".strip(), plan["tasks"], team or None)
+
+    def do_design(self, t: dict) -> None:
+        """The design of a project on its own: its three documents, from the code as it stands, the project's
+        documents and what the person who asked wants looked at. A person approves them."""
+        head = (self.preamble(t["room"], t) + f"\nDesign task #{t['id']}: {t['title']}\n\n{t['detail']}\n"
+                + self.sent_back(t))
+        tail = ("\n\n" + design.ON_ITS_OWN
+                + f"\nAfter the three documents, a line `=== {design.SUMMARY} ===` and under it a few sentences: "
+                "what the design says, what you were unsure of, and what a person should check first.")
+        prompt, _ = self.with_documents(
+            t, lambda docs: head + ("\nProject documents:" + docs if docs else "") + tail)
+        with self.at_base(t) as code_at:
+            code, out = self.run_cli(prompt, cwd=code_at, task_id=t["id"], purpose="design", edits=False)
+        parts, rest = design.split(out) if code == 0 else ({}, "")
+        written = {k: v for k, v in parts.items() if not design.unchanged(v)}
+        if not written:
+            self.report(t["id"], f"could not produce the design: {out[-2000:]}", "open")
+            return
+        self.client.submit_design(t["id"], written, rest.strip()[:4000])
 
     def do_change(self, t: dict) -> None:
         """Change request: a new version of a project document. Propose what it changes in the planned work; a

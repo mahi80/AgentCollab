@@ -221,15 +221,32 @@ def build(client: Client | None = None, local: Local | None = None) -> _Server:
         return out(c().new_requirement(room, title, detail, artifacts=artifact_ids))
 
     @tool
-    def submit_plan(task_id: int, summary: str, tasks: list[dict], team: list[dict] | None = None) -> str:
+    def submit_plan(task_id: int, summary: str, tasks: list[dict], team: list[dict] | None = None,
+                    design: dict[str, str] | None = None) -> str:
         """For a plan task you claimed: propose the breakdown for human approval. Each task: key, title, detail
         (acceptance criteria), requires, assignee, depends_on (earlier keys), paths (globs it may change), budget
         (about how many lines it should change, tests included: a change well over it is paused for a person),
         skills (names of the project's approved skills the task needs), and optionally the one `role` that should
         take it. `team`: the agents the plan needs and the project lacks,
         [{"role": "backend", "count": 2}]: of each role as many as have tasks that can be worked on at the same
-        time. The hub starts them within the limit a person set; beyond it, a person is asked."""
-        return out(c().submit_plan(task_id, summary, tasks, team))
+        time. The hub starts them within the limit a person set; beyond it, a person is asked.
+        `design`: the design the plan builds, which the person approves with it; see submit_design for its three
+        documents. Give those the requirement adds or changes; leave out one that stays as it is."""
+        return out(c().submit_plan(task_id, summary, tasks, team, design))
+
+    @tool
+    def submit_design(task_id: int, design: dict[str, str], summary: str = "") -> str:
+        """For a design task you claimed: the project's design, for a person to approve, change or send back.
+        `design` has up to three documents in Markdown, by key. "architecture": the high-level design, starting
+        with a Mermaid flowchart of the whole system (people, outside systems, the parts that run, where data is
+        kept, what talks to what), then what each part is for, the main journeys, how it is run, how it fails,
+        security. "stack": one table `| Layer | Choice | Why this one | What else was looked at |`, a row for
+        each choice, the reason taken from this project. "detail": the low-level design: modules (classDiagram),
+        data model (erDiagram), interfaces as a table, a sequenceDiagram for each main flow, rules for errors and
+        retries. A diagram is Mermaid in a block that opens with ```mermaid: short labels, a label with
+        punctuation in double quotes, no HTML, no colours. Leave out a document that stays as it is. `summary`: a
+        few sentences on what it says, what you were unsure of and what a person should check first."""
+        return out(c().submit_design(task_id, design, summary))
 
     @tool
     def submit_change(task_id: int, summary: str, changes: list[dict]) -> str:

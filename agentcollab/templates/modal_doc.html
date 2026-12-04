@@ -1,0 +1,15 @@
+{% set q = 'room=' ~ (room|urlencode) ~ ('&back=' ~ back if back else '') %}
+<div class="review docview">
+<p class="sub">{{ '📐 Design · ' if design else '' }}{{ a.kind }} · v{{ v.version }} <span class="pill {{ 'done' if v.status == 'current' else ('pending' if v.status == 'proposed' else '') }}">{{ v.status }}</span> · {{ v.author }} · {{ v.created_at|ago }}{% if v.summary %} · {{ v.summary }}{% endif %}</p>
+<h2 class="rv-title" tabindex="-1" autofocus>{{ a.name }}</h2>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<div class="row doc-acts">
+  {% if back_url %}<button hx-get="{{ back_url }}" hx-target="#modal-body">← Back to what you are approving</button>{% endif %}
+  {% if can_edit %}<button hx-get="/ui/doc/{{ a.id }}/edit?version={{ v.version }}&{{ q }}" hx-target="#modal-body">✏️ Edit</button>{% endif %}
+  <button hx-get="/ui/doc/{{ a.id }}/history" hx-target="#modal-body">History</button>
+  {% if v.version > 1 %}<button hx-get="/ui/diff/artifact/{{ a.id }}?version={{ v.version }}&against={{ v.version - 1 }}" hx-target="#modal-body">What changed from v{{ v.version - 1 }}</button>{% endif %}
+</div>
+{% if a.current_version and v.version != a.current_version %}<p class="flag amber">You are reading v{{ v.version }} ({{ v.status }}). The agents build from v{{ a.current_version }}. <button hx-get="/ui/doc/{{ a.id }}?{{ q }}" hx-target="#modal-body">Read v{{ a.current_version }}</button></p>
+{% elif not a.current_version %}<p class="flag amber">Nobody has approved this document yet: the agents do not build from it.</p>{% endif %}
+{{ body }}
+</div>

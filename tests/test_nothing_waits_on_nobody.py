@@ -4,6 +4,7 @@ and no question in front of a person: the board said "stuck", and nothing was go
 import pytest
 
 from agentcollab.policy import DEFAULT_POLICY
+from agentcollab.sdk import Client
 
 
 def _pr(admin, agent, policy=None):
@@ -243,3 +244,35 @@ def test_a_task_that_changed_nothing_still_waits_for_a_person(admin, agent, fake
     other = admin.create_task("general", "Tidy the README", assignee="dev")
     dev.claim(task_id=other["id"])
     assert dev.complete(other["id"], NOTHING_LEFT, "blocked")["status"] == "blocked"    # work, not a fix
+
+
+def test_a_task_a_person_hands_back_is_taken_up_at_the_next_ask(admin, agent):
+    """CardFlow's #159 again: resumed, the task was its agent's once more, and no copy of the agent was named
+    for it. Nothing told the worker. A quarter of an hour later its lease ran out, the hub said the agent had
+    "stopped responding" and gave the task to whoever asked next. Its person resumed it five times that night."""
+    dev = agent("dev", "custom", ["code"])
+    dev.join("general")
+    t = admin.create_task("general", "Fix the lint error", assignee="dev")
+    dev.claim(task_id=t["id"])
+    dev.complete(t["id"], "the agent's CLI is not signed in", "blocked")
+    other = admin.create_task("general", "Tidy the README", assignee="dev")
+    admin.resume_task(t["id"], "signed in now")
+    again = dev.claim()
+    assert again["id"] == t["id"] and again["status"] == "claimed" and again["claimed_instance"] == dev.instance
+    assert again["attempts"] == 0 and again["progress"].endswith("dev: takes it up again")    # a person said go
+    assert dev.claim()["id"] == other["id"]                     # and after it, what is next
+    assert not [m for m in admin.messages("general") if "stopped responding" in m["text"]]
+
+
+def test_only_its_own_agent_in_its_own_project_takes_it_up(admin, agent, hub):
+    admin.create_workspace("app", "mahi80/app")
+    admin.create_workspace("blog", "mahi80/blog")
+    token = admin.register("dev", "custom", ["code"], workspaces=["app", "blog"])["token"]
+    in_app, in_blog = Client(hub, token, workspace="app"), Client(hub, token, workspace="blog")
+    peer = agent("peer", "custom", ["code"], workspace="app", workspaces=["app"])
+    t = admin.create_task("app", "Fix the lint error")
+    in_app.claim(task_id=t["id"])
+    in_app.complete(t["id"], "the agent's CLI is not signed in", "blocked")
+    admin.resume_task(t["id"], "signed in now")
+    assert peer.claim() is None and in_blog.claim() is None     # another agent; the same agent in another project
+    assert in_app.claim()["id"] == t["id"]

@@ -63,4 +63,5 @@ def test_the_review_page_shows_a_plan_waiting_for_approval(admin, agent, hub):
     assert "Build the app" in page and "<b>4</b> waves of work" in page
     assert 'class="flag red"><b>t1</b> Changes .github/workflows/ci.yml' in page
     assert "The architect&#39;s own risks and notes (2)" in page or "The architect's own risks and notes (2)" in page
-    assert "Approve plan" in page and "Send back" in page
+    assert 'Approve<span class="more"> plan</span>' in page and "Send back" in page
+    assert "No design came with this plan: no architecture, no tech stack, no low-level design." in page

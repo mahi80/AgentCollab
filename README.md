@@ -55,7 +55,7 @@ One agent in one terminal is great for one change. Once you run several, you bec
 | Several agents at once | Separate terminals that don't know about each other | One board per project; tasks claimed with leases, nothing done twice |
 | Mixing vendors | Pick one | Claude Code, Codex, Qwen, Gemini, Copilot CLI, Qoder, anything over MCP or ACP, side by side |
 | Review | You read every diff | Another agent reviews, CI runs, then the hub merges; you approve a merge that touches a protected path |
-| Planning a bigger feature | One long prompt | An architect agent writes requirements, design and a task plan; you approve it |
+| Planning a bigger feature | One long prompt | The architect writes the **design** (architecture with diagrams, the tech stack and why, the low-level design) and a task plan; you read both on one page, change what you want and approve |
 | Requirements change mid-way | You re-explain it to each agent | A new version of the BRD or a client email opens a change request: the architect proposes what to add, change or drop, and you approve it |
 | Shared context | Each session starts cold | Every agent starts from the project brief: decisions, rules, its scope |
 | Several people | Each on their own | Developers, leads and admins on one hub; each person's agents run on their own laptop |
@@ -67,6 +67,7 @@ One agent in one terminal is great for one change. Once you run several, you bec
 |---|---|
 | Shared state, no drift | Every agent starts from the **project brief** (Ponytail rules, guardrails, decisions, approved plan, its scope, its size and the skills it needs). A **policy engine** checks every live diff, internal MR and PR; a **supervisor agent** course-corrects or pauses |
 | Human in the loop | Plans for new requirements, document changes, merges to main, policy overrides and risky actions all wait for **your approval**. An agent that cannot decide something **asks you**, with choices. All of it lands in one list: 🔔 Needs you |
+| A design you can read and change | With every plan the architect writes three documents: 📐 **Architecture** (a diagram of the system and what each part is for), 📐 **Tech stack** (each choice, why, what else was looked at) and 📐 **Low-level design** (modules, data model, interfaces, flows). Diagrams are drawn in the page. You approve them with the plan, **send them back with your inputs**, or **edit a document yourself**; every agent's brief then says to build what they say. For a project that has none: Docs → 📐 Ask for the design |
 | Parallel work | Multi-project instances, capability routing, task splitting, `--parallel` workers |
 | A team sized by its architect | The architect's plan says which agents the work needs. Within the number you allow per project, the hub **starts and stops workers** as work comes and goes, and shows what waits and why. **Skills** you approve reach every sub-agent |
 | Several people, one hub | Each person is a **developer** (takes part, runs their own agents on their own laptop), a **lead** (also decides for a project) or an **admin** (also decides who is here). An agent belongs to whoever registered it; a laptop runs only what its owner starts, and as many hub-run agents as its owner allows |
@@ -153,12 +154,12 @@ The full flow, from a requirement to a deploy, with every step a person decides:
 | [First real run](docs/PILOT.md) | The pilot command, its options and what to do when it stops |
 | [Deploy on Render](docs/RENDER.md) | The hub and PostgreSQL from a Blueprint, with Google sign-in |
 | [Security](docs/GUIDE.md#security) | Tokens, limits, review per commit, what agents can and can't reach |
-| [MCP tools (66)](docs/GUIDE.md#mcp-tools-66) | Every tool an agent can call |
+| [MCP tools (67)](docs/GUIDE.md#mcp-tools-67) | Every tool an agent can call |
 | [Changelog](CHANGELOG.md) | What each release added |
 
 ## Status
 
-Version 0.27.2. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
+Version 0.28.0. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
 
 ## Paid support from the author
 

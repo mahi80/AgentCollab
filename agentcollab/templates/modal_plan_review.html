@@ -11,6 +11,10 @@
 </div>
 {% if r.summary %}<p class="rv-summary">{{ r.summary }}</p>{% endif %}
 
+<h3>📐 The design this plan builds</h3>
+{% if not d.docs and not d.kept %}<p class="flag red">No design came with this plan: no architecture, no tech stack, no low-level design. Send it back to ask for them.</p>{% endif %}
+{% include "design_docs.html" %}
+
 <h3>Before you approve</h3>
 <ul class="rv-flags">
   {% for t in r.rows %}{% for lvl, what in t.checks if lvl == 'red' %}<li class="flag red"><b>{{ t.key }}</b> {{ what }}</li>{% endfor %}{% endfor %}
@@ -40,8 +44,8 @@
 {% if r.team %}<p class="sub">Team the architect asks for: {% for m in r.team %}{{ m.count or 1 }} {{ m.role }}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
 
 <div class="rv-acts">
-  <button class="primary" hx-post="/ui/approval/{{ a.id }}/decide?approve=1&{{ q }}" hx-target="{{ tgt }}" hx-swap="outerHTML" hx-on::after-request="document.getElementById('modal').close()">Approve plan</button>
-  <button class="bad" hx-post="/ui/approval/{{ a.id }}/decide?approve=0&{{ q }}" hx-prompt="What should the architect change?" hx-target="{{ tgt }}" hx-swap="outerHTML" hx-on::after-request="document.getElementById('modal').close()">Send back</button>
+  <button class="primary" hx-post="/ui/approval/{{ a.id }}/decide?approve=1&{{ q }}" hx-target="{{ tgt }}" hx-swap="outerHTML" hx-on::after-request="document.getElementById('modal').close()">Approve<span class="more"> {{ 'design and plan' if d.docs else 'plan' }}</span></button>
+  <button class="bad" hx-post="/ui/approval/{{ a.id }}/decide?approve=0&{{ q }}" hx-prompt="What should the architect change, in the design or the plan?" hx-target="{{ tgt }}" hx-swap="outerHTML" hx-on::after-request="document.getElementById('modal').close()">Send back<span class="more"> with what to change</span></button>
   <button hx-get="/ui/modal/plan/{{ a.id }}?room={{ room|urlencode }}" hx-target="#modal-body">📝 Edit plan</button>
 </div>
 </div>

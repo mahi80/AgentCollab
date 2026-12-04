@@ -78,11 +78,12 @@ def test_a_page_asks_for_its_stylesheet_by_content(hub):
     import agentcollab
     page = httpx.get(hub).text                              # the sign-in page already does
     static = Path(agentcollab.__file__).parent / "static"
-    for name in ("app.css", "htmx.min.js", "sse.min.js", "idiomorph-ext.min.js"):
+    for name in ("app.css", "htmx.min.js", "sse.min.js", "idiomorph-ext.min.js", "diagrams.js"):
         digest = hashlib.sha256((static / name).read_bytes()).hexdigest()[:12]
         assert f'"/static/{name}?v={digest}"' in page, name
         assert httpx.get(f"{hub}/static/{name}?v={digest}").status_code == 200
-    assert len(set(re.findall(r"\?v=([0-9a-f]{12})", page))) == 4    # css, htmx, sse, morph
+    assert len(set(re.findall(r"\?v=([0-9a-f]{12})", page))) == 5    # css, htmx, sse, morph, diagrams
+    assert "mermaid" not in page            # three megabytes: fetched by the frame that draws, when there is a diagram
 
 
 def test_work_from_home_as_one_task_or_planned_first(hub, admin, agent):

@@ -1,0 +1,15 @@
+{# The documents that came with a plan or a design task. d: design_ctx; a: the approval; room #}
+{% for s in d.sent_back[-1:] %}<p class="flag amber">Sent back before by {{ s.by }}: “{{ s.reason or 'no reason given' }}”. This is the version that answers it.</p>{% endfor %}
+{% for n in d.missing %}{% if loop.first %}<p class="flag red">Missing: {{ d.missing|join(', ') }}. Send it back to ask for {{ 'it' if d.missing|length == 1 else 'them' }}.</p>{% endif %}{% endfor %}
+{% for n in d.notes %}<p class="flag amber">{{ n }}</p>{% endfor %}
+{% for x in d.docs %}<details class="design-doc" {{ 'open' if loop.first }}>
+  <summary><b>{{ x.name }}</b> <span class="sub">{{ x.holds }} · {% if x.newer %}your v{{ x.newer }}{% elif x.was %}v{{ x.was }} → v{{ x.version }}{% else %}new{% endif %}</span></summary>
+  {% if x.newer %}<p class="flag amber">This is v{{ x.newer }}, which {{ x.by }} wrote after the architect proposed v{{ x.version }}. It stays when you approve; the architect's version is set aside.</p>{% endif %}
+  <div class="row doc-acts">
+    <button hx-get="/ui/doc/{{ x.id }}/edit?version={{ x.shows }}&room={{ room|urlencode }}&back={{ a.id }}" hx-target="#modal-body">✏️ Change it yourself</button>
+    {% if x.newer %}<button hx-get="/ui/diff/artifact/{{ x.id }}?version={{ x.newer }}&against={{ x.version }}" hx-target="#modal-body">What you changed in the architect's</button>
+    {% elif x.was %}<button hx-get="/ui/diff/artifact/{{ x.id }}?version={{ x.version }}&against={{ x.was }}" hx-target="#modal-body">What changed from v{{ x.was }}</button>{% endif %}
+  </div>
+  {{ x.body }}
+</details>{% endfor %}
+{% if d.kept %}<p class="sub">Left as {{ 'it is' if d.kept|length == 1 else 'they are' }}: {{ d.kept|join(', ') }}.</p>{% endif %}

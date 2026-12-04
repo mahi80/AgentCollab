@@ -15,6 +15,8 @@ from typing import Any
 
 import httpx
 
+from . import __version__
+
 
 class HubError(Exception):
     pass
@@ -58,7 +60,7 @@ class Client:
             raise HubError("no token: set AGENTCOLLAB_TOKEN or pass token=")
         self.instance = instance or f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:6]}"
         headers = {"X-Agent-Token": self.token, "X-Instance": self.instance, "X-Host": socket.gethostname(),
-                   "X-Cwd": cwd or os.getcwd(), "X-Client": client}
+                   "X-Cwd": cwd or os.getcwd(), "X-Client": client, "X-Version": __version__}
         kw: dict[str, Any] = {"base_url": self.url, "timeout": timeout, "headers": headers}
         if transport is not None:
             kw["transport"] = transport
@@ -369,10 +371,24 @@ class Client:
         """Ask the architect what the current version of a project document changes in the planned work."""
         return self._call("POST", f"/api/artifacts/{artifact_id}/change-request")
 
-    def submit_plan(self, task_id: int, summary: str, tasks: list[dict], team: list[dict] | None = None) -> dict:
-        """The breakdown, and (optionally) the agents it needs: [{"role": "backend", "count": 2}, …]."""
-        return self._call("POST", f"/api/tasks/{task_id}/plan", json={"summary": summary, "tasks": tasks,
-                                                                     "team": team})
+    def submit_plan(self, task_id: int, summary: str, tasks: list[dict], team: list[dict] | None = None,
+                    design: dict[str, str] | None = None) -> dict:
+        """The breakdown, and (optionally) the agents it needs: [{"role": "backend", "count": 2}, …]. `design`:
+        the documents the plan builds on, in Markdown, by key: architecture, stack (the tech stack and why),
+        detail (the low-level design). A person approves them with the plan."""
+        body: dict[str, Any] = {"summary": summary, "tasks": tasks, "team": team}
+        if design:          # left out when there is none: a hub older than 0.28 knows no such field
+            body["design"] = design
+        return self._call("POST", f"/api/tasks/{task_id}/plan", json=body)
+
+    def ask_design(self, workspace: str, inputs: str = "", planner: str = "any") -> dict:
+        """A lead or an admin asks the architect for the project's design (again): its three documents, from
+        the code as it stands and from `inputs`, what the person wants looked at or changed."""
+        return self._call("POST", f"/api/workspaces/{workspace}/design", json={"inputs": inputs, "planner": planner})
+
+    def submit_design(self, task_id: int, design: dict[str, str], summary: str = "") -> dict:
+        """The architect's answer to a design task: the documents by key (architecture, stack, detail)."""
+        return self._call("POST", f"/api/tasks/{task_id}/design", json={"design": design, "summary": summary})
 
     def heartbeat(self, task_id: int, note: str | None = None, diff: str | None = None) -> dict:
         """Keep the claim alive during long work; note = checkpoint for whoever resumes after a crash;

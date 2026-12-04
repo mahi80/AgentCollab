@@ -1,0 +1,8 @@
+<h3 style="margin-top:0">📐 {{ 'Ask the architect to go over the design' if have else 'Ask the architect for the design' }}{% if ws %} of {{ ws }}{% endif %}</h3>
+<p class="sub">Three documents: the <b>architecture</b> with a diagram of the system, the <b>tech stack</b> and why each choice was made, and the <b>low-level design</b> (modules, data model, interfaces, flows). The architect reads the code as it stands and the project's documents. Nothing is current until you approve it, and you can change any of it yourself.</p>
+<form class="stack" hx-post="/ui/design?room={{ room|urlencode }}" hx-target="#panel" hx-swap="outerHTML">
+  <label class="sub" for="design-inputs">What should it look at or change? (optional)</label>
+  <textarea id="design-inputs" name="inputs" rows="5" maxlength="4000" placeholder="e.g. Show where a scoring request waits. Say why PostgreSQL and not a document store. We deploy on Azure Container Apps."></textarea>
+  <div class="row"><button class="primary">Ask the architect</button></div>
+</form>
+{% if me and not me.decides %}<p class="sub">A lead or an admin asks for the design.</p>{% endif %}

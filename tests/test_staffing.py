@@ -360,12 +360,19 @@ def stand_in(tmp_path, reply):
     return [sys.executable, "-c", program, "{prompt}", str(asked), str(said)], asked
 
 
+# what a planner writes before its plan since 0.28: the design the plan builds on
+DESIGN = ("=== ARCHITECTURE ===\n```mermaid\nflowchart LR\n  S[Shop] --> O[(Orders)]\n```\n"
+          "=== TECH STACK ===\n| Layer | Choice | Why this one | What else was looked at |\n|---|---|---|---|\n"
+          "| API | FastAPI | the team writes Python | Flask |\n"
+          "=== LOW-LEVEL DESIGN ===\n```mermaid\nsequenceDiagram\n  Shop->>Orders: add an order\n```\n=== PLAN ===\n")
+
+
 def test_the_planner_is_asked_for_a_team_and_its_answer_reaches_the_plan(admin, hub, tmp_path):
     admin.create_workspace("shop", "mahi80/shop")
     arch = Client(hub, admin.register("arch", "claude-code", roles=["architect"], workspaces=["shop"])["token"],
                   workspace="shop")
     arch.join("shop")
-    reply = ('{"summary": "API first", "tasks": [{"key": "t1", "title": "Orders API", "role": "backend"}], '
+    reply = (DESIGN + '{"summary": "API first", "tasks": [{"key": "t1", "title": "Orders API", "role": "backend"}], '
              '"team": [{"role": "backend", "count": 2}, {"role": "qa"}]}')
     command, asked = stand_in(tmp_path, reply)
     worker = Worker(client=arch, command=command, workspace="shop", poll_wait=0, log=lambda *_: None)

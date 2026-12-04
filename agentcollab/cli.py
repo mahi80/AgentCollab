@@ -201,6 +201,12 @@ def cmd_requirement(args) -> None:
           "or `agentcollab approvals`")
 
 
+def cmd_design(args) -> None:
+    t = _client(args).ask_design(args.project, args.inputs, args.planner)
+    print(f"design task #{t['id']} created; the architect writes the architecture, the tech stack and why, and "
+          "the low-level design, then you approve them: in the UI under Needs you, or `agentcollab approvals`")
+
+
 def cmd_artifact(args) -> None:
     c = _client(args)
     if args.action == "add":
@@ -1124,6 +1130,13 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--planner", default="any")
     s.add_argument("--artifact", type=int, action="append", help="BRD/notes artifact id the planner must read")
     s.set_defaults(fn=cmd_requirement)
+
+    s = sub.add_parser("design", help="ask the architect for a project's design (architecture, tech stack, "
+                                      "low-level design) → you approve")
+    s.add_argument("project")
+    s.add_argument("inputs", nargs="?", default="", help="what it should look at or change")
+    s.add_argument("--planner", default="any")
+    s.set_defaults(fn=cmd_design)
 
     s = sub.add_parser("artifact", help="project docs: list | add NAME --file F --kind brd | update ID --file F")
     s.add_argument("action", choices=["list", "add", "update"])

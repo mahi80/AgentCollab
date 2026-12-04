@@ -96,6 +96,42 @@ sequenceDiagram
   Hub->>G: merge (squash/merge/rebase) · delete branch
 ```
 
+### The design a plan builds
+
+Before any of the above, a requirement is planned, and the plan comes with its design.
+
+```mermaid
+sequenceDiagram
+  participant H as Person
+  participant Hub
+  participant A as Architect (worker)
+  participant D as Docs
+  H->>Hub: requirement (or: Ask for the design)
+  Hub->>A: plan task (or design task)
+  A->>A: read the code at origin/base, the documents, the design so far
+  A->>Hub: Architecture · Tech stack · Low-level design · plan
+  Hub->>D: each document as a proposed version, tied to the one approval
+  Hub->>H: Review design and plan
+  alt send back with what to change
+    H->>Hub: the person's words
+    Hub->>A: the same task again, with their words, its earlier design and plan
+  else change a document yourself
+    H->>D: the person's version, current at once (theirs stays)
+  else approve
+    Hub->>D: proposed versions become current
+    Hub->>Hub: tasks are created; every brief names the design
+  end
+```
+
+| Piece | Where | What it does |
+|---|---|---|
+| The three documents | `design.py` | Their keys and names (`architecture`, `stack`, `detail`), what a planner is asked to write, and `split()`: a reply cut at its lines `=== ARCHITECTURE ===` … `=== PLAN ===`, so a diagram's or an example's braces are not taken for the plan's JSON |
+| Writing them | `worker.py` `do_plan`, `do_design` | One model run writes all three and the plan. The code is read in a checkout of the base branch that is thrown away afterwards. A plan sent back carries what the person said (`plan.sent_back`) and the earlier versions |
+| Keeping them | `hub.py` `propose_design`, `settle_design` | Proposed versions of ordinary project documents (kind `spec`), linked to the plan's or the design task's approval. Approve: current. Send back: rejected, and replaced by the next proposal. A version a person wrote meanwhile wins. Architect mode's `HLD`, `ADRs`, `LLD` are found under the same keys |
+| Using them | `hub.py` `brief` | Every brief (not the planner's own, which has them whole) lists the three with their versions and says to build what they say |
+| Drawing them | `docview.py`, `static/diagrams.js`, `static/diagram-frame.js` | Markdown to HTML with raw HTML off and pictures off. Mermaid runs only in `/ui/diagram-frame`: a frame sandboxed to scripts alone, under a content policy of `default-src 'none'`. It gets a diagram's text by message and answers with SVG text, which the page shows as an `<img>` |
+| A kind old workers do not know | `store.py` `claim_task(skip=…)` | A caller says the AgentCollab it runs (`X-Version`); a design task is not given to one older than 0.28, which would take it for ordinary work |
+
 ## 3. Architect mode (SDLC)
 
 The same path with who does what at every stage, one task step by step and where a person decides is in the guide: [Architecture: the complete flow](GUIDE.md#architecture-the-complete-flow).

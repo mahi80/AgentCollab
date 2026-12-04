@@ -991,8 +991,8 @@ class Store:
         self.require_room(room)
         if not title.strip():
             raise StoreError("task title required")
-        if kind not in ("work", "review", "fix", "plan", "doc", "cherry-pick", "change", "permission"):
-            raise StoreError("kind must be work, review, fix, plan, doc, cherry-pick, change or permission")
+        if kind not in ("work", "review", "fix", "plan", "doc", "cherry-pick", "change", "permission", "design"):
+            raise StoreError("kind must be work, review, fix, plan, doc, cherry-pick, change, permission or design")
         room_ws = self.require_room(room)["workspace"]
         workspace = workspace or room_ws  # tasks in a project room belong to that project
         if assignee not in ("any", "") and not self.get_agent(assignee):
@@ -1027,6 +1027,12 @@ class Store:
 
     def set_human_token(self, name: str, token: str) -> None:
         self._x("update agents set token=?, kind='human' where name=?", (_kept(token), name))
+
+    def proposed_by_task(self, task_id: int) -> list[dict]:
+        """The document versions a task proposed that nobody has decided yet."""
+        return [dict(r) for r in self._q(
+            "select artifact_id, version from artifact_versions where task_id=? and status='proposed'"
+            " order by artifact_id, version", (task_id,))]
 
     def version_for_approval(self, approval_id: int) -> dict | None:
         r = self._q("select artifact_id, version from artifact_versions where approval_id=?", (approval_id,))
@@ -1117,9 +1123,11 @@ class Store:
 
     def claim_task(self, agent_name: str, room: str | None = None, task_id: int | None = None,
                    workspace: str | None = None, scoped: bool = False, instance: str | None = None,
-                   resume: bool = False) -> dict | None:
+                   resume: bool = False, skip: dict[str, str] | None = None) -> dict | None:
         """Atomically claim a specific task, or the next open one this agent is allowed to take.
-        A restarted instance first gets back the tasks it already held (resume after crash)."""
+        A restarted instance first gets back the tasks it already held (resume after crash).
+        `skip`: kinds of task the caller's AgentCollab does not know, with the version that does."""
+        skip = skip or {}
         agent = self.get_agent(agent_name)
         if not agent:
             raise StoreError(f"no agent {agent_name}", 404)
@@ -1133,37 +1141,49 @@ class Store:
                 t = self.require_task(task_id)
                 if t["status"] != "open":
                     raise StoreError(f"task {task_id} is {t['status']}", 409)
+                if t["kind"] in skip:
+                    raise StoreError(f"task {task_id} is a {t['kind']} task: it needs AgentCollab {skip[t['kind']]} "
+                                     "or later where it is taken. Upgrade this machine's AgentCollab first", 409)
                 why = self._can_take(t, agent)
                 if why:
                     raise StoreError(f"task {task_id} {why}", 403)
                 candidates = [t]
             else:
-                sql = _TASKS + " where status='open' and assignee in (?, 'any')"
-                args: list[Any] = [agent_name]
+                where, args = "", []
                 if room:
-                    sql += " and room=?"
+                    where += " and room=?"
                     args.append(room)
                 else:
                     rooms = self.rooms_of(agent_name)
                     if not rooms:
                         return None
-                    sql += f" and room in ({','.join('?' * len(rooms))})"
+                    where += f" and room in ({','.join('?' * len(rooms))})"
                     args += rooms
                 if scoped:  # an instance only takes work for the project it is running in
                     if workspace:
-                        sql += " and (workspace=? or (workspace is null and room in"
-                        sql += " (select name from rooms where workspace=?)))"
+                        where += " and (workspace=? or (workspace is null and room in"
+                        where += " (select name from rooms where workspace=?)))"
                         args += [workspace, workspace]
                     else:
-                        sql += " and workspace is null and room in (select name from rooms where workspace is null)"
-
+                        where += " and workspace is null and room in (select name from rooms where workspace is null)"
+                # A task a person handed back to this agent (resumed, or sent back with what to change) is its
+                # own again and nobody is on it: no copy of the agent is named for it. It is taken up now. It
+                # used to wait a quarter of an hour for its lease to run out, was then said to be held by an
+                # agent that "stopped responding", and went to whoever asked next (CardFlow's #159).
+                if instance:
+                    held = (_TASKS + " where status='claimed' and claimed_by=? and claimed_instance is null"
+                            + where + " order by id")       # `where`: fixed text and placeholders, as below
+                    back = [t for t in (_row(r) for r in self._q(held, (agent_name, *args))) if t["kind"] not in skip]
+                    if back:
+                        return self.renew_lease(back[0]["id"], agent_name, instance, "takes it up again")
                 # direct assignments first, then fixes and reviews (they unblock others), then the order a person
                 # dragged To do into, then oldest
-                sql += (" order by case when assignee=? then 0 else 1 end,"
-                        " case kind when 'permission' then 0 when 'fix' then 1 when 'review' then 2 else 3 end,"
-                        " case when priority is null then 1 else 0 end, priority, id")
-                args.append(agent_name)
-                candidates = [_row(r) for r in self._q(sql, tuple(args))]
+                sql = (_TASKS + " where status='open' and assignee in (?, 'any')" + where
+                       + " order by case when assignee=? then 0 else 1 end,"
+                       " case kind when 'permission' then 0 when 'fix' then 1 when 'review' then 2 else 3 end,"
+                       " case when priority is null then 1 else 0 end, priority, id")
+                candidates = [t for t in (_row(r) for r in self._q(sql, (agent_name, *args, agent_name)))
+                              if t["kind"] not in skip]
             for t in candidates:
                 if self._can_take(t, agent) is None:
                     fields: dict[str, Any] = {"status": "claimed", "claimed_by": agent_name,

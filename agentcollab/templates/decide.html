@@ -11,7 +11,8 @@
 {% else %}<div class="acts">
   <button class="primary" hx-post="/ui/approval/{{ a.id }}/decide?approve=1&{{ q }}" hx-target="{{ tgt }}" hx-swap="outerHTML">Approve</button>
   <button class="bad" hx-post="/ui/approval/{{ a.id }}/decide?approve=0&{{ q }}" hx-prompt="Reason (optional)" hx-target="{{ tgt }}" hx-swap="outerHTML">Reject</button>
-  {% if a.kind in ('plan', 'change') %}<button hx-get="/ui/modal/plan-review/{{ a.id }}?{{ q }}" hx-target="#modal-body">🔍 Review {{ 'plan' if a.kind == 'plan' else 'changes' }}</button>{% endif %}
+  {% if a.kind in ('plan', 'change') %}<button hx-get="/ui/modal/plan-review/{{ a.id }}?{{ q }}" hx-target="#modal-body">🔍 Review {{ ('design and plan' if '📐 Design:' in (a.detail or '') else 'plan') if a.kind == 'plan' else 'changes' }}</button>{% endif %}
+  {% if a.kind == 'design' %}<button hx-get="/ui/modal/design-review/{{ a.id }}?{{ q }}" hx-target="#modal-body">📐 Read the design</button>{% endif %}
   {% if a.kind in ('merge', 'policy') and a.task_id %}<button hx-get="/ui/diff/task/{{ a.task_id }}" hx-target="#modal-body">🔍 View diff</button>{% endif %}
   {% if a.kind == 'artifact' and a.artifact %}<button hx-get="/ui/diff/artifact/{{ a.artifact.artifact_id }}?version={{ a.artifact.version }}" hx-target="#modal-body">🔍 View diff</button>{% endif %}
 </div>{% endif %}

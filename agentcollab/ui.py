@@ -496,10 +496,20 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         elif tab == "changes":
             _, ctx["changes"] = await api(request, "GET", "/api/changes", params={"workspace": ws} if ws else {})
         elif tab == "docs":
-            ctx["docs"] = store.list_artifacts(ws)
+            from . import design
+            docs = store.list_artifacts(ws)
+            drawn = design.find(docs) if ws else {}
+            first = [drawn[k]["id"] for k in design.KEYS if k in drawn]
+            for a in docs:
+                a["design"] = a["id"] in first
+            ctx["docs"] = sorted(docs, key=lambda a: first.index(a["id"]) if a["id"] in first else len(first))
             ctx["change_docs"] = ("brd", "spec", "email", "notes", "doc")
-            ctx["planned"] = bool(ws) and any(t["kind"] == "plan" and t["status"] == "done" and t["workspace"] == ws
-                                              for t in store.list_tasks())
+            work = [t for t in store.list_tasks() if t["workspace"] == ws] if ws else []
+            ctx["planned"] = any(t["kind"] == "plan" and t["status"] == "done" for t in work)
+            ctx["ws"] = ws
+            ctx["design_missing"] = [design.NAMES[k] for k in design.KEYS if k not in drawn] if ws else []
+            ctx["design_task"] = next((t for t in work if t["kind"] == "design" and t["status"] in (
+                "open", "claimed", "review", "blocked")), None)
         elif tab == "progress":
             from .sdlc import STAGE_KEYS
             ctx["p"] = store.progress(ws)
@@ -1027,6 +1037,11 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             return HTMLResponse(render("modal_new_agent.html", runtimes=RUNTIMES))
         if name == "upload-doc":
             return HTMLResponse(render("modal_upload.html", room=room, ws=room_ws(room), me=me))
+        if name == "ask-design":
+            from . import design
+            ws = room_ws(room)
+            return HTMLResponse(render("modal_ask_design.html", room=room, ws=ws, me=me,
+                                       have=bool(ws and design.find(store.list_artifacts(ws)))))
         if name == "new-project":
             from .roles import library
             return HTMLResponse(render("modal_new_project.html", lib=library(), error=None, v={},
@@ -1156,7 +1171,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                                        title=t["title"].removeprefix("Change request: ")))
         r = review(t["plan"] or {}, policy)
         title = t["title"].removeprefix("Plan: ")
-        return HTMLResponse(render("modal_plan_review.html", a=a, r=r, title=title, room=room, back=back))
+        return HTMLResponse(render("modal_plan_review.html", a=a, r=r, title=title, room=room, back=back,
+                                   d=design_ctx(t)))
 
     @app.get("/ui/diff/task/{tid}", include_in_schema=False)
     async def task_diff(request: Request, tid: int, source: str = "auto"):
@@ -1184,11 +1200,107 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         return HTMLResponse(render("modal_text.html", title=f"Document v{d['from']} → v{d['to']}",
                                    html=diff_html(d["diff"])))
 
+    def doc_page(me: dict, aid: int, version: int | None, room: str, error: str | None = None,
+                 back: int | None = None) -> HTMLResponse:
+        from . import design
+        from .docview import is_markdown, page
+        art = store.require_artifact(aid)
+        v = store.get_version(aid, version)
+        asked = store.get_approval(back) if back else None     # the approval whose review it was opened from
+        back_url = (f"/ui/modal/{'design' if asked['kind'] == 'design' else 'plan'}-review/{asked['id']}"
+                    f"?room={quote(room, safe='')}" if asked and asked["kind"] in ("plan", "design") else None)
+        mine = art["workspace"] and art["id"] in {
+            a["id"] for a in design.find(store.list_artifacts(art["workspace"])).values()}
+        return HTMLResponse(render(
+            "modal_doc.html", a=art, v=v, body=page(v["text"], v["filename"], art["name"]), me=me, room=room,
+            error=error,
+            back=back if back_url else None, back_url=back_url, design=bool(mine),
+            can_edit=art["kind"] != "skill" and (is_markdown(v["filename"])
+                                                 or v["filename"].lower().endswith(".txt"))))
+
     @app.get("/ui/doc/{aid}", include_in_schema=False)
-    async def read_doc(request: Request, aid: int):
+    async def read_doc(request: Request, aid: int, version: int | None = None, room: str = "general",
+                       back: int | None = None):
+        """A document to read: drawn from its Markdown, its diagrams as pictures. `back`: the approval whose
+        review it was opened from."""
+        return doc_page(need(request), aid, version, room, back=back)
+
+    @app.get("/ui/doc/{aid}/edit", include_in_schema=False)
+    async def edit_doc(request: Request, aid: int, version: int | None = None, room: str = "general",
+                       back: int | None = None):
+        me = need(request)
+        return HTMLResponse(render("modal_doc_edit.html", a=store.require_artifact(aid), room=room, me=me,
+                                   v=store.get_version(aid, version), back=back))
+
+    @app.post("/ui/doc/{aid}/edit", include_in_schema=False)
+    async def save_doc(request: Request, aid: int, room: str = "general", text: str = Form(""),
+                       summary: str = Form(""), back: int | None = None):
+        """A person's own version of a document: what they typed, kept as its next version."""
+        me = need(request, mutate=True)
+        store.require_artifact(aid)
+        if not text.strip():
+            return doc_page(me, aid, None, room, "An empty document was not saved.", back)
+        status, body = await api(request, "POST", f"/api/artifacts/{aid}/versions", json={
+            "text": text.replace("\r\n", "\n"), "filename": store.get_version(aid)["filename"],
+            "summary": summary.strip()[:200] or f"edited by {me['name']}"})
+        return doc_page(me, aid, body.get("version") if status < 400 else None, room, err(status, body), back)
+
+    @app.get("/ui/diagram-frame", include_in_schema=False)
+    async def diagram_frame(request: Request):
+        """The page diagrams are drawn in. A diagram's text was written by a model; the page that draws it is
+        loaded into a frame that has no origin (no cookie of this hub, no reach into the page around it) and
+        may load nothing but the two scripts named here. It gets text and answers with a picture."""
+        scripts = public_url(request) + "/static/"
+        policy = (f"sandbox allow-scripts; default-src 'none'; script-src {scripts}; style-src 'unsafe-inline'; "
+                  "img-src data:; font-src data:; base-uri 'none'; form-action 'none'")
+        return HTMLResponse(
+            '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Diagrams</title></head><body>'
+            f'<script src="{escape(env.globals["asset"]["mermaid.tiny.js"])}"></script>'
+            f'<script src="{escape(env.globals["asset"]["diagram-frame.js"])}"></script></body></html>',
+            headers={"Content-Security-Policy": policy, "X-Content-Type-Options": "nosniff",
+                     "Cache-Control": "public, max-age=300"})
+
+    # ---------- the design: asked for, read, sent back ----------
+    def design_ctx(t: dict) -> dict:
+        """The documents that came with a plan or a design task, drawn, for the page a person approves them on."""
+        from . import design
+        from .docview import page
+        plan = t["plan"] or {}
+        made = plan.get("design") or {}
+        shown = []
+        for key in design.KEYS:
+            d = made.get(key)
+            art = store.get_artifact(d["artifact"]) if d else None
+            if not art:
+                continue
+            # a version a person wrote after this one was proposed is the one that stays: that is what is shown
+            mine = bool(art["current_version"] and art["current_version"] > d["version"])
+            v = store.get_version(art["id"], art["current_version"] if mine else d["version"])
+            shown.append({"key": key, "id": art["id"], "name": art["name"], "version": d["version"],
+                          "was": d.get("was"), "status": v["status"], "holds": design.HOLDS[key],
+                          "body": page(v["text"], v["filename"], design.NAMES[key]), "shows": v["version"],
+                          "newer": art["current_version"] if mine else None, "by": v["author"]})
+        return {"docs": shown, "kept": plan.get("design_kept") or [], "missing": plan.get("design_missing") or [],
+                "notes": plan.get("design_notes") or [], "sent_back": plan.get("sent_back") or []}
+
+    @app.get("/ui/modal/design-review/{aid}", include_in_schema=False)
+    async def design_review_modal(request: Request, aid: int, room: str = "general", back: str = "work"):
+        """The design a person is asked to approve: its documents drawn, one under the other."""
         need(request)
-        v = store.get_version(aid)
-        return HTMLResponse(render("modal_text.html", title=f"{v['filename']} v{v['version']}", text=v["text"]))
+        a = store.get_approval(aid)
+        if not a or a["kind"] != "design":
+            raise HTTPException(404, "no design to approve")
+        t = store.require_task(a["task_id"])
+        return HTMLResponse(render("modal_design_review.html", a=a, t=t, d=design_ctx(t), room=room,
+                                   back="home" if back == "home" else "work",
+                                   summary=(t["plan"] or {}).get("summary", "")))
+
+    @app.post("/ui/design", include_in_schema=False)
+    async def ask_design(request: Request, room: str = "general", inputs: str = Form("")):
+        me = need(request, mutate=True)
+        status, body = await api(request, "POST", f"/api/workspaces/{quote(room_ws(room) or '-', safe='')}/design",
+                                 json={"inputs": inputs})
+        return await back_to(request, me, "docs", room, err(status, body), "docs")
 
     @app.get("/ui/doc/{aid}/history", include_in_schema=False)
     async def doc_history(request: Request, aid: int):

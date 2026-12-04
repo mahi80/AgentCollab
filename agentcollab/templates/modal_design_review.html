@@ -1,0 +1,11 @@
+{% set q = 'room=' ~ (room|urlencode) ~ '&back=' ~ back %}{% set tgt = '#home' if back == 'home' else '#panel' %}
+<div class="review">
+<p class="sub">📐 Design #{{ a.task_id }} from {{ a.requester }}, asked for by {{ t.created_by }}: {{ t.title.removeprefix('Design: ') }}</p>
+<h2 class="rv-title" tabindex="-1" autofocus>The design of {{ t.workspace }}</h2>
+{% if summary %}<p class="rv-summary">{{ summary }}</p>{% endif %}
+{% include "design_docs.html" %}
+{% if a.status == 'pending' %}<div class="rv-acts">
+  <button class="primary" hx-post="/ui/approval/{{ a.id }}/decide?approve=1&{{ q }}" hx-target="{{ tgt }}" hx-swap="outerHTML" hx-on::after-request="document.getElementById('modal').close()">Approve<span class="more"> the design</span></button>
+  <button class="bad" hx-post="/ui/approval/{{ a.id }}/decide?approve=0&{{ q }}" hx-prompt="What should the architect change?" hx-target="{{ tgt }}" hx-swap="outerHTML" hx-on::after-request="document.getElementById('modal').close()">Send back<span class="more"> with what to change</span></button>
+</div>{% endif %}
+</div>

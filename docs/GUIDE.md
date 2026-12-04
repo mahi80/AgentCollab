@@ -844,7 +844,39 @@ ac artifact add "BRD Reporting" --kind brd --file BRD.docx --workspace siemens-r
 ac requirement siemens-rag "Reporting module" --planner claude-desktop --artifact 1
 ```
 
-A planner agent (capability `plan`) reads the BRD and notes, then submits a breakdown: tasks with acceptance criteria, capabilities, dependencies and **paths** (scope). **Nothing starts until you approve**. Under 🔔 Needs you (on Home, on the room's Work tab, or in Approvals) you can approve, **edit the plan JSON**, or reject with feedback (it goes back to the planner). In the UI a requirement starts from the same form as a task: choose “Plan it first”.
+A planner agent (capability `plan`) reads the BRD and notes, then submits **the design and the plan**: three design documents (below) and a breakdown into tasks with acceptance criteria, capabilities, dependencies and **paths** (scope). **Nothing starts until you approve**. Under 🔔 Needs you (on Home, on the room's Work tab, or in Approvals) you can approve, **edit the plan JSON**, change a design document yourself, or send it back with what to change. In the UI a requirement starts from the same form as a task: choose “Plan it first”.
+
+### The design: architecture, tech stack, low-level design
+
+A list of tasks does not say what they add up to. So whenever the architect plans a requirement it first writes the design, and you approve both with one answer.
+
+| Document | What is in it |
+|---|---|
+| 📐 **Architecture** | The high-level design: a diagram of the whole system (people, outside systems, the parts that run, where data is kept, what talks to what), then what each part is for, how the main journeys go through them, how it is run and deployed, how it fails and recovers, security |
+| 📐 **Tech stack** | One table: layer, choice, **why this one**, what else was looked at. The reason comes from this project (its load, its team, its cost, what the repository already uses). Under it: what was left out on purpose, and what to look at again and when |
+| 📐 **Low-level design** | For the parts the work touches: modules (class diagram), data model (ER diagram), interfaces as a table, a sequence diagram for each main flow, the rules for errors, retries and concurrency |
+
+They are ordinary project documents (Docs tab, listed first), written in Markdown with [Mermaid](https://mermaid.js.org) diagrams. The Docs tab and the review page draw them: headings, tables, and each diagram as a picture (tap it for full size; "The diagram as text" under it shows what was written).
+
+| You want to | Do this | What happens |
+|---|---|---|
+| Read the design before you approve | 🔍 **Review design and plan** on the approval | The three documents, then the plan's checks, order of work and tasks, on one page |
+| Give your inputs | **Send back** and type what to change ("use MySQL, we run it already") | The architect gets your words, its earlier design and its earlier plan, and answers with a new version of both. You can send it back as often as you like |
+| Change it yourself | ✏️ **Change it yourself** on a document (or **Edit** when you read one under Docs) | Your text is the next version and is current at once. A version the architect proposed for the same document is set aside: yours stays when you approve |
+| Tell it before it starts | Say it in the requirement, in a project document, or as a 📌 decision | The architect is told that what people decided holds, and to say where it departs from it and why |
+| Get the design of a project that has none, or have it gone over | Docs → 📐 **Ask for the design** (or `ac design PROJECT "what to look at"`) | A design task: the architect reads the code as the base branch has it now and the project's documents, and writes the three documents. You approve them, change them or send them back. It changes no planned work |
+| Change the design while work is under way | Edit the document | The architect is asked what your change means for the planned work (a change request, as for any project document), and you approve what it proposes |
+
+What the agents do with it: every brief names the three documents with their current versions and says to build what they say, with what they name, and to stop and report where a task cannot be done as designed (a person changes the design, a task does not). A reviewer's brief says the same, so a change is checked against it. The next plan is written with the whole design in front of the architect; a document it does not change gets no new version.
+
+| If | Then |
+|---|---|
+| A plan comes without its design | The architect is asked once more. If it still comes alone, the plan goes up and its approval says which documents are missing, so you can send it back or approve it as it is |
+| A document has no diagram, or the tech stack no table | The approval says so |
+| The project is in architect mode (below) | Its `HLD`, `ADRs` and `LLD` are these three documents: a plan reads and updates those, and makes no second set |
+| A laptop runs an AgentCollab older than 0.28 | Its architect plans as before, without the design, and is not given design tasks (it would not know what to do with one). A laptop that updates itself gets there by itself |
+
+A diagram's text is written by a model, perhaps from a file somebody planted in the repository. It is drawn in a frame that has no origin, no cookie of the hub and no network, and shown on the page as an image, in which nothing runs. Raw HTML in a document shows as text, a link goes only to http(s) and mail addresses, and pictures in a document are not fetched.
 
 ## 8. Project documents (BRD, reviews, emails, notes, decks)
 
@@ -920,6 +952,7 @@ The **Progress** tab, `ac progress` or `progress_report` show: % done, status co
 | Work waits for an agent that is away: its person runs it on a laptop that went silent, or nobody started it | The agent counts as away, not as running: the task shows under ⛔ Stuck on the 👑 Overview with **▶ Run it on** a laptop of yours that is there. After 10 minutes (`AGENTCOLLAB_AWAY_TELL`) the agent's owner is told in the room, and again every 6 hours while it waits. The hub moves its own agents to another laptop by itself; it does not move yours |
 | A fix that got stuck (blocked, failed, paused) and is no longer needed | It ends when a newer fix for the same thing takes its place, when CI turns green again (a CI fix), or when the pull request is merged. What it waited on a person for is withdrawn |
 | A fix that finds nothing left to change ("no changes were made") | When the pull request has a commit newer than the one the fix was asked for (the one CI failed on, or the one read by the review that asked for changes), an earlier attempt made the fix: the task is done and the push goes back to review. With no newer commit nothing was made, and the task is blocked for a person to read what the agent said |
+| A task you resumed, or a plan or design you sent back | It is its agent's again and nobody is on it: the agent takes it up the next time it asks for work (seconds, when it is idle). Before 0.28 it waited a quarter of an hour for its lease to run out, was then said to be held by an agent that "stopped responding", and went to whoever asked next. A plan sent back twice no longer ends blocked "after 3 attempts": sending it back starts its count again |
 | A run fails mid-way | The worker pushes a **WIP commit** so the next attempt (any tool) continues from it |
 | A laptop runs an older AgentCollab than its agents need | The room is told once per version, with the command. A laptop started with `--self-update` installs the hub's version by itself when its agents are idle, and says so; if that version does not work there it goes back to the one before and says why (above: Keep it on the hub's version) |
 | Hub restarts | State survives in the database. Webhooks missed while down are resynced from GitHub (PR merged/closed, CI) |
@@ -977,9 +1010,9 @@ It is written to version 1 of the protocol and tested against a stand-in agent t
 
 Give headless CLIs the narrowest permissions that work, and avoid skip-all/yolo modes outside a sandbox. `examples/run_team.sh` starts a hub plus two workers in tmux.
 
-## MCP tools (66)
+## MCP tools (67)
 
-Identity & projects: `whoami` `list_workspaces` `use_workspace` `list_agents` `list_sessions` · Shared state: `get_brief` `record_decision` `checkpoint` `progress_report` · Rooms: `list_rooms` `create_room` `join_room` `send_message` `read_messages` `check_inbox` · Planning: `new_requirement` `submit_plan` `submit_change` · Tasks: `create_task` `list_tasks` `start_task` `claim_task` `complete_task` `split_task` `release_task` · Docs: `list_artifacts` `read_artifact` `analyze_artifact` `propose_artifact_update` `add_artifact` · Skills: `list_skills` `get_skill` · GitHub: `open_pr` `submit_internal_mr` `sync_pr` `get_pr_diff` `view_changes` `submit_review` `merge_gates` `request_merge` `deploy` · Sandbox: `sandbox_up` `sandbox_run` `sandbox_down` `sandbox_verify` `sandbox_starter` · Twin: `twin_status` `twin_sync` · Orchestrator: `pause_task` `resume_task` `team_status` `propose_team` `assign_task` · Architect mode: `list_roles` `project_stage` `advance_stage` `traceability` · Coordination: `lock_resource` `unlock_resource` `list_locks` `request_approval` `ask_human` `get_answer` `remember` `recall` · For Claude Code's `--permission-prompt-tool`: `permission_prompt`
+Identity & projects: `whoami` `list_workspaces` `use_workspace` `list_agents` `list_sessions` · Shared state: `get_brief` `record_decision` `checkpoint` `progress_report` · Rooms: `list_rooms` `create_room` `join_room` `send_message` `read_messages` `check_inbox` · Planning: `new_requirement` `submit_plan` `submit_design` `submit_change` · Tasks: `create_task` `list_tasks` `start_task` `claim_task` `complete_task` `split_task` `release_task` · Docs: `list_artifacts` `read_artifact` `analyze_artifact` `propose_artifact_update` `add_artifact` · Skills: `list_skills` `get_skill` · GitHub: `open_pr` `submit_internal_mr` `sync_pr` `get_pr_diff` `view_changes` `submit_review` `merge_gates` `request_merge` `deploy` · Sandbox: `sandbox_up` `sandbox_run` `sandbox_down` `sandbox_verify` `sandbox_starter` · Twin: `twin_status` `twin_sync` · Orchestrator: `pause_task` `resume_task` `team_status` `propose_team` `assign_task` · Architect mode: `list_roles` `project_stage` `advance_stage` `traceability` · Coordination: `lock_resource` `unlock_resource` `list_locks` `request_approval` `ask_human` `get_answer` `remember` `recall` · For Claude Code's `--permission-prompt-tool`: `permission_prompt`
 
 ## Security
 
