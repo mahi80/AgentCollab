@@ -809,24 +809,32 @@ class Store:
             self._x("update agents set status='offline' where name=?", (n,))
         return names
 
-    def pick_reviewer(self, author: str, workspace: str | None = None) -> str:
+    def pick_reviewer(self, author: str, workspace: str | None = None, but: tuple[str, ...] = (),
+                      long: bool = False) -> str:
         """Best reviewer for an author's PR: an agent with the 'review' capability that may work in the PR's
         project, preferring one that belongs to another person than the author does (four eyes), then a different
-        vendor (a second model family catches different mistakes) and someone online. 'any' if nobody fits."""
+        vendor (a second model family catches different mistakes) and someone online. 'any' if nobody fits.
+        `but`: not these (they could not take it). `long`: the change is long: first an agent whose CLI is
+        handed a long prompt on its standard input (worker.STDIN_PROMPT), where a command line has no room."""
         a = self.get_agent(author) or {"vendor": "", "owner": ""}
         cands = [x for x in self.list_agents()
-                 if x["kind"] == "agent" and x["name"] != author and "review" in x["capabilities"]
+                 if x["kind"] == "agent" and x["name"] != author and x["name"] not in but
+                 and "review" in x["capabilities"]
                  and not x["disabled"] and (not workspace or not x["workspaces"] or workspace in x["workspaces"])]
+        arch = [x for x in self.list_agents()
+                if x["kind"] == "agent" and x["name"] != author and x["name"] not in but
+                and "plan" in x["capabilities"] and "review" not in x["capabilities"]
+                and not x["disabled"] and (not workspace or workspace in (x["workspaces"] or [workspace]))]
+        arch.sort(key=lambda x: ("role:architect" not in x["capabilities"], x["name"]))
         if not cands:   # no reviewer in the project: its architect reviews, never a person by default
-            arch = [x for x in self.list_agents()
-                    if x["kind"] == "agent" and x["name"] != author and "plan" in x["capabilities"]
-                    and not x["disabled"] and (not workspace or workspace in (x["workspaces"] or [workspace]))]
-            arch.sort(key=lambda x: ("role:architect" not in x["capabilities"], x["name"]))
             return arch[0]["name"] if arch else "any"
         rank = {"online": 0, "idle": 0, "busy": 1, "offline": 2}
         from .people import HUB
         own = a["owner"] if a["owner"] not in ("", HUB) else None       # the hub's own agents are nobody's pair
-        cands.sort(key=lambda x: (own is not None and x["owner"] == own, x["vendor"] == a["vendor"],
+        if long:        # the project's architect can stand in for a reviewer whose CLI has no room for it
+            cands += arch[:1]
+        cands.sort(key=lambda x: (long and not x["runtime"].startswith("claude"),
+                                  own is not None and x["owner"] == own, x["vendor"] == a["vendor"],
                                   rank.get(x["status"], 2), x["name"]))
         return cands[0]["name"]
 

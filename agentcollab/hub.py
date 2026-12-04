@@ -74,6 +74,7 @@ IDLE_HELD = 120     # seconds nothing has touched a task that its worker holds w
 # itself wrote the words before it: an agent's own report may quote a page
 HANDED_BACK = "handed back: the hub refused a step: "
 NO_CHANGES = "(no changes were made)"      # how a worker ends the report of a task that changed no file
+TOO_LONG_FOR = "this change is too long for a reviewing agent"    # how a reviewer's worker says its CLI has no room
 NEW_KINDS = {"design": "0.28.0"}            # kinds of task, and the first AgentCollab whose workers know them
 HOST_PAGE = re.compile(r"(?P<lead>^" + re.escape(HANDED_BACK) + r"|the hub could not open the pull request: )"
                        r"(?P<status>\d{3}): \s*<(?:!doctype html|html)\b.*", re.I | re.S)
@@ -1999,6 +2000,26 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 f"{body.result}\n\n(This attempt found nothing left to change, and the pull request has a newer "
                 "commit than the one the fix was asked for: the fix is taken as made. CI and the review check "
                 "that commit.)"))
+        if (before["kind"] == "review" and body.status == "blocked" and not over(me, before)
+                and before["parent_id"] and (body.result or "").startswith(TOO_LONG_FOR)):
+            # One reviewer's CLI cannot be started with a prompt this long (24,000 bytes on Windows, unless it is
+            # handed the prompt on its standard input). Another reviewer's may. The review went to a person, or
+            # was handed to the same agent again once somebody resumed it (CardFlow's #185 and #218).
+            tried = [*((before["plan"] or {}).get("too_long_for") or []), me["name"]]
+            author = store.require_task(before["parent_id"])["claimed_by"] or before["exclude_agent"] or ""
+            other = store.pick_reviewer(author, before["workspace"], but=tuple(tried), long=True)
+            if other != "any":
+                room = re.search(r"\((the prompt is .*?\))\)", body.result or "")
+                store.update_task(tid, plan=json.dumps({**(before["plan"] or {}), "too_long_for": tried}),
+                                  requires=json.dumps(review_needs(other)))
+                t = await task_changed(store.reassign(
+                    tid, other, f"hub: too long for the CLI of {me['name']}"
+                    + (f" ({room.group(1)})" if room else "") + f"; given to {other}"))
+                await log(HUB, "review.handed_on", f"task:{tid}", {"from": me["name"], "to": other})
+                await say(t["room"], f"🔁 Review #{tid} is too long for the CLI of {me['name']}"
+                                     + (f" ({room.group(1)})" if room else "") + f": given to @{other}, whose "
+                                     "CLI may have room for it. If none has, it comes to a person.")
+                return t
         if before["workspace"] and before["kind"] == "work" and body.status == "done" and before["pr_number"]:
             # its pull request is open: the work goes back to review (the push is reviewed again) and finishes when
             # the PR is merged. Refusing it left the task held by an agent that had moved on, until its lease ran

@@ -190,6 +190,64 @@ def test_a_change_too_long_for_a_command_line_is_reviewed_by_claude_all_the_same
     assert review["status"] == "done" and admin.task(t["id"])["mr_approved"]
 
 
+def test_a_review_too_long_for_one_reviewers_cli_goes_to_another_that_has_room(admin, agent, tmp_path):
+    """CardFlow's #185 and #218: a change of a few hundred lines was too long for the Qoder reviewer on Windows
+    (24,000 bytes on a command line), and the review was blocked for a person while a Claude Code agent beside
+    it is handed a prompt on its standard input. Resumed, it went to the Qoder reviewer again."""
+    admin.create_workspace("app", "mahi80/app", ci_required=False)
+    admin.workspace_settings("app", pre_push_review=True)
+    coder = agent("qwen", "qwen-code", ["code"], workspaces=["app"])
+    qoder = agent("qoder", "qoder-cli", ["review"], workspaces=["app"])
+    arch = agent("arch", "claude-code", ["plan"], workspaces=["app"])       # the architect stands in
+    t = admin.create_task("app", "Regenerate the fixtures", requires=["code"])
+    coder.claim(task_id=t["id"])
+    lines = (worker.PROMPT_LIMIT + 10_000) // 12
+    coder.mr(t["id"], "diff --git a/data.txt b/data.txt\nnew file mode 100644\n--- /dev/null\n+++ b/data.txt\n"
+                      f"@@ -0,0 +1,{lines} @@\n" + "+0123456789\n" * lines, "new fixtures", "0" * 40)
+    review = [x for x in admin.tasks() if x["kind"] == "review"][0]
+    assert review["assignee"] == "qoder" and review["requires"] == ["review"]
+    ran = tmp_path / "ran.txt"
+    approve = [sys.executable, "-c", "import sys; open(sys.argv[2], 'w').write('ran'); print('VERDICT: APPROVE')",
+               "{prompt}", str(ran)]
+    Worker(client=qoder, command=approve, workspace="app", poll_wait=0, log=lambda *_: None).step(0)
+    now = admin.task(review["id"])
+    assert (now["status"], now["assignee"], now["requires"]) == ("open", "arch", ["plan"]) and not ran.exists()
+    assert now["plan"]["too_long_for"] == ["qoder"]
+    said = [m["text"] for m in admin.messages("app") if m["text"].startswith(f"🔁 Review #{review['id']}")]
+    assert len(said) == 1 and "is too long for the CLI of qoder (the prompt is " in said[0]
+    assert "more than a program can be started with on this machine" in said[0] and "given to @arch" in said[0]
+    assert not [m for m in admin.messages("app") if m["text"].startswith(f"⛔ Task #{review['id']}")]
+
+    saw, script = tmp_path / "saw.json", tmp_path / "cli.py"
+    script.write_text(READS_STDIN, encoding="utf-8")
+    Worker(client=arch, command=[sys.executable, str(script), str(saw), "-p", "{prompt}"], workspace="app",
+           poll_wait=0, log=lambda *_: None, stdin_prompt=True).step(0)
+    assert admin.task(review["id"])["status"] == "done" and admin.task(t["id"])["mr_approved"]
+
+
+def test_a_review_no_reviewers_cli_has_room_for_comes_to_a_person(admin, agent, tmp_path):
+    admin.create_workspace("app", "mahi80/app", ci_required=False)
+    admin.workspace_settings("app", pre_push_review=True)
+    coder = agent("qwen", "qwen-code", ["code"], workspaces=["app"])
+    qoder = agent("qoder", "qoder-cli", ["review"], workspaces=["app"])
+    codex = agent("codex", "codex-cli", ["review"], workspaces=["app"])
+    t = admin.create_task("app", "Regenerate the fixtures", requires=["code"])
+    coder.claim(task_id=t["id"])
+    lines = (worker.PROMPT_LIMIT + 10_000) // 12
+    coder.mr(t["id"], "diff --git a/data.txt b/data.txt\nnew file mode 100644\n--- /dev/null\n+++ b/data.txt\n"
+                      f"@@ -0,0 +1,{lines} @@\n" + "+0123456789\n" * lines, "new fixtures", "0" * 40)
+    review = [x for x in admin.tasks() if x["kind"] == "review"][0]
+    approve = [sys.executable, "-c", "print('VERDICT: APPROVE')", "{prompt}"]
+    first, second = (qoder, codex) if review["assignee"] == "qoder" else (codex, qoder)
+    Worker(client=first, command=approve, workspace="app", poll_wait=0, log=lambda *_: None).step(0)
+    assert admin.task(review["id"])["status"] == "open"                 # the other one is asked
+    Worker(client=second, command=approve, workspace="app", poll_wait=0, log=lambda *_: None).step(0)
+    end = admin.task(review["id"])
+    assert end["status"] == "blocked" and "A person reviews it, or it is split into smaller changes." in end["result"]
+    assert sorted(end["plan"]["too_long_for"]) in (["codex"], ["qoder"])    # the last to say so is its holder
+    assert not admin.task(t["id"])["mr_approved"]
+
+
 def test_a_change_too_long_for_one_prompt_is_not_approved_by_an_agent_that_read_part_of_it(admin, agent, tmp_path):
     admin.create_workspace("app", "mahi80/app", ci_required=False)
     admin.workspace_settings("app", pre_push_review=True)
