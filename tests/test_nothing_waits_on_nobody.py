@@ -258,7 +258,8 @@ def test_a_task_a_person_hands_back_is_taken_up_at_the_next_ask(admin, agent):
     other = admin.create_task("general", "Tidy the README", assignee="dev")
     admin.resume_task(t["id"], "signed in now")
     again = dev.claim()
-    assert again["id"] == t["id"] and again["status"] == "claimed" and again["claimed_instance"] == dev.instance
+    assert again["id"] == t["id"] and again["status"] == "claimed"
+    assert again["claimed_instance"] == dev.instance[:64]       # as the hub keeps it: a long host name is cut
     assert again["attempts"] == 0 and again["progress"].endswith("dev: takes it up again")    # a person said go
     assert dev.claim()["id"] == other["id"]                     # and after it, what is next
     assert not [m for m in admin.messages("general") if "stopped responding" in m["text"]]
