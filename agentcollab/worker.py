@@ -275,6 +275,33 @@ def check_repo() -> tuple[str, str]:
     return tmp, gitutil.git("rev-parse", "HEAD:", cwd=tmp).strip()
 
 
+SANDBOX_HOSTS = ("github.com", "api.github.com", "*.githubusercontent.com", "pypi.org", "files.pythonhosted.org",
+                 "registry.npmjs.org")
+
+
+def sandbox_settings(hub_url: str, env: dict | None = None, platform: str | None = None) -> str | None:
+    """Settings that put Claude Code's shell commands in its own sandbox, for a laptop that asks for it with
+    AGENTCOLLAB_SANDBOX=1. Experimental: off unless asked for.
+
+    The sandbox exists on macOS, Linux and WSL2, not on native Windows, where this returns None and the agent
+    runs as before. A laptop where it cannot start (bubblewrap or socat missing) does not run the agent open:
+    failIfUnavailable ends the run with the reason. A command that fails inside is not tried again outside. The
+    network is the hub, GitHub and the package indexes, plus AGENTCOLLAB_SANDBOX_HOSTS (comma-separated). A push
+    and anything through `gh` still go to the hub's permission rules."""
+    env = os.environ if env is None else env
+    if env.get("AGENTCOLLAB_SANDBOX", "").lower() not in ("1", "true", "yes", "on"):
+        return None
+    if (platform or sys.platform).startswith("win"):
+        return None
+    from urllib.parse import urlparse
+    hosts = [h for h in (urlparse(hub_url).hostname, *SANDBOX_HOSTS,
+                         *(x.strip() for x in env.get("AGENTCOLLAB_SANDBOX_HOSTS", "").split(","))) if h]
+    return json.dumps({
+        "sandbox": {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
+                    "autoAllowBashIfSandboxed": True, "network": {"allowedDomains": list(dict.fromkeys(hosts))}},
+        "permissions": {"ask": ["Bash(git push *)", "Bash(gh *)"]}})
+
+
 @dataclass
 class Worker:
     client: Client
@@ -337,6 +364,10 @@ class Worker:
                         # the hub's own tools are not something to ask the hub's people about
                         self.command += ["--allowedTools", "mcp__agentcollab__*"]
             self.mcp_path = path
+        boxed = sandbox_settings(self.client.url) if self.command and Path(self.command[0]).name == "claude" else None
+        if boxed and "--settings" not in self.command:
+            self.command = self.command + ["--settings", boxed]
+            self.log(f"[{self.name}] shell commands run in Claude Code's sandbox (AGENTCOLLAB_SANDBOX)")
         self.cursor_key = f"{CURSOR_KEY}:{self.workspace or '-'}"
         saved = self.client.recall(self.cursor_key)
         if saved:
