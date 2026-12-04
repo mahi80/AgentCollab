@@ -549,16 +549,42 @@ class Worker:
             return
         self.log(f"[{self.name}] mention #{m['id']} from {m['sender']} in {room}")
         # a reply runs in the folder the worker was started in (the project's main folder), not in a task's
-        prompt = (self.preamble(room)
-                  + "You answer from the project's main folder, not from a task's folder: read whatever you "
-                    "need, change no file here (a change here waits for a person, every time). If the answer is "
-                    "a change to the code, say what has to change: that is a task's work.\n"
-                  + "\nRecent conversation:\n" + self.room_context(room)
-                  + f"\n\nRespond to this message from {m['sender']}:\n{m['text']}")
+        head = (self.preamble(room)
+                + "You answer from the project's main folder, not from a task's folder: read whatever you "
+                  "need, change no file here (a change here waits for a person, every time). If the answer is "
+                  "a change to the code, say what has to change: that is a task's work.\n")
+        prompt = self.fit(head, self.room_context(room), m["sender"], m["text"])
         self.client.set_status("busy")
         code, out = self.run_cli(prompt)
         reply = out if code == 0 else f"⚠️ exit {code}\n{out}"
         self.deliver(lambda text: self.client.say(room, f"@{m['sender']} {text}"[:20000]), reply, "this reply")
+
+    def fit(self, head: str, talk: str, sender: str, text: str) -> str:
+        """A mention's prompt, within what this CLI can be handed. The message itself is what must arrive: the
+        conversation before it gives way first (its oldest part), then the middle of the message. A reviewer on
+        a CLI that takes its prompt as an argument was sent three long messages on Windows and read none of them
+        ("exit 125: the prompt was 25,632 bytes")."""
+        reads = takes_stdin(self.command) if self.stdin_prompt is None else self.stdin_prompt
+        room = (STDIN_LIMIT if reads and self.adapter is None else PROMPT_LIMIT) - 600 \
+            - len((self.rules or "").encode("utf-8", "replace"))
+
+        def size(x: str) -> int:
+            return len(x.encode("utf-8", "replace"))
+
+        def whole(talk: str, text: str) -> str:
+            return f"{head}\nRecent conversation:\n{talk}\n\nRespond to this message from {sender}:\n{text}"
+
+        over = size(whole(talk, text)) - room
+        if over > 0:
+            kept = talk.encode("utf-8", "replace")[min(size(talk), over + 80):].decode("utf-8", "ignore")
+            talk = ("(the earlier part is left out: it did not fit)\n" + kept) if kept else "(left out: it did not fit)"
+        over = size(whole(talk, text)) - room
+        if over > 0 and size(text) > over + 400:
+            raw, keep = text.encode("utf-8", "replace"), (size(text) - over - 200) // 2
+            text = (raw[:keep].decode("utf-8", "ignore") + "\n[... the middle of this message is left out: it "
+                    "did not fit. Ask for it in shorter parts if you need it ...]\n"
+                    + raw[-keep:].decode("utf-8", "ignore"))
+        return whole(talk, text)
 
     @staticmethod
     def history(t: dict) -> str:

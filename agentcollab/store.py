@@ -1327,6 +1327,11 @@ class Store:
         return self._q("select coalesce(sum(tokens_in + tokens_out), 0) as n from task_runs where task_id=?",
                        (tid,))[0]["n"]
 
+    def last_runs(self, tid: int, n: int = 3) -> list[dict]:
+        """A task's latest agent runs, the newest first."""
+        return [_row(r) for r in self._q("select * from task_runs where task_id=? order by id desc limit ?",
+                                         (tid, n))]
+
     def record_run(self, task_id: int, agent: str, purpose: str, tokens_in: int, tokens_out: int,
                    seconds: float, exit_code: int, cost_usd: float | None = None, estimated: bool = True) -> None:
         self._x("insert into task_runs(task_id, agent, purpose, tokens_in, tokens_out, cost_usd, seconds,"

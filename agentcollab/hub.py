@@ -33,6 +33,7 @@ from .twin import Twin, check_config
 
 STATIC = Path(__file__).parent / "static"
 HUB = "agentcollab"  # sender name for pipeline messages
+AGENT_HOPS = 6        # agents answer each other this many times with no person in between (worker.max_agent_hops)
 SIGNED_OUT = re.compile(r"not logged in|please run /login|not signed in|please sign in|login required|"
                         r"run `?\w+ login`?|invalid api key|authentication_error|oauth token has expired|"
                         r"failed to authenticate|oauth session expired|token has been revoked", re.I)
@@ -657,6 +658,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             await task_changed(store.update_task(t["id"], status="dropped",
                                                  result="the architect was busy: handed to people"))
             m = re.match(r"Permission #(\d+):", t["title"])
+            if m:               # people have been told: not a second time when nobody answers it
+                store.remember(HUB, f"to-people:{m.group(1)}", "1")
             await say(t["room"], f"🔐 Permission #{m.group(1) if m else '?'} @here: the architect is busy, so a "
                                  f"person answers this one: {t['title'].split(': ', 1)[-1]}")
 
@@ -2001,7 +2004,24 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
 
     @app.post("/api/rooms/{room}/messages")
     async def post(room: str, body: MessageIn, me: dict = Depends(principal)):
-        return await say(room, body.text, sender=me["name"], kind="chat")
+        sent = await say(room, body.text, sender=me["name"], kind="chat")
+        if not is_person(me) and "@" in body.text:
+            # agents that answer each other stop after AGENT_HOPS messages with no person in between (each worker
+            # counts the same way). They used to stop without a word: the room is told once, at the message
+            # nobody will answer, so no one waits for a reply that is not coming
+            kinds = {a["name"]: a["kind"] for a in store.list_agents()}
+            chain = 0
+            for m in reversed(store.list_messages(room, limit=AGENT_HOPS + 4)):
+                if m["kind"] == "system":
+                    continue
+                if kinds.get(m["sender"]) == "human":
+                    break
+                chain += 1
+            if chain == AGENT_HOPS + 1:
+                await say(room, f"🔁 The agents here have answered each other {chain} times with no person in "
+                                "between, so they stop answering each other now. Their tasks go on. Anything a "
+                                "person writes here lets them talk again.")
+        return sent
 
     @app.get("/api/inbox")
     async def inbox(after: int = 0, wait: float = Query(0, ge=0, le=60), me: dict = Depends(principal)):
@@ -3855,6 +3875,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         before = store.require_task(tid)
         if is_person(me) and not over(me, before):
             raise HTTPException(403, f"task {tid} is not yours to hand out: a lead or an admin can")
+        if not is_person(me) and persons_pause(before):
+            raise HTTPException(403, persons_pause(before))
         if not is_person(me):
             if not before["workspace"]:
                 raise HTTPException(403, "only a person hands out a task that belongs to no project")
@@ -3934,6 +3956,21 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if not is_person(me) and "orchestrate" not in me["capabilities"]:
             raise HTTPException(403, "only people and orchestrator agents can pause or resume tasks")
 
+    def persons_pause(t: dict) -> str | None:
+        """Why no agent may set a paused task going again: a person paused it, or a person was asked about its
+        pause and has not answered. None when the pause is one an agent may lift (its own, the hub's for too
+        many attempts, a budget the architect decides)."""
+        if t["status"] != "blocked":
+            return None
+        asked = next((a for a in store.list_approvals("pending") if a["kind"] == "policy" and a["task_id"] == t["id"]
+                      and not (a["detail"] or "").startswith("for the architect: ")), None)
+        if asked:
+            return f"a person was asked about this pause (approval #{asked['id']}): it waits for their answer"
+        last = re.findall(r"\] (\S+) (paused|resumed): ", t.get("progress") or "")
+        if last and last[-1][1] == "paused" and (store.get_agent(last[-1][0]) or {}).get("kind") == "human":
+            return f"{last[-1][0]} paused this task: a person sets it going again"
+        return None
+
     @app.post("/api/tasks/{tid}/pause")
     async def pause(tid: int, body: PauseIn, me: dict = Depends(principal)):
         t = store.require_task(tid)
@@ -3951,6 +3988,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         can_supervise(me, t)
         if t["status"] != "blocked":
             raise StoreError(f"task {tid} is {t['status']}, not blocked", 409)
+        if not is_person(me) and persons_pause(t):
+            raise HTTPException(403, persons_pause(t))
         store.note(tid, f"{me['name']} resumed: {body.reason}")
         if t["pr_number"]:      # a PR goes back to where its review left it
             status = "approved" if t["review_verdict"] == "approve" else "review"

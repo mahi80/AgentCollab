@@ -26,6 +26,8 @@ IDLE_MINUTES = 15       # a worker the hub started is stopped after this long wi
 WIDEST = 3              # agents of one role in a team the hub works out by itself
 SPARE_ROLE = "backend"  # who takes a plan's task that names no role
 QUEUE = 3               # this many tasks waiting for busy agents of one kind is worth telling the architect
+QUIET = 45 * 60          # a task held this long with no change to its files and no finished run is put to the architect
+FAILS = 3               # this many runs of a task in a row that failed are put to the architect
 PREFERRED = ("claude", "codex", "qwen", "gemini", "opencode", "copilot", "qoder")   # when a machine lacks the CLI
 
 
@@ -434,6 +436,41 @@ class Staffing:
                 "held_up": [w["id"] for w in s["waiting"] if w["why"] == "limit"]}
 
     # ----- for the people and the architect who watch -----
+    def not_moving(self, ws_name: str, now: float | None = None) -> list[dict]:
+        """Tasks an agent holds and is not getting anywhere with, for the architect to decide on: give it to
+        somebody else, reopen it with advice, or tell a person.
+
+        An agent that stops answering loses its task when its lease runs out. One that keeps answering and gets
+        nowhere kept it for as long as it liked: only the token budget ended that, and the budget's pause went to
+        a person. Two signs, both from what the hub already has: nothing changed in the task's files and no run
+        finished for QUIET seconds; or its last FAILS runs all failed."""
+        now = now or time.time()
+        out = []
+        for t in self.store.list_tasks(status="claimed"):
+            if t["workspace"] != ws_name or t["kind"] not in ("work", "fix") or not t["branch"]:
+                continue
+            who, mark = t["claimed_by"] or "", f"held:{t['id']}"
+            held = self.store.recall(HUB, mark)
+            if held and held[0]["value"].rsplit("|", 1)[0] == who:
+                since = float(held[0]["value"].rsplit("|", 1)[1])
+            else:               # first seen with this holder: the clock starts here
+                since = now
+                self.store.remember(HUB, mark, f"{who}|{now}")
+            runs = self.store.last_runs(t["id"], FAILS)
+            mine = [r for r in runs if r["agent"] == who and r["created_at"] >= since]
+            moved = max(since, t["live_diff_at"] or 0, mine[0]["created_at"] if mine else 0)
+            if len(mine) == FAILS and all(r["exit_code"] != 0 for r in mine):
+                out.append({"kind": "failing", "key": f"failing:{t['id']}:{mine[0]['id']}", "tasks": [t["id"]],
+                            "agent": who, "text": f"#{t['id']} {t['title']}: the last {FAILS} runs of {who} on it "
+                                                  "all failed. Another agent, or other advice, may get further"})
+            elif now - moved > QUIET:
+                out.append({"kind": "quiet", "key": f"quiet:{t['id']}:{int(moved)}", "tasks": [t["id"]],
+                            "agent": who, "text": (
+                                f"#{t['id']} {t['title']}: {who} has held it for {int((now - since) // 60)} minutes "
+                                f"and nothing has changed in its files for {int((now - moved) // 60)}. It answers, "
+                                "but it is not getting anywhere")})
+        return out
+
     def view(self, ws_name: str) -> dict:
         """The team as a person or the architect sees it: who is on it and what each is doing, which work waits
         and why, and what needs somebody's decision."""
@@ -541,6 +578,7 @@ class Staffing:
                 attention.append({"kind": "blocked", "key": f"blocked:{t['id']}", "tasks": [t["id"]],
                                   "agent": t["claimed_by"] or "",
                                   "text": f"#{t['id']} {t['title']} is {t['status']}" + (f": {said}" if said else "")})
+        attention += self.not_moving(ws_name)
         ask = next((a["id"] for a in store.list_approvals("pending")
                     if a["kind"] == "team" and a["ref"] == ws_name), None)
         return {"workspace": ws_name, "limit": cfg["max_agents"], "machine": cfg["machine"],
