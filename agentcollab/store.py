@@ -2124,6 +2124,11 @@ class Store:
         r = self._q("select * from approvals where kind='merge' and task_id=? and status='pending'", (task_id,))
         return _row(r[0]) if r else None
 
+    def merge_approvals(self, task_id: int) -> list[dict]:
+        """Every merge a person was asked about for a task, oldest first, whatever the answer."""
+        return [_row(r) for r in self._q("select * from approvals where kind='merge' and task_id=? order by id",
+                                         (task_id,))]
+
     def get_approval(self, aid: int) -> dict | None:
         r = self._q("select * from approvals where id=?", (aid,))
         return _row(r[0]) if r else None

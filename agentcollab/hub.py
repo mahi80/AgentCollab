@@ -751,16 +751,27 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                     continue
                 state = gh.ci_status(ws["repo"], t["branch"], ws["required_checks"])
                 sha = head or t["branch"]
-                if state in ("success", "failure") and (state != t["ci_status"]
-                                                        or (state == "failure" and sha != t["ci_sha"])):
-                    # news: CI's verdict changed, or it failed again on a newer commit. Comparing the verdict
-                    # alone, a fix that did not fix it left the pull request red with nobody on it
+                newer = sha != t["ci_sha"] if state == "failure" else bool(head) and head != t["ci_sha"]
+                if state in ("success", "failure") and (state != t["ci_status"] or newer):
+                    # news: CI's verdict changed, or it is the verdict on a newer commit. Comparing the verdict
+                    # alone, a fix that did not fix it left the pull request red with nobody on it, and a green
+                    # run on the commit a review had just approved was never acted on (CardFlow's PR #13)
                     await handle_ci(t, state, sha, t["pr_url"])
                     n += 1
                 elif state == "failure" and await ci_fix(t, sha, t["pr_url"]):
                     n += 1      # its fix could not be started when CI failed: another fix was under way then
+                elif state in ("pending", "none") and newer and t["ci_status"] in ("success", "failure"):
+                    # the verdict on record is an older commit's: the board says so until this one's is in
+                    await task_changed(store.update_task(t["id"], ci_status="pending"))
+                    n += 1
+                elif (state == "success" or not ws["ci_required"]) and await merge_again(
+                        store.require_task(t["id"]), pr):
+                    n += 1
+                await still_open(store.require_task(t["id"]))
             except GitHubError:
                 continue
+            except StoreError as e:     # one pull request's trouble is not the others'
+                print(f"catching up on task #{t['id']}: {e}", flush=True)
         return n
 
     async def reaper() -> None:
@@ -801,6 +812,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     app.add_middleware(Gate, max_body=body_mb * 1024 * 1024, counts=counts)
     app.state.failures, app.state.counts = failures, counts
     app.state.store = store
+    app.state.stall_after = 1200.0      # an approved pull request still open after this long is said to be stuck
+    app.state.merge_retry = reconcile_interval      # a merge that was refused is tried again after this, doubling
     app.state.staffing = staffing
     app.state.operator = human_name
     app.state.can_decide = lambda me, a: can_decide(me, a)      # the pages ask the same question the API does
@@ -1208,6 +1221,10 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             return "no sandbox run yet (this project requires one: the worker, or the sandbox_run tool, records it)"
         return None if runs[0]["status"] == "passed" else f"the latest sandbox run {runs[0]['status']}"
 
+    merge_tries: dict[int, tuple[str, int, float]] = {}    # task -> (the commit, merges tried, when the last was)
+    merge_refused: dict[int, str] = {}                     # task -> why its last merge did not go through
+    open_said: dict[int, str] = {}                         # task -> what the room was last told it waits for
+
     async def request_merge(t: dict, requester: str, live: bool = True) -> dict | None:
         """Open a merge approval for a human if every other gate is green. Returns the approval or None."""
         if merge_blockers(t, live):
@@ -1225,7 +1242,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             # an agent reviewed it and CI passed; a protected path or a policy finding would have paused it for a
             # person already, so nobody else needs to say yes
             await log("hub", "merge.auto", f"task:{t['id']}", {"pr": t["pr_number"]})
-            await say(t["room"], f"🤝 PR #{t['pr_number']} is reviewed and green: merging it")
+            if not merge_tried(t):      # said once for a commit: a merge GitHub refuses is tried again, quietly
+                await say(t["room"], f"🤝 PR #{t['pr_number']} is reviewed and green: merging it")
             await do_merge(t, "hub")
             return None
         a = store.request_approval(
@@ -1236,7 +1254,106 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await say(t["room"], f"🛂 Approval #{a['id']}: PR #{t['pr_number']} is green and reviewed. Merge? @here")
         return a
 
+    def merge_tried(t: dict) -> int:
+        """How often a merge of the commit the task's review approved was tried, and did not go through."""
+        commit, tries, _ = merge_tries.get(t["id"], ("", 0, 0.0))
+        return tries if commit == (t["reviewed_sha"] or "") else 0
+
+    def merge_asked(t: dict) -> dict | None:
+        """The merge a person was asked about since the task's last review, whatever the answer. One the hub
+        took back itself (new commits after the review) was not answered by anybody."""
+        since = max((r["updated_at"] for r in store.list_tasks(parent_id=t["id"])
+                     if r["kind"] == "review" and r["status"] == "done"), default=0)
+        asked = [a for a in store.merge_approvals(t["id"]) if a["created_at"] >= since and a["decided_by"] != HUB]
+        return asked[-1] if asked else None
+
+    def merged_by_the_hub(t: dict) -> bool:
+        """Whether nobody needs to say yes to the task's merge: the project lets agents merge, or it is a
+        subtask's pull request into its parent's branch (the parent's has the gate)."""
+        ws = store.get_workspace(t["workspace"]) if t["workspace"] else None
+        parent = store.get_task(t["parent_id"]) if t["parent_id"] else None
+        return bool((ws and ws.get("merge_by", "agents") == "agents")
+                    or (parent and parent["branch"] and t["base"] == parent["branch"]))
+
+    async def merge_again(t: dict, pr: dict) -> bool:
+        """An approved pull request with every gate green that nobody is merging: merge it, or ask a person to.
+
+        A merge is asked for when a review approves and when CI turns green. Whichever comes first finds the
+        other's gate closed, and nothing asked a third time: an approval 22 seconds before CI finished left
+        CardFlow's PR #13 open for four hours while the board said nothing was stuck. So did a pause lifted
+        after the approval, a sandbox run that passed after it, and a merge GitHub refused for a moment."""
+        if t["status"] != "approved" or t["review_verdict"] != "approve" or merge_blockers(t, live=False):
+            return False
+        if store.pending_merge_approval(t["id"]):
+            return False                    # it is in front of a person
+        if not merged_by_the_hub(t) and merge_asked(t):
+            return False                    # a person was asked about what this review approved, and said no
+        if pr.get("draft") or pr.get("mergeable_state") == "unknown":
+            return False                    # a draft is not merged; "unknown": GitHub is still working it out
+        tries = merge_tried(t)
+        if tries and time.time() - merge_tries[t["id"]][2] < min(app.state.merge_retry * 2 ** (tries - 1), 6 * 3600):
+            return False                    # it was refused a moment ago: later, and less often each time
+        try:
+            await request_merge(t, HUB)
+        except (StoreError, GitHubError) as e:
+            why = str(e)[:300]
+            if open_said.get(t["id"]) != why:
+                open_said[t["id"]] = why
+                await say(t["room"], f"⏳ PR #{t['pr_number']} is approved and green, and was not merged: {why}")
+        return True
+
+    def merge_state(t: dict) -> tuple[str, str] | None:
+        """What an approved pull request that is still open waits for, and what kind of wait that is: "person"
+        (a merge approval is in front of one), "gate" (a gate is closed), "refused" (the merge was tried and did
+        not go through), "no" (a person said no) or "soon" (nothing: the hub's next look merges it)."""
+        if t["kind"] != "work" or t["status"] != "approved" or not t["pr_number"]:
+            return None
+        waiting = store.pending_merge_approval(t["id"])
+        if waiting:
+            return "person", f"a person has to say yes to the merge (approval #{waiting['id']})"
+        blockers = merge_blockers(t, live=False)
+        if blockers:
+            return "gate", "; ".join(blockers)
+        if merge_tried(t) and merge_refused.get(t["id"]):
+            return "refused", merge_refused[t["id"]]
+        said_no = None if merged_by_the_hub(t) else merge_asked(t)
+        if said_no:
+            return "no", f"{said_no['decided_by']} said no to the merge (approval #{said_no['id']})"
+        return "soon", "every gate is green: the hub merges it the next time it looks at GitHub"
+
+    def merge_wait(t: dict) -> str | None:
+        state = merge_state(t)
+        return state[1] if state else None
+
+    def stalled(t: dict, now: float | None = None) -> str | None:
+        """Why an approved pull request has stood open with nobody on it, once it has for a while. One that waits
+        for a person's answer is in front of that person, and one a person said no to is as they want it."""
+        state = merge_state(t)
+        if not state or state[0] not in ("gate", "refused"):
+            return None
+        if (now or time.time()) - t["updated_at"] < app.state.stall_after:
+            return None
+        on_it = any(k["kind"] in ("fix", "review") and k["status"] in ("open", "claimed")
+                    for k in store.list_tasks(parent_id=t["id"]))
+        return None if on_it else state[1]      # a fix or a review under way is somebody on it
+
+    async def still_open(t: dict) -> None:
+        """The room is told once what an approved pull request that stays open waits for."""
+        why = stalled(t)
+        if why and open_said.get(t["id"]) != why:
+            open_said[t["id"]] = why
+            await say(t["room"], f"⏳ PR #{t['pr_number']} is approved and still open @{t['claimed_by']}: {why}")
+
     async def do_merge(t: dict, by: str) -> dict:
+        """Merge the task's pull request. What stops it is kept, for whoever asks why it is still open."""
+        merge_tries[t["id"]] = (t["reviewed_sha"] or "", merge_tried(t) + 1, time.time())
+        try:
+            return await merge_now(t, by)
+        except (StoreError, GitHubError) as e:
+            merge_refused[t["id"]] = str(e)[:300]
+            raise
+
+    async def merge_now(t: dict, by: str) -> dict:
         ws = store.require_workspace(t["workspace"])
         blockers = merge_blockers(t)
         if blockers:
@@ -1258,6 +1375,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                        f"{t['title']} (#{t['pr_number']})", sha=expected)
         kept = gh.delete_branch(ws["repo"], t["branch"])
         t = store.update_task(t["id"], status="merged", merge_sha=res.get("sha"))
+        for memory in (merge_tries, merge_refused, open_said):
+            memory.pop(t["id"], None)
         await task_changed(t)
         await log(by, "pr.merged", f"task:{t['id']}", {"pr": t["pr_number"], "branch_kept": kept or ""})
         await say(t["room"], f"🎉 PR #{t['pr_number']} merged into {t['base']} — task #{t['id']} {t['title']}"
@@ -3806,6 +3925,10 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                                                  if status == "claimed" else None, **again))
         await say(t["room"], f"▶️ Task #{tid} resumed by {me['name']} @{t['claimed_by'] or 'here'}: {body.reason}",
                   sender=me["name"])
+        if status == "approved":        # approved while it was paused: the pause was all that kept it open
+            with contextlib.suppress(StoreError, GitHubError):
+                await request_merge(t, me["name"])
+            t = store.require_task(tid)
         return t
 
     @app.get("/api/tokens")
@@ -3880,7 +4003,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     @app.get("/api/tasks/{tid}/gates")
     async def gates(tid: int, _: dict = Depends(principal)):
         t = store.require_task(tid)
-        return {"task": tid, "blockers": merge_blockers(t), "ready": not merge_blockers(t, live=False)}
+        return {"task": tid, "blockers": merge_blockers(t), "ready": not merge_blockers(t, live=False),
+                "waits": merge_wait(t)}     # an approved pull request that is still open: what it waits for
 
     # ---------- GitHub webhook (CI, PR merged/closed, human reviews on GitHub) ----------
     @app.post("/api/github/webhook")
@@ -4190,6 +4314,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         out["still"] = [{"why": k, "n": n} for k, n in sorted(out["still"].items(), key=lambda kv: -kv[1])]
         return out
     app.state.permissions_again = permissions_again
+    app.state.merge_wait, app.state.stalled = merge_wait, stalled
 
     @app.get("/api/permissions/replay")
     async def permission_replay(room: str | None = None, me: dict = Depends(human)):

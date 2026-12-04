@@ -22,12 +22,13 @@ def look(tasks: list[dict], waiting: list[dict], now: float | None = None) -> di
     """What the board says right now, in the counts and lists Agent Q talks about."""
     now = now or time.time()
     work = [t for t in tasks if t["kind"] not in ("review",)]
-    stuck = [t for t in work if t["status"] in STUCK]
+    stuck = [t for t in work if t["status"] in STUCK or t.get("stalled")]   # stalled: approved, and nobody merges
     red = [t for t in work if t.get("ci_status") == "failure" and t["status"] not in FINISHED + ("dropped",)]
     working = [t for t in work if t["status"] == "claimed" and t.get("claimed_by")]
     merged = [t for t in work if t["status"] in FINISHED and now - (t.get("updated_at") or 0) < RECENT]
     todo = [t for t in work if t["status"] == "open"]
-    in_review = [t for t in work if t["status"] in ("mr_review", "review", "changes_requested", "approved")]
+    in_review = [t for t in work if t["status"] in ("mr_review", "review", "changes_requested", "approved")
+                 and not t.get("stalled")]
     done = [t for t in work if t["status"] in FINISHED]
     if stuck or red:
         mood = "worried"
@@ -88,6 +89,10 @@ def worries(s: dict) -> str:
     lines = []
     for t in s["stuck"][:5]:
         why = (t.get("result") or "").strip().splitlines()
+        if t.get("stalled"):
+            lines.append(f"⛔ #{t['id']} {t['title']} is approved and its pull request is still open: "
+                         f"{t['stalled'][:160]}")
+            continue
         lines.append(f"⛔ #{t['id']} {t['title']} is {t['status']}" + (f": {why[-1][:160]}" if why else "."))
     for t in s["red"][:5]:
         pr = f" (PR #{t['pr_number']})" if t.get("pr_number") else ""

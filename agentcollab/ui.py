@@ -453,14 +453,15 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                              {st["key"]: st["title"] for st in STAGES})
         work = [t for t in tasks if t["kind"] != "review"]
         merged = sorted((t for t in work if t["status"] in ("done", "merged")), key=lambda t: -t["updated_at"])
-        stuck = [t for t in work if t["status"] in treeview.STUCK
+        open_still = {t["id"]: why for t in work if (why := app.state.stalled(t))}     # approved, and nobody merges
+        stuck = [t for t in work if t["status"] in treeview.STUCK or t["id"] in open_still
                  or (t.get("ci_status") == "failure" and t["status"] not in treeview.FINISHED)]
         plans = [t for t in tasks if t["kind"] == "plan"]
         mine = {m["name"] for m in my_laptops(me)}      # a worker is started on a laptop by its owner
         away = [{**a, "run_on": [m for m in a["laptops"] if m in mine and m != a["machine"]] if a["agent"] else []}
                 for a in app.state.staffing.view(ws)["attention"] if a["kind"] == "away"]
         return {"p": p, "needs": needs, "stuck": stuck, "merged": merged[:5], "plan": plans[-1] if plans else None,
-                "away": away,
+                "away": away, "open_still": open_still,
                 "routine_by": store.require_workspace(ws).get("routine_by") or "architect",
                 "safe_by": store.require_workspace(ws).get("safe_by") or "laptop",
                 "run_by": store.require_workspace(ws).get("run_by") or "ask",
@@ -485,7 +486,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             ctx.update(room_obj=store.require_room(room), messages=store.list_messages(room, limit=200),
                        kinds=kinds())
         elif tab == "tasks":
-            ctx["tasks"] = list(reversed(store.list_tasks(room=room)))
+            ctx["tasks"] = [{**t, "wait": app.state.merge_wait(t)} for t in reversed(store.list_tasks(room=room))]
         elif tab == "approvals":
             ctx["rules"] = store.list_rules()
             aps = store.list_approvals()
@@ -727,17 +728,20 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
     @app.get("/ui/task/{tid}", include_in_schema=False)
     async def task_modal(request: Request, tid: int, room: str = "general", back: str = "work"):
         me = need(request)
-        return HTMLResponse(render("modal_task.html", t=store.require_task(tid), me=me, room=room, back=back))
+        t = store.require_task(tid)
+        return HTMLResponse(render("modal_task.html", t={**t, "wait": app.state.merge_wait(t)}, me=me, room=room,
+                                   back=back))
 
     def why_stuck(t: dict) -> str:
         lines = (t.get("result") or "").strip().splitlines()
-        return lines[-1][:160] if lines else t["status"]
+        return t.get("stalled") or (lines[-1][:160] if lines else t["status"])
 
     def q_look(me: dict, room: str) -> dict:
         """What Agent Q sees: the room's tasks when a room is open, else every room's; what waits for this person."""
         room = room if room and store.get_room(room) else ""
         needs = [a for a in waiting(me) if not room or a["room"] == room]
-        return agentq.look(store.list_tasks(room=room or None), needs)
+        tasks = [{**t, "stalled": app.state.stalled(t)} for t in store.list_tasks(room=room or None)]
+        return agentq.look(tasks, needs)
 
     @app.get("/ui/q", include_in_schema=False)
     async def q_mood(request: Request, room: str = ""):
