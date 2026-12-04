@@ -15,7 +15,7 @@ import pytest
 from agentcollab import permissions
 from agentcollab.local import Local
 from agentcollab.permissions import ground_of, judge, split_parts, split_sequence, tier
-from agentcollab.sdk import HubError
+from agentcollab.sdk import Client, HubError
 from agentcollab.worker import Worker
 
 from .test_ui_home import signed_in
@@ -352,6 +352,26 @@ def test_a_task_that_changed_hands_is_its_new_agents_own_folder(admin, agent):
                                           cwd=MAIN, own=False, resets=True))
     ctx = fe.permission_context(t["id"])
     assert f"-worktrees/{t['branch'].replace('/', '__')}/" in ctx["inside"] and ctx["repo"] == "acme/shop"
+
+
+def test_a_request_made_while_answering_a_mention_belongs_to_its_project(hub, admin, agent):
+    """It names no task. It went to #general, where no project's architect looks: all 42 of CardFlow's came to a
+    person, the routine ones too."""
+    arch, be, _, _ = _project(admin, agent)
+    token = admin.register("shop-devops", "claude-code", ["code", "role:devops"], workspaces=["shop"])["token"]
+    dev = Client(hub, token, workspace="shop")              # a copy of the agent that works in the project
+    asked = dev.request_permission("Bash", {"command": "python scripts/check.py"}, "general", cwd=MAIN, own=False,
+                                   resets=True)
+    assert (asked["room"], asked["tier"], asked["status"]) == ("shop", "routine", "pending")
+    mine = [x for x in admin.tasks(room="shop") if x["kind"] == "permission" and f"#{asked['id']}:" in x["title"]]
+    assert len(mine) == 1 and mine[0]["requires"] == ["plan"]                  # the architect answers it
+    assert arch.architect_permission(asked["id"], True, "a look at the checks")["decided_by"] == "shop-architect"
+    assert _alone(dev.request_permission("Bash", {"command": f"cd {MAIN} && rtk gh pr diff 13 | head -400"}, None,
+                                         cwd=MAIN, own=False, resets=True))     # the project's own repository
+    assert dev.permission_context()["repo"] == "acme/shop"
+    # a copy of an agent that is in no project stays where it asked
+    loose = Client(hub, admin.register("helper", "custom", [])["token"])
+    assert loose.request_permission("Bash", {"command": "python x.py"}, "general")["room"] == "general"
 
 
 def test_a_laptop_that_does_not_say_where_its_agent_runs_is_judged_as_before(admin, agent):

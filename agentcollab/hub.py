@@ -4037,10 +4037,16 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         the project lets its agents run). The hub judges by it, and so does a laptop that answers its agent's
         safe requests by itself: it is handed the same."""
         task = store.require_task(task_id) if task_id is not None else None
+        scope = me.get("scope")        # the project this running copy of the agent says it works in
+        if not task and room in (None, "general") and scope and workspace_of_room(scope) == scope:
+            # a request with no task (an agent answering a mention) belongs to its project, not to #general: there
+            # the project's architect never saw it, and every one of them came to people
+            room = scope
         room = store.require_room(room or (task["room"] if task else "general"))["name"]
         # the task and the room a request names in its body are in the agent's own projects, like any it names
         fence(me, task["workspace"] if task else None, workspace_of_room(room))
         ws = store.get_workspace(task["workspace"]) if task and task.get("workspace") else None
+        ws = ws or store.get_workspace(workspace_of_room(room) or "")      # no task: the room's project
         from .policy import merged_policy
         protected = permissions.fragments(merged_policy(ws["policy"] if ws else None)["protected_paths"])
         # a full path into its own worktree is inside it, and so is the checkout its worker makes it for a review
