@@ -900,6 +900,19 @@ class Worker:
                         for x in plan["tasks"]))
         return out + "\n"
 
+    def handed_in(self, t: dict) -> bool:
+        """Whether the task's agent handed its answer in itself while it ran (it has the hub's tools: submit_plan,
+        submit_design, submit_change). Then the hub has it, a person is asked, and nothing is left to send: not
+        the answer a second time, and not a report that there was none."""
+        try:
+            now = self.client.task(t["id"])
+        except HubError:
+            return False
+        if now["status"] not in ("review", "done"):
+            return False
+        self.log(f"[{self.name}] task #{t['id']}: its agent handed it in itself; nothing more to send")
+        return True
+
     def do_plan(self, t: dict) -> None:
         """Planning task: the design the requirement needs (the architecture, the tech stack and why, the
         low-level design) and a task breakdown. A person approves both before work starts."""
@@ -929,6 +942,8 @@ class Worker:
             t, lambda docs: head + ("\n\nProject documents:" + docs if docs else "") + tail)
         with self.at_base(t) as code_at:
             code, out = self.run_cli(prompt, cwd=code_at, task_id=t["id"], purpose="plan", edits=False)
+        if code == 0 and self.handed_in(t):
+            return
         parts, rest = design.split(out) if code == 0 else ({}, "")
         plan = _extract_json(rest, having="tasks") if code == 0 else None
         if not plan or not plan.get("tasks"):
@@ -972,6 +987,8 @@ class Worker:
             t, lambda docs: head + ("\nProject documents:" + docs if docs else "") + tail)
         with self.at_base(t) as code_at:
             code, out = self.run_cli(prompt, cwd=code_at, task_id=t["id"], purpose="design", edits=False)
+        if code == 0 and self.handed_in(t):
+            return
         parts, rest = design.split(out) if code == 0 else ({}, "")
         written = {k: v for k, v in parts.items() if not design.unchanged(v)}
         if not written:
@@ -1003,6 +1020,8 @@ class Worker:
                   "progress or a drop of it interrupts an agent: propose it only when the document needs it. "
                   'If the new version changes nothing in the work, reply {"summary": "why", "changes": []}.')
         code, out = self.run_cli(prompt, task_id=t["id"], purpose="plan")
+        if code == 0 and self.handed_in(t):
+            return
         got = _extract_json(out) if code == 0 else None
         if not isinstance(got, dict) or not isinstance(got.get("changes"), list):
             self.report(t["id"], f"could not produce a valid change request: {out[-2000:]}", "open")

@@ -2,7 +2,7 @@
 <div class="review">
 <p class="sub">📐 Design #{{ a.task_id }} from {{ a.requester }}, asked for by {{ t.created_by }}: {{ t.title.removeprefix('Design: ') }}</p>
 <h2 class="rv-title" tabindex="-1" autofocus>The design of {{ t.workspace }}</h2>
-{% if summary %}<p class="rv-summary">{{ summary }}</p>{% endif %}
+{% if summary %}<p class="rv-summary" style="white-space:pre-wrap">{{ summary }}</p>{% endif %}
 {% include "design_docs.html" %}
 {% if a.status == 'pending' %}<div class="rv-acts">
   <button class="primary" hx-post="/ui/approval/{{ a.id }}/decide?approve=1&{{ q }}" hx-target="{{ tgt }}" hx-swap="outerHTML" hx-on::after-request="document.getElementById('modal').close()">Approve<span class="more"> the design</span></button>

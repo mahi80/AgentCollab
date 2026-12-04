@@ -2,6 +2,7 @@
 
 import base64
 import io
+import sys
 import time
 import zipfile
 from pathlib import Path
@@ -434,3 +435,30 @@ def test_a_laptop_whose_agents_cannot_run_a_command_runs_none(admin, agent, hub)
                     "laptop: `python -m pip install -U \"git+https://github.com/mahi80/AgentCollab@main\"`, then "
                     "start its daemon again."]
     assert [f["agent"] for f in laptop.machine_heartbeat(*beat[:2], __version__, *beat[2:])["agents"]] == ["dev"]
+
+
+def test_the_same_diff_sent_again_is_not_a_new_one(admin, agent, tmp_path):
+    """A worker sends its uncommitted changes with every sign of life. The hub stamped each as new, so the
+    orchestrator judged the same diff at every look: a paid run a minute for each task under way, and on CardFlow's
+    #220 five course corrections in six minutes while the agent they were for waited for a person."""
+    sup = agent("claude-desktop", "claude-desktop", ["orchestrate", "plan"])
+    dev = agent("qwen", "qwen-code", ["code"])
+    for a in (sup, dev):
+        a.join("general")
+    t = admin.create_task("general", "Fix the README typo", requires=["code"])
+    dev.claim()
+    runs = tmp_path / "runs.txt"
+    correct = [sys.executable, "-c", "import sys; open(sys.argv[2], 'a').write('x'); "
+               "print('ACTION: CORRECT keep to the README')", "{prompt}", str(runs)]
+    w = Worker(client=sup, command=correct, poll_wait=0, supervisor=True, log=lambda *_: None)
+    diff = "diff --git a/README.md b/README.md\n-teh\n+the\n"
+    first = dev.heartbeat(t["id"], diff=diff)["live_diff_at"]
+    w.step(wait=0)
+    for _ in range(3):                                      # three more signs of life, nothing new in them
+        assert dev.heartbeat(t["id"], diff=diff)["live_diff_at"] == first
+        w.step(wait=0)
+    said = [m for m in admin.messages("general") if "course correction on" in m["text"]]
+    assert runs.read_text() == "x" and len(said) == 1       # judged once, said once
+    assert dev.heartbeat(t["id"], diff=diff + "+and more\n")["live_diff_at"] > first
+    w.step(wait=0)
+    assert runs.read_text() == "xx"                         # what changed is looked at again

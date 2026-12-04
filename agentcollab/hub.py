@@ -1359,7 +1359,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                      + f"- New dependencies ({', '.join(pol['dependency_files'][:4])}…) need a stated reason.\n"
                      f"- Token budget per task: {pol['max_tokens_per_task']:,}.\n"
                      "- No secrets in code. Work only on your task's branch. Never merge"
-                     + ("." if granted else "; never edit CI config."))
+                     + ("." if granted else "; never edit CI config.")
+                     + "\n- Shell commands: stay in the folder you are started in and give paths from there "
+                       "(`cat src/app/x.py`), one command to a line. Reading and the project's own checks need "
+                       "nobody. A line that leaves the folder (`cd`, `..`, a full path), reaches the network or "
+                       "changes the machine waits for a person, and your task waits with it.")
         parts.append("## Code quality" + QUALITY_RULES)
         box = (ws["sandbox"] if ws else None) or {}
         if box:
@@ -2000,6 +2004,13 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 f"{body.result}\n\n(This attempt found nothing left to change, and the pull request has a newer "
                 "commit than the one the fix was asked for: the fix is taken as made. CI and the review check "
                 "that commit.)"))
+        if before["kind"] in ("plan", "design", "change") and before["status"] == "review" and not over(me, before):
+            # It is handed in and waits for a person. An agent that has the hub's tools may hand its plan or its
+            # design in itself (submit_plan, submit_design) and then answer its worker in a sentence: the worker
+            # found no plan in that answer, said so, and the task was open again with its approval still waiting.
+            # CardFlow's first design was to be written a second time ten minutes after it was handed in.
+            store.note(tid, f"{me['name']}, after handing it in: {(body.result or '')[-1500:]}")
+            return before
         if (before["kind"] == "review" and body.status == "blocked" and not over(me, before)
                 and before["parent_id"] and (body.result or "").startswith(TOO_LONG_FOR)):
             # One reviewer's CLI cannot be started with a prompt this long (24,000 bytes on Windows, unless it is
@@ -2993,7 +3004,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                    f"Write down the design of {name} as it stands"
                    + (": the documents it has are to be brought up to date." if has else "."))
                   + "\n\nThe answer is the project's three design documents (Architecture, Tech stack, Low-level "
-                    "design), handed in with submit_design. A person approves them before they are current.")
+                    "design). A person approves them before they are current.")
         room = name if store.get_room(name) else "general"
         t = store.create_task(room, title, detail, me["name"], body.planner, requires=["plan"], workspace=name,
                               kind="design")
@@ -3641,7 +3652,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     async def heartbeat(tid: int, body: HeartbeatIn, me: dict = Depends(principal)):
         """Keep your claim alive during long work and leave a checkpoint note for whoever resumes it."""
         t = store.renew_lease(tid, me["name"], me["instance"], body.note)
-        if body.diff is not None:
+        # A worker sends what it has changed with every sign of life. Only a diff that differs is a new one:
+        # stamped anew each time, the same diff was judged again by the project's orchestrator at every look (a
+        # paid run a minute for each task under way) and corrected again in the room while its agent waited
+        # for a person (CardFlow's #220: five corrections in six minutes).
+        if body.diff is not None and (not t["live_diff_at"] or body.diff[:300000] != store.live_diff(tid)):
             import time as _t
             t = store.update_task(tid, live_diff=body.diff[:300000], live_diff_at=_t.time())
             await events.emit("diff", {"task": tid, "at": t["live_diff_at"]})

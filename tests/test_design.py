@@ -347,6 +347,57 @@ def test_long_documents_are_cut_to_what_the_cli_can_be_handed(admin, hub, tmp_pa
     assert "=== PLAN ===" in prompt                     # what it is asked for is whole; only the documents give way
 
 
+def test_a_design_its_agent_handed_in_itself_is_not_written_again(admin, hub, tmp_path):
+    """CardFlow's first design: the architect's Claude Code has the hub's tools, called submit_design itself and
+    answered its worker "I submitted the three design documents". The worker found no document in that answer,
+    reported that none was produced, and the task was open again, to be written a second time, with its
+    approval still waiting for a person."""
+    arch = _shop(admin, hub)
+    command, _ = stand_in(tmp_path, "I submitted the three design documents. They wait for a person.")
+    logged = []
+    worker = Worker(client=arch, command=command, workspace="shop", poll_wait=0, log=logged.append)
+    ran = worker.run_cli
+
+    def with_the_tool(prompt, *a, **kw):            # the agent, while it runs, hands the design in
+        arch.submit_design(kw["task_id"], {"architecture": ARCH, "stack": STACK, "detail": LLD}, "One service.")
+        return ran(prompt, *a, **kw)
+    worker.run_cli = with_the_tool
+    t = admin.ask_design("shop")
+    assert "submit_design" not in t["detail"]       # a worker's agent is not sent to the tool: the worker hands in
+    worker.step(wait=0)
+    now = admin.task(t["id"])
+    assert now["status"] == "review" and "could not produce" not in (now["progress"] or "") + (now["result"] or "")
+    assert len([a for a in admin.approvals("pending") if a["kind"] == "design"]) == 1
+    assert any("its agent handed it in itself" in line for line in logged)
+    assert all(d["pending"] == 1 for d in _docs(admin).values())        # one proposal each, not two
+
+    # a laptop that has not updated yet still says so: the hub keeps the task where it is
+    said = arch.complete(t["id"], "could not produce the design: I submitted the three design documents", "open")
+    assert said["status"] == "review" and admin.task(t["id"])["status"] == "review"
+    assert "arch, after handing it in: could not produce the design" in admin.task(t["id"])["progress"]
+    worker.step(wait=0)                             # and nobody takes it up again
+    assert len([a for a in admin.approvals("pending") if a["kind"] == "design"]) == 1
+    admin.decide(_pending(admin, "design")["id"], True)
+    assert admin.task(t["id"])["status"] == "done"
+
+
+def test_a_plan_its_agent_handed_in_itself_stays_handed_in(admin, hub, tmp_path):
+    arch = _shop(admin, hub)
+    command, _ = stand_in(tmp_path, "The plan is submitted and waits for approval.")
+    worker = Worker(client=arch, command=command, workspace="shop", poll_wait=0, log=lambda *_: None)
+    ran = worker.run_cli
+
+    def with_the_tool(prompt, *a, **kw):
+        arch.submit_plan(kw["task_id"], "API first", TASKS, design={"architecture": ARCH, "stack": STACK,
+                                                                    "detail": LLD})
+        return ran(prompt, *a, **kw)
+    worker.run_cli = with_the_tool
+    t = admin.new_requirement("shop", "Take orders")
+    worker.step(wait=0)
+    assert admin.task(t["id"])["status"] == "review" and "could not produce" not in admin.task(t["id"])["progress"]
+    assert len([a for a in admin.approvals("pending") if a["kind"] == "plan"]) == 1
+
+
 def test_a_worker_answers_a_design_task(admin, hub, tmp_path):
     arch = _shop(admin, hub)
     reply = (f"=== ARCHITECTURE ===\n{ARCH}\n=== TECH STACK ===\n{STACK}\n=== LOW-LEVEL DESIGN ===\n(no change)\n"
