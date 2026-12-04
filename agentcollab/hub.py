@@ -1819,6 +1819,10 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     from .ui import mount_ui
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     mount_ui(app, store, events)
+    if (Path(STATIC) / "app" / "index.html").is_file():
+        # the new front end: a Next.js app built to static files (web/, `npm run build`). The hub serves it as it
+        # serves its other files; there is no Node server. Its data routes (/app/data/…) are declared before this
+        app.mount("/app", StaticFiles(directory=Path(STATIC) / "app", html=True), name="app")
 
     @app.get("/healthz")
     async def health():

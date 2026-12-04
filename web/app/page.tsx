@@ -1,0 +1,142 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import Drawer from "@/components/Drawer";
+import Needs from "@/components/Needs";
+import TrackMap from "@/components/TrackMap";
+import * as api from "@/lib/api";
+import { STATES, type Home, type Project, type State, type TaskView } from "@/lib/api";
+
+function read(): { room: string; task: number | null } {
+  const q = new URLSearchParams(window.location.search);
+  const n = Number(q.get("task"));
+  return { room: q.get("room") || "", task: Number.isInteger(n) && n > 0 ? n : null };
+}
+
+function Bar({ count, total }: { count: Partial<Record<State, number>>; total: number }) {
+  if (!total) return <span className="quiet">no tasks yet</span>;
+  return (
+    <span className="bar" role="img" aria-label={STATES.filter((s) => count[s.key]).map((s) => `${count[s.key]} ${s.word.toLowerCase()}`).join(", ")}>
+      {STATES.slice().reverse().map((s) => count[s.key] ? <span key={s.key} className={s.key} style={{ flexGrow: count[s.key] }} /> : null)}
+    </span>
+  );
+}
+
+export default function Page() {
+  const [where, setWhere] = useState<{ room: string; task: number | null }>({ room: "", task: null });
+  const [ready, setReady] = useState(false);
+  const [homeData, setHome] = useState<Home | null>(null);
+  const [proj, setProj] = useState<Project | null>(null);
+  const [view, setView] = useState<TaskView | null>(null);
+  const [lit, setLit] = useState<State | null>(null);
+  const [panel, setPanel] = useState(false);
+  const [trouble, setTrouble] = useState("");
+  const live = useRef(where);
+  live.current = where;
+
+  const go = useCallback((next: { room?: string; task?: number | null }) => {
+    const now = { ...live.current, ...next };
+    const q = new URLSearchParams();
+    if (now.room) q.set("room", now.room);
+    if (now.task) q.set("task", String(now.task));
+    window.history.pushState(null, "", `${window.location.pathname}${q.toString() ? `?${q}` : ""}`);
+    setWhere(now);
+  }, []);
+
+  const failed = useCallback((e: unknown) => {
+    if (e instanceof api.SignedOut) { window.location.href = "/"; return; }
+    setTrouble((e as Error).message || "The hub did not answer.");
+  }, []);
+
+  const load = useCallback(async () => {
+    try {
+      const { room, task } = live.current;
+      const [h, p, t] = await Promise.all([
+        api.home(), room ? api.project(room) : Promise.resolve(null), task ? api.task(task) : Promise.resolve(null),
+      ]);
+      setHome(h); setProj(p); setView(t); setTrouble("");
+    } catch (e) { failed(e); }
+  }, [failed]);
+
+  useEffect(() => {
+    setWhere(read()); setReady(true);
+    const back = () => setWhere(read());
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, []);
+
+  useEffect(() => { if (ready) { setView(null); void load(); } }, [ready, where.room, where.task, load]);
+
+  useEffect(() => {               // the hub says that something changed; the page asks for it, at most once a second
+    if (!ready) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const es = new EventSource("/app/events");
+    es.addEventListener("change", () => { if (!timer) timer = setTimeout(() => { timer = null; void load(); }, 1000); });
+    return () => { es.close(); if (timer) clearTimeout(timer); };
+  }, [ready, load]);
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { if (live.current.task) go({ task: null }); else setPanel(false); } };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [go]);
+
+  if (!ready || !homeData) return <main className="start"><p className="quiet">{trouble || "Opening AgentCollab…"}</p></main>;
+
+  if (!where.room) {
+    return (
+      <main className="home">
+        <h1>Your projects</h1>
+        <p className="lede">Each line is a project. Open one to see where every task is and what waits for you.</p>
+        {trouble && <p className="trouble" role="alert">{trouble}</p>}
+        {homeData.projects.length === 0 && <p className="quiet">No project yet. Create one in the <a href="/">classic view</a>.</p>}
+        <ul className="projects">{homeData.projects.map((p) => (
+          <li key={p.room}>
+            <button onClick={() => go({ room: p.room, task: null })}>
+              <span className="pname">{p.room}</span>
+              <span className="prepo">{p.repo || "no repository"}{p.stage ? `, ${p.stage} stage` : ""}</span>
+              <Bar count={p.count} total={p.total} />
+              <span className="pcount">{p.count.done || 0} of {p.total} done</span>
+              {p.needs > 0 && <span className="pneeds">{p.needs} wait{p.needs === 1 ? "s" : ""} for you</span>}
+              {(p.count.stuck || 0) > 0 && <span className="pstuck">{p.count.stuck} stuck</span>}
+            </button>
+          </li>
+        ))}</ul>
+        <p className="foot">Signed in as {homeData.me.name}. Hub {homeData.version}. <a href="/">Classic view</a></p>
+      </main>
+    );
+  }
+
+  const count = proj?.flow.count || {};
+  return (
+    <main className={`project ${where.task ? "with-drawer" : ""}`}>
+      <header className="top">
+        <button className="backhome" onClick={() => go({ room: "", task: null })} aria-label="All projects">Projects</button>
+        <h1>{where.room}</h1>
+        <nav className="legend" aria-label="Tasks by state">
+          {STATES.filter((s) => count[s.key]).map((s) => (
+            <button key={s.key} className={`key ${s.key} ${lit === s.key ? "on" : ""}`} aria-pressed={lit === s.key}
+              onClick={() => setLit(lit === s.key ? null : s.key)}><span className="lamp" aria-hidden="true" />{s.word} <b>{count[s.key]}</b></button>
+          ))}
+        </nav>
+        <button className={`needsbtn ${proj && proj.needs.length ? "some" : ""}`} onClick={() => setPanel(!panel)} aria-expanded={panel}>
+          {proj && proj.needs.length ? `${proj.needs.length} wait${proj.needs.length === 1 ? "s" : ""} for you` : "Nothing waits for you"}
+        </button>
+        <a className="classic" href={`/?room=${encodeURIComponent(where.room)}`}>Classic view</a>
+      </header>
+      {trouble && <p className="trouble" role="alert">{trouble}</p>}
+      {!proj && !trouble && <p className="quiet pad">Drawing the map…</p>}
+      {proj && proj.flow.nodes.length === 0 && <p className="quiet pad">No tasks yet. Once a plan is approved, each task is a plate here, joined to the one that comes next.</p>}
+      {proj && proj.flow.nodes.length > 0 && <TrackMap flow={proj.flow} picked={where.task} lit={lit} onPick={(id) => go({ task: id })} />}
+      {proj && proj.agents.some((a) => a.on.length) && (
+        <footer className="crew" aria-label="Who is working now">
+          {proj.agents.filter((a) => a.on.length).map((a) => (
+            <button key={a.name} onClick={() => go({ task: a.on[0].id })}><b>{a.name}</b> on #{a.on[0].id} {a.on[0].title}</button>
+          ))}
+        </footer>
+      )}
+      {panel && proj && <div className="sheet"><Needs asks={proj.needs} onDone={() => void load()} onPick={(id) => { setPanel(false); go({ task: id }); }} /></div>}
+      {where.task && <Drawer view={view} room={where.room} onPick={(id) => go({ task: id })} onClose={() => go({ task: null })} />}
+    </main>
+  );
+}

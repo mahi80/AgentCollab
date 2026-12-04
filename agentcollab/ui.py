@@ -748,6 +748,130 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             return HTMLResponse(render("modal_text.html", title=f"Task #{tid}", text=err(status, body)))
         return HTMLResponse(render("modal_task_history.html", h=body, room=room, back=back))
 
+    # ---------- the new front end (Next.js, built to static files under static/app, served at /app) ----------
+    # It is a page of the hub's own origin and reads JSON: these routes answer the browser's session, as the
+    # pages above do. A change needs the X-AgentCollab header, which no other site can send for a visitor.
+    def app_need(request: Request, mutate: bool = False) -> dict:
+        me = user(request)
+        if not me:
+            raise HTTPException(401, "sign in")
+        if mutate and request.headers.get("X-AgentCollab") != "app":
+            raise HTTPException(403, "missing X-AgentCollab header")
+        return me
+
+    def brief_task(t: dict) -> dict:
+        return {k: t.get(k) for k in ("id", "title", "kind", "status", "claimed_by", "assignee", "pr_number", "pr_url",
+                                      "ci_status", "review_verdict", "branch", "updated_at", "room", "workspace")}
+
+    def brief_ask(a: dict) -> dict:
+        lines = (a.get("detail") or "").strip().splitlines()
+        return {"id": a["id"], "kind": a["kind"], "what": a["action"], "who": a["requester"], "room": a["room"],
+                "task": a.get("task_id"), "at": a["created_at"], "why": lines[0][:300] if lines else "",
+                "more": "\n".join(lines[1:])[:1500], "word": a.get("word") or a["kind"]}
+
+    @app.get("/app/data/home", include_in_schema=False)
+    async def app_home(request: Request):
+        """Who is signed in and their projects, each with how far it is and what waits."""
+        me = app_need(request)
+        out = []
+        for ws in store.list_workspaces():
+            room = store.get_room(ws["name"])
+            if not room:
+                continue
+            tasks = [t for t in store.list_tasks(room=room["name"]) if t["kind"] not in flowmap.SIDE]
+            flow = flowmap.layout(tasks, {t["id"]: w for t in tasks if (w := app.state.stalled(t))})
+            out.append({"room": room["name"], "repo": ws.get("repo") or "", "stage": ws.get("stage") or "",
+                        "count": flow["count"], "total": len(flow["nodes"]),
+                        "needs": len(waiting(me, room["name"]))})
+        return {"me": {"name": me["name"], "role": me.get("role") or ""}, "projects": out,
+                "version": __version__}
+
+    @app.get("/app/data/project", include_in_schema=False)
+    async def app_project(request: Request, room: str):
+        """A project for the map: its tasks laid out and linked, what waits for this person, who is working."""
+        me = app_need(request)
+        store.require_room(room)
+        tasks = store.list_tasks(room=room)
+        stalled = {t["id"]: w for t in tasks if (w := app.state.stalled(t))}
+        flow = flowmap.layout(tasks, stalled)
+        by_parent: dict[int, list[dict]] = {}
+        for t in tasks:
+            if t["kind"] in flowmap.SIDE and t.get("parent_id") and t["status"] in ("open", "claimed"):
+                by_parent.setdefault(t["parent_id"], []).append({"id": t["id"], "kind": t["kind"],
+                                                                 "who": t["claimed_by"] or ""})
+        for n in flow["nodes"]:
+            n["side"] = by_parent.get(n["id"], [])      # the review or the fix under way on it
+        agents = [{"name": a["name"], "status": a.get("status") or "", "on": [
+            brief_task(t) for t in tasks if t["claimed_by"] == a["name"] and t["status"] == "claimed"][:3]}
+                  for a in store.list_agents() if a["kind"] == "agent" and room_ws(room)
+                  and room_ws(room) in (a.get("workspaces") or [])]
+        return {"room": room, "workspace": room_ws(room), "flow": flow,
+                "needs": [brief_ask(a) for a in waiting(me, room)],
+                "agents": agents, "now": time.time()}
+
+    @app.get("/app/data/task/{tid}", include_in_schema=False)
+    async def app_task(request: Request, tid: int):
+        """One task for the drawer: where it is, what it waits for, its neighbours, and what happened to it."""
+        app_need(request)
+        t = store.require_task(tid)
+        near = {x["id"]: x for x in store.list_tasks(room=t["room"])}
+        h = store.task_history(tid)
+        return {"task": {**brief_task(t), "detail": (t.get("detail") or "")[:4000],
+                         "result": (t.get("result") or "")[-2000:],
+                         "progress": (t.get("progress") or "")[-3000:], "paths": t.get("paths") or [],
+                         "violations": t.get("violations") or []},
+                "steps": flowmap.steps(t), "waits": app.state.merge_wait(t), "stalled": app.state.stalled(t),
+                "after": [brief_task(near[d]) for d in t["depends_on"] if d in near],
+                "then": [brief_task(x) for x in near.values() if t["id"] in (x["depends_on"] or [])
+                         and x["kind"] not in flowmap.SIDE],
+                "side": [{**brief_task(x), "result": (x.get("result") or "")[-400:]}
+                         for x in near.values() if x.get("parent_id") == tid],
+                "history": {k: h[k] for k in ("runs", "failed", "tokens", "reviews", "fixes", "agents")},
+                "events": h["events"][-60:]}
+
+    @app.post("/app/data/decide/{aid}", include_in_schema=False)
+    async def app_decide(request: Request, aid: int):
+        """This person's answer to something that waits for them: an approval, or a permission request."""
+        app_need(request, mutate=True)
+        body = await request.json()
+        asked = store.get_approval(aid)
+        if not asked:
+            raise HTTPException(404, f"nothing numbered {aid} waits")
+        yes, why = bool(body.get("approve")), str(body.get("reason") or "")[:1000]
+        if asked["kind"] == "permission":
+            status, got = await api(request, "POST", f"/api/permissions/{aid}/decide",
+                                    json={"decision": "allow_once" if yes else "deny_once", "message": why})
+        else:
+            status, got = await api(request, "POST", f"/api/approvals/{aid}/decide",
+                                    json={"approve": yes, "reason": why})
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "refused")
+        return {"id": aid, "status": got.get("status") if isinstance(got, dict) else None}
+
+    @app.get("/app/events", include_in_schema=False)
+    async def app_events(request: Request):
+        """What changed, as it changes: the kind of thing only (task, approval, message ...). The page asks for
+        the data again; nothing of anybody's is in the stream itself."""
+        app_need(request)
+        q: asyncio.Queue = asyncio.Queue(maxsize=1000)
+        events.queues.add(q)
+
+        async def stream():
+            try:
+                yield ": connected\n\n"
+                while not await request.is_disconnected():
+                    try:
+                        type_, _ = await asyncio.wait_for(q.get(), 15)
+                    except asyncio.TimeoutError:
+                        yield ": ping\n\n"
+                        continue
+                    yield f"event: change\ndata: {type_}\n\n"
+            finally:
+                events.queues.discard(q)
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
     def flow_of(room: str) -> dict:
         """The room's tasks as a map: a node each, linked to what comes next (flowmap.layout)."""
         tasks = store.list_tasks(room=room)

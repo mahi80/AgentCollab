@@ -1,0 +1,77 @@
+"""The new front end at /app: static files the hub serves, and the JSON it reads with the browser's session."""
+
+import re
+from pathlib import Path
+
+import httpx
+
+import agentcollab
+
+from .test_ui_home import signed_in
+
+APP = Path(agentcollab.__file__).parent / "static" / "app"
+
+
+def _seeded(admin, agent):
+    admin.create_workspace("shop", "mahi80/shop")
+    be = agent("shop-backend", "claude-code", ["code"], workspaces=["shop"])
+    first = admin.create_task("shop", "Models", requires=["code"])
+    second = admin.create_task("shop", "CSV export", requires=["code"], depends_on=[first["id"]])
+    be.claim(task_id=first["id"])
+    return be, first, second
+
+
+def test_the_build_is_in_the_package_and_whole():
+    page = (APP / "index.html").read_text(encoding="utf-8")
+    assets = set(re.findall(r'"(/app/_next/[^"]+?\.(?:js|css))"', page))
+    assert assets and all((APP / a[len("/app/"):]).is_file() for a in assets)
+    assert "static/app/**/*" in (Path(agentcollab.__file__).parent.parent / "pyproject.toml").read_text()
+
+
+def test_the_hub_serves_the_app_and_its_data_needs_a_session(admin, agent, hub):
+    _seeded(admin, agent)
+    anon = httpx.Client(base_url=hub)
+    assert anon.get("/app/").status_code == 200 and "AgentCollab" in anon.get("/app/").text     # the shell is public
+    for path in ("/app/data/home", "/app/data/project?room=shop", "/app/data/task/1", "/app/events"):
+        assert anon.get(path).status_code == 401
+    assert anon.post("/app/data/decide/1", json={"approve": True}).status_code == 401
+
+
+def test_what_the_app_reads(admin, agent, hub):
+    be, first, second = _seeded(admin, agent)
+    c = signed_in(hub)
+    home = c.get("/app/data/home").json()
+    assert home["me"]["name"] == "mahi" and home["version"] == agentcollab.__version__
+    assert [(p["room"], p["total"], p["count"]) for p in home["projects"]] == [
+        ("shop", 2, {"working": 1, "waiting": 1})]
+    proj = c.get("/app/data/project?room=shop").json()
+    at = {n["id"]: n for n in proj["flow"]["nodes"]}
+    assert at[first["id"]]["state"] == "working" and at[second["id"]]["after"] == [first["id"]]
+    assert at[first["id"]]["x"] < at[second["id"]]["x"] and len(proj["flow"]["links"]) == 1
+    assert [a["name"] for a in proj["agents"] if a["on"]] == ["shop-backend"] and proj["needs"] == []
+    view = c.get(f"/app/data/task/{second['id']}").json()
+    assert [s["name"] for s in view["steps"] if s["at"] == "on"] == ["Planned"]
+    assert [x["id"] for x in view["after"]] == [first["id"]] and view["history"]["runs"] == 0
+    assert c.get("/app/data/task/9999").status_code == 404
+
+
+def test_an_answer_from_the_app_needs_the_apps_header(admin, agent, hub):
+    be, first, _ = _seeded(admin, agent)
+    a = be.request_permission("Bash", {"command": "curl https://example.com/x"}, task_id=first["id"])
+    c = signed_in(hub)
+    asked = c.get("/app/data/project?room=shop").json()["needs"]
+    assert [x["id"] for x in asked] == [a["id"]] and asked[0]["why"].startswith("⚠️ critical: curl reaches the network")
+    assert c.post(f"/app/data/decide/{a['id']}", json={"approve": True}).status_code == 403      # another site's form
+    mine = {"X-AgentCollab": "app"}
+    ok = c.post(f"/app/data/decide/{a['id']}", json={"approve": True, "reason": "fine"}, headers=mine)
+    assert ok.status_code == 200 and ok.json()["status"] == "approved"
+    assert c.get("/app/data/project?room=shop").json()["needs"] == []
+    policy = admin.create_task("shop", "Docs", requires=["code"])
+    assert c.post("/app/data/decide/99999", json={"approve": True}, headers={"X-AgentCollab": "app"}).status_code == 404
+    assert policy["id"]
+
+
+def test_the_classic_view_links_to_the_new_one(admin, agent, hub):
+    _seeded(admin, agent)
+    page = signed_in(hub).get("/ui/panel/overview?room=shop", headers={"HX-Request": "true"}).text
+    assert 'href="/app/?room=shop"' in page
