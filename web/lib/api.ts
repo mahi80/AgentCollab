@@ -64,6 +64,23 @@ export const decide = (id: number, approve: boolean, reason: string) =>
     body: JSON.stringify({ approve, reason }),
   });
 
+export type Message = { id: number; who: string; kind: string; text: string; at: number; person: boolean };
+export type DocBrief = {
+  id: number; name: string; kind: string; design: boolean; versions: number; version: number | null;
+  by: string; at: number | null; summary: string; proposed: number;
+};
+export type Doc = {
+  id: number; name: string; kind: string; text: string;
+  versions: { version: number; status: string; by: string; at: number }[];
+};
+const mine = { "Content-Type": "application/json", "X-AgentCollab": "app" };
+export const chat = (room: string, after = 0) =>
+  ask<{ room: string; messages: Message[] }>(`/app/data/chat?room=${encodeURIComponent(room)}${after ? `&after=${after}` : ""}`);
+export const say = (room: string, text: string) =>
+  ask<{ id: number | null }>("/app/data/say", { method: "POST", headers: mine, body: JSON.stringify({ room, text }) });
+export const docs = (room: string) => ask<{ room: string; docs: DocBrief[] }>(`/app/data/docs?room=${encodeURIComponent(room)}`);
+export const doc = (id: number, version?: number) => ask<Doc>(`/app/data/doc/${id}${version ? `?version=${version}` : ""}`);
+
 export const STATES: { key: State; word: string }[] = [
   { key: "stuck", word: "Stuck" }, { key: "review", word: "In review" }, { key: "working", word: "Working" },
   { key: "ready", word: "Ready" }, { key: "waiting", word: "Waiting" }, { key: "done", word: "Done" },

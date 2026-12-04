@@ -75,3 +75,28 @@ def test_the_classic_view_links_to_the_new_one(admin, agent, hub):
     _seeded(admin, agent)
     page = signed_in(hub).get("/ui/panel/overview?room=shop", headers={"HX-Request": "true"}).text
     assert 'href="/app/?room=shop"' in page
+
+
+def test_the_room_and_the_documents_in_the_app(admin, agent, hub):
+    be, first, _ = _seeded(admin, agent)
+    be.say("shop", "@mahi the models are in")
+    admin._call("POST", "/api/artifacts", json={"workspace": "shop", "name": "Architecture", "kind": "doc",
+                                               "text": "# Architecture\n\nThree parts."})
+    c = signed_in(hub)
+    said = c.get("/app/data/chat?room=shop").json()["messages"]
+    mine = next(m for m in said if m["text"] == "@mahi the models are in")
+    assert mine["who"] == "shop-backend" and mine["person"] is False and mine["kind"] == "chat"
+    assert c.post("/app/data/say", json={"room": "shop", "text": "thanks"}).status_code == 403   # no app header
+    app = {"X-AgentCollab": "app"}
+    assert c.post("/app/data/say", json={"room": "shop", "text": " "}, headers=app).status_code == 422
+    assert c.post("/app/data/say", json={"room": "shop", "text": "thanks"}, headers=app).status_code == 200
+    later = c.get(f"/app/data/chat?room=shop&after={mine['id']}").json()["messages"]
+    assert [(m["who"], m["text"], m["person"]) for m in later if m["kind"] == "chat"] == [("mahi", "thanks", True)]
+    docs = c.get("/app/data/docs?room=shop").json()["docs"]
+    assert [(d["name"], d["version"], d["by"]) for d in docs] == [("Architecture", 1, "mahi")]
+    doc = c.get(f"/app/data/doc/{docs[0]['id']}").json()
+    assert doc["text"].startswith("# Architecture") and [v["version"] for v in doc["versions"]] == [1]
+    assert c.get("/app/data/docs?room=general").json()["docs"] == []
+    anon = httpx.Client(base_url=hub)
+    assert anon.get("/app/data/chat?room=shop").status_code == 401
+    assert anon.get("/app/data/docs?room=shop").status_code == 401

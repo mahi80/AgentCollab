@@ -829,6 +829,65 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                 "history": {k: h[k] for k in ("runs", "failed", "tokens", "reviews", "fixes", "agents")},
                 "events": h["events"][-60:]}
 
+    @app.get("/app/data/chat", include_in_schema=False)
+    async def app_chat(request: Request, room: str, after: int = 0):
+        """A room's conversation: the last 200 messages, or those after one the page already has."""
+        app_need(request)
+        store.require_room(room)
+        kind = kinds()
+        rows = store.list_messages(room, after=after, limit=200) if after else store.list_messages(room, limit=200)
+        return {"room": room, "messages": [
+            {"id": m["id"], "who": m["sender"], "kind": m["kind"], "text": m["text"], "at": m["created_at"],
+             "person": kind.get(m["sender"]) == "human"} for m in rows]}
+
+    @app.post("/app/data/say", include_in_schema=False)
+    async def app_say(request: Request):
+        app_need(request, mutate=True)
+        body = await request.json()
+        room, text = str(body.get("room") or ""), str(body.get("text") or "").strip()
+        if not text:
+            raise HTTPException(422, "write something to send")
+        status, got = await api(request, "POST", f"/api/rooms/{room}/messages", json={"text": text[:20000]})
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "not sent")
+        return {"id": got.get("id") if isinstance(got, dict) else None}
+
+    @app.get("/app/data/docs", include_in_schema=False)
+    async def app_docs(request: Request, room: str):
+        """The project's documents, the design first: what each is, its current version and who wrote it."""
+        app_need(request)
+        ws = room_ws(room)
+        if not ws:
+            return {"room": room, "docs": []}
+        from . import design
+        docs = store.list_artifacts(ws)
+        first = [d["id"] for k in design.KEYS if (d := design.find(docs).get(k))]
+        docs.sort(key=lambda a: first.index(a["id"]) if a["id"] in first else len(first))
+        out = []
+        for a in docs:
+            vs = a.get("versions") or []
+            cur = next((v for v in vs if v["status"] == "current"), vs[-1] if vs else None)
+            out.append({"id": a["id"], "name": a["name"], "kind": a["kind"], "design": a["id"] in first,
+                        "versions": len(vs), "version": cur["version"] if cur else None,
+                        "by": cur["author"] if cur else "", "at": cur["created_at"] if cur else None,
+                        "summary": (cur.get("summary") or "")[:300] if cur else "",
+                        "proposed": sum(1 for v in vs if v["status"] == "proposed")})
+        return {"room": room, "docs": out}
+
+    @app.get("/app/data/doc/{aid}", include_in_schema=False)
+    async def app_doc(request: Request, aid: int, version: int | None = None):
+        """One document's text, the current version or the one asked for."""
+        app_need(request)
+        params = {"limit": 400000, **({"version": version} if version else {})}
+        status, got = await api(request, "GET", f"/api/artifacts/{aid}/text", params=params)
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "not found")
+        a = store.require_artifact(aid)
+        text = got.get("text") if isinstance(got, dict) else str(got)
+        return {"id": aid, "name": a["name"], "kind": a["kind"], "text": (text or "")[:400000],
+                "versions": [{"version": v["version"], "status": v["status"], "by": v["author"],
+                              "at": v["created_at"]} for v in a.get("versions") or []]}
+
     @app.post("/app/data/decide/{aid}", include_in_schema=False)
     async def app_decide(request: Request, aid: int):
         """This person's answer to something that waits for them: an approval, or a permission request."""
