@@ -235,3 +235,19 @@ def test_one_pull_requests_trouble_is_not_the_others(admin, agent, fake_github, 
     assert admin.task(t["id"])["status"] == "approved"
     assert admin.task(other["id"])["ci_status"] == "success"            # ...and the second is still looked at
     assert [x for x in admin.tasks() if x["kind"] == "fix" and "merge conflict" in x["title"]]
+
+
+def test_a_pull_request_that_conflicts_gets_its_fix_without_waiting_for_ci(admin, agent, fake_github):
+    """CardFlow's PR #14 and #16: approved, then another pull request was merged first. GitHub runs no CI on a
+    pull request that conflicts with its base, so "CI is pending" never ended and nothing started the rebase."""
+    author, reviewer, t, branch = _pr(admin, agent)
+    _review(admin, reviewer)                                 # approved; CI has not reported
+    fake_github.prs[1]["mergeable_state"] = "dirty"
+    admin.run_recovery()
+    admin.run_recovery()
+    fixes = [x for x in admin.tasks() if x["kind"] == "fix" and "merge conflict" in x["title"]]
+    assert len(fixes) == 1 and "GitHub runs no CI" in fixes[0]["detail"]
+    author.claim(task_id=fixes[0]["id"])
+    author.complete(fixes[0]["id"], "nothing to change")     # a fix that pushed nothing: no second one for the commit
+    admin.run_recovery()
+    assert len([x for x in admin.tasks() if x["kind"] == "fix" and "merge conflict" in x["title"]]) == 1

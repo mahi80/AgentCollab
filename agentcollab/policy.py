@@ -42,6 +42,25 @@ SECRET_PATTERNS = [
 ]
 
 
+LOCK_FILES = {"uv.lock", "poetry.lock", "Pipfile.lock", "pdm.lock", "package-lock.json", "yarn.lock",
+              "pnpm-lock.yaml", "bun.lockb", "Cargo.lock", "go.sum", "Gemfile.lock", "composer.lock", "flake.lock"}
+TEST_PATHS = re.compile(r"(^|/)(tests?|__tests__|spec|fixtures|testdata)/|(^|/)(test_[^/]*|[^/]*_test|conftest)\.\w+$"
+                        r"|\.(test|spec)\.\w+$")
+
+
+def is_test(path: str) -> bool:
+    return bool(TEST_PATHS.search(path))
+
+
+def _hide(line: str, found: re.Match) -> str:
+    """The line a credential was found on, with the value's middle taken out."""
+    value = re.search(r"""['"]([^'"\s]{8,})['"]""", found.group(0))
+    text = line.strip()
+    if value:
+        text = text.replace(value.group(1), value.group(1)[:2] + "…" + value.group(1)[-1:])
+    return text[:120].replace("`", "'")
+
+
 # A licence is accepted by a person. An agent that writes the acceptance into the repository has done it for them.
 # Matches the setting being made (a YAML or env line, `-e`, an inline mapping), not text that only mentions it.
 LICENCE_ACCEPTED = re.compile(
@@ -97,7 +116,8 @@ def check_diff(diff: str, policy: dict, task_paths: list[str] | None = None, bud
     and warns while the work is still being written."""
     out: list[dict] = []
     files = parse_diff(diff or "")
-    total = sum(f["changed"] for f in files.values())
+    # a lock file is written by a tool, not by the agent: CardFlow's uv.lock made a 300-line task read as 1,812
+    total = sum(f["changed"] for path, f in files.items() if path.rsplit("/", 1)[-1] not in LOCK_FILES)
     if over_budget(total, budget, policy):
         out.append({"rule": "over_budget", "severity": "block" if final else "warn",
                     "detail": f"{total} changed lines, planned at about {budget}: remove what the task does not "
@@ -124,8 +144,18 @@ def check_diff(diff: str, policy: dict, task_paths: list[str] | None = None, bud
                         "detail": f"{path} is outside this task's paths {task_paths}"})
         for line in f["added"]:
             for rx, what in SECRET_PATTERNS:
-                if rx.search(line):
-                    out.append({"rule": "secret", "severity": "block", "detail": f"possible {what} in {path}"})
+                found = rx.search(line)
+                if found:
+                    # a key has a shape nobody writes by hand. `password = "..."` in a test is nearly always the
+                    # test's own: it stopped four of CardFlow's web tasks in a day until a person said yes. There
+                    # it is shown to the reviewer and stops nothing. The line comes with it, its value hidden:
+                    # the diff it was found in is not always there to look at
+                    named = what == "hardcoded credential"
+                    shown = _hide(line, found) if named else ""
+                    out.append({"rule": "secret", "severity": "warn" if named and is_test(path) else "block",
+                                "detail": f"possible {what} in {path}" + (f": `{shown}`" if shown else "")
+                                          + (" (a test file: check it is the test's own)"
+                                             if named and is_test(path) else "")})
                     break
         if any(LICENCE_ACCEPTED.search(line) for line in f["added"]):
             out.append({"rule": "licence_accepted", "severity": "block",

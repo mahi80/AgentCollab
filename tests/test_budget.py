@@ -113,3 +113,31 @@ def test_the_board_shows_the_size_against_the_plan(admin, agent, hub):
         page = web.get("/ui/panel/work?room=general").text
     assert "60 lines changed of about 10 planned: well over the plan" in page
     assert 'class="size over"' in page
+
+
+def _diff(path, *lines):
+    return f"diff --git a/{path} b/{path}\n+++ b/{path}\n" + "".join(f"+{x}\n" for x in lines)
+
+
+def test_a_tests_own_password_is_shown_and_stops_nothing():
+    """Four of CardFlow's web tasks stopped in a day on `password = "..."` in tests/test_web_*.py."""
+    from agentcollab.policy import merged_policy
+    policy = merged_policy(None)
+    found = check_diff(_diff("tests/test_web_admin.py", 'PASSWORD = "demo-pass-123"'), policy)
+    assert [(v["rule"], v["severity"]) for v in found] == [("secret", "warn")]
+    assert '`PASSWORD = "de…3"`' in found[0]["detail"] and "demo-pass-123" not in found[0]["detail"]
+    for path in ("src/app.py", "config/settings.py", "latest_contest.py"):      # anywhere else it stops the task
+        found = check_diff(_diff(path, 'password = "hunter2hunter2"'), policy)
+        assert [(v["rule"], v["severity"]) for v in found] == [("secret", "block")] and "hu…2" in found[0]["detail"]
+    for key in ("AKIAABCDEFGHIJKLMNOP", "ghp_" + "a" * 36, "-----BEGIN PRIVATE KEY-----"):   # a key stops it anywhere
+        found = check_diff(_diff("tests/conftest.py", f'KEY = "{key}"'), policy)
+        assert found[0]["severity"] == "block" and key not in found[0]["detail"]
+
+
+def test_a_lock_file_does_not_count_towards_a_tasks_size():
+    from agentcollab.policy import merged_policy
+    policy = merged_policy(None)
+    big = _diff("src/app.py", *["x = 1"] * 50) + _diff("uv.lock", *["pkg"] * 1800)
+    assert not [v for v in check_diff(big, policy, None, 300) if v["rule"] in ("over_budget", "diff_too_large")]
+    assert [v["rule"] for v in check_diff(_diff("src/app.py", *["x = 1"] * 900), policy, None, 300)] == [
+        "over_budget", "diff_too_large"]

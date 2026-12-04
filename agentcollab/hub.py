@@ -749,6 +749,15 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                     await review_outdated(t, head)     # pushed after the review, and no webhook told the hub
                     n += 1
                     continue
+                if pr.get("mergeable_state") == "dirty" and conflict_seen.get(t["id"]) != head:
+                    # GitHub runs no CI on a pull request that conflicts with its base: waiting for a green run
+                    # is waiting for good (CardFlow's PR #14 and #16, approved, "CI is pending" for an hour).
+                    # Once for a commit: a fix that changed nothing does not get another every five minutes
+                    conflict_seen[t["id"]] = head
+                    if await start_fix(t, "merge conflict", f"`{t['branch']}` conflicts with `{t['base']}`, and "
+                                       "GitHub runs no CI on it until that is resolved. Rebase: git fetch origin && "
+                                       f"git rebase origin/{t['base']}, resolve, test, git push --force-with-lease."):
+                        n += 1
                 state = gh.ci_status(ws["repo"], t["branch"], ws["required_checks"])
                 sha = head or t["branch"]
                 newer = sha != t["ci_sha"] if state == "failure" else bool(head) and head != t["ci_sha"]
@@ -1224,6 +1233,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     merge_tries: dict[int, tuple[str, int, float]] = {}    # task -> (the commit, merges tried, when the last was)
     merge_refused: dict[int, str] = {}                     # task -> why its last merge did not go through
     open_said: dict[int, str] = {}                         # task -> what the room was last told it waits for
+    conflict_seen: dict[int, str] = {}                     # task -> the commit a merge conflict got its fix for
 
     async def request_merge(t: dict, requester: str, live: bool = True) -> dict | None:
         """Open a merge approval for a human if every other gate is green. Returns the approval or None."""
@@ -2533,6 +2543,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             except GitHubError as e:
                 if source == "branch":
                     raise
+                if t["has_live_diff"]:      # paused before its first push: what its worker last showed
+                    return {**base, "source": "live", "at": t["live_diff_at"], "diff": store.live_diff(tid),
+                            "note": "branch not pushed yet: the changes its worker last showed"}
                 return {**base, "source": "none", "diff": "", "note": f"branch not pushed yet ({e})"}
         return {**base, "source": "none", "diff": store.live_diff(tid), "note": "no changes recorded yet"}
 

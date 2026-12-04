@@ -179,7 +179,7 @@ LISTS = {"pip": {"list", "show", "freeze", "check"}, "pip3": {"list", "show", "f
          "poetry": {"show"}, "cargo": {"tree"}, "gem": {"list"}, "conda": {"list"}, "pipx": {"list"}}
 # `python -c "import x; print(x.__version__)"`: is a package there, and which version. It imports and prints.
 IMPORTS = re.compile(r"\s*import\s+[\w.]+(\s+as\s+\w+)?(\s*,\s*[\w.]+(\s+as\s+\w+)?)*\s*"
-                     r"(;\s*print\(\s*([\w.]+\.__version__|'[^']*'|\"[^\"]*\")\s*\))?\s*;?\s*")
+                     r"(;\s*print\(\s*([\w.]+\.__(?:version|file)__|'[^']*'|\"[^\"]*\")\s*\))?\s*;?\s*")
 # a line's own variables: names no program reads from its environment
 SCRIPT_NAMES = {"branch", "base", "sha", "ref", "rev", "dir", "file", "files", "out", "src", "dst", "dest", "name",
                 "version", "tag", "msg", "repo", "tree", "venv", "log", "args", "result", "count", "total", "start",
@@ -352,9 +352,38 @@ def _unwrap(words: list[str], sets: list[tuple[str, str]] | None = None) -> list
             continue
         for w in WRAPPERS:
             if [x.lower() for x in words[:len(w)]] == list(w) and len(words) > len(w):
-                words, changed = words[len(w):], True
+                rest = words[len(w):]
+                if w == ("uv", "run"):
+                    rest = _uv_run(rest)
+                if rest:
+                    words, changed = rest, True
                 break
     return words
+
+
+# what `uv run` may be told about the project's own environment before the command it runs. The extras and groups
+# are the ones the project declares, as plain `uv run` already uses its default ones. `--with` (any package) and
+# `--isolated` (a new environment) are not here: a line with them still asks.
+UV_RUN_FLAGS = {"--all-extras", "--all-groups", "--dev", "--no-dev", "--frozen", "--locked", "--no-sync", "--quiet",
+                "-q", "--offline", "--no-progress"}
+UV_RUN_VALUES = {"--extra", "--group", "--only-group", "--no-group"}
+
+
+def _uv_run(rest: list[str]) -> list[str]:
+    """What `uv run` runs, past its own options about the project's declared extras and groups. Empty when an
+    option it does not know comes first: the line is then judged as written."""
+    i = 0
+    while i < len(rest) and rest[i].startswith("-"):
+        if rest[i] in UV_RUN_FLAGS or rest[i].split("=", 1)[0] in UV_RUN_VALUES and "=" in rest[i]:
+            i += 1
+        elif rest[i] in UV_RUN_VALUES and i + 1 < len(rest) and re.fullmatch(r"[\w.-]+", rest[i + 1]):
+            i += 2
+        elif rest[i] == "--":
+            i += 1
+            break
+        else:
+            return rest if i == 0 else []
+    return rest[i:]
 
 
 def _canon(path: str) -> str:

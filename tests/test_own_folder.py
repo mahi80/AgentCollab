@@ -465,3 +465,26 @@ def test_a_folder_with_the_agents_name_is_its_own_whoever_says_so():
     # a name that only begins like the agent's is another agent's
     other = f"{CODE}/.shop-worktrees/agent__shop-backend-2__t3-x"
     assert level(f"cd {other} && touch x") == "critical"
+
+
+@pytest.mark.parametrize("line", [
+    "uv run --extra dev pytest -q", "uv run --extra dev ruff format src tests", "uv run --group dev --frozen pytest",
+    "uv run --extra=dev pytest tests/test_web.py -q 2>&1 | tail -5", "uv run --all-extras --no-sync ruff check .",
+    'uv run python -c "import cardflow;print(cardflow.__file__)"',
+])
+def test_uv_run_is_read_past_what_it_is_told_about_the_projects_own_extras(line):
+    """Four of the seven requests after CardFlow's restart were `uv run --extra dev pytest`: "--extra is not a
+    known read-only command"."""
+    from agentcollab import permissions as P
+    g = P.ground_of((".env",), ("-worktrees/agent__a__",), "/c/code/.app-worktrees/agent__a__t1", True, True, False, "o/r")
+    assert P.tier("Bash", {"command": line}, ground=g)[0] == "safe"
+
+
+@pytest.mark.parametrize("line", [
+    "uv run --with requests python x.py", "uv run --isolated pytest", "uv run --extra dev python evil.py",
+    "uv run --extra 'a;b' pytest", "uv run --extra dev", "uv run --python 3.9 pytest",
+])
+def test_uv_run_still_asks_for_what_it_cannot_vouch_for(line):
+    from agentcollab import permissions as P
+    g = P.ground_of((".env",), ("-worktrees/agent__a__",), "/c/code/.app-worktrees/agent__a__t1", True, True, False, "o/r")
+    assert P.tier("Bash", {"command": line}, ground=g)[0] == "routine"
