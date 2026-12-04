@@ -1267,6 +1267,7 @@ class Store:
             t = _row(r)
             holder = t["claimed_by"]
             self.note(t["id"], f"hub: lease of {holder} ({t['claimed_instance'] or '?'}) expired")
+            self.handover(t, holder, "it stopped responding")
             # it was given to the agent that stopped responding: another that fits the task may take it now
             handed = t["assignee"] == holder and bool(self.others_for(t, holder))
             if handed:
@@ -1280,6 +1281,78 @@ class Store:
                                      lease_expires=None, **({"assignee": "any"} if handed else {}))
             out.append({**u, "handed_from": holder if handed else None})
         return out
+
+    def handover(self, t: dict, was: str, why: str) -> str:
+        """What the agent that held a task leaves for the next one, written by the hub from what it has on
+        record: how long, how many runs and how they ended, which files it had changed, and the last thing it
+        said. An agent that is replaced is not there to write it. Kept in the task's notes, which the next
+        agent's brief carries."""
+        runs = [_row(r) for r in self._q("select * from task_runs where task_id=? and agent=? order by id",
+                                         (t["id"], was))]
+        failed = sum(1 for r in runs if r["exit_code"] != 0)
+        tokens = sum(r["tokens_in"] + r["tokens_out"] for r in runs)
+        files = list(dict.fromkeys(m for m in re.findall(r"^diff --git a/.+? b/(.+)$", self.live_diff(t["id"]) or "",
+                                                         re.M)))
+        said = [ln for ln in (t.get("progress") or "").splitlines() if f"] {was}: " in ln]
+        last = re.sub(r"^\[[^\]]*\]\s*" + re.escape(was) + r":\s*", "", said[-1])[:300] if said else ""
+        parts = [f"{len(runs)} run{'' if len(runs) == 1 else 's'}" + (f", {failed} of them failed" if failed else "")
+                 + (f", {tokens:,} tokens" if tokens else "")]
+        parts.append("it had changed " + ", ".join(files[:8]) + (f" and {len(files) - 8} more" if len(files) > 8
+                                                                 else "") if files else "no changed files on record")
+        if t.get("pr_number"):
+            parts.append(f"its pull request #{t['pr_number']} is open (CI {t.get('ci_status') or 'not in'})")
+        elif t.get("branch"):
+            parts.append(f"its work is on branch {t['branch']}, as far as it was pushed")
+        if last:
+            parts.append(f"the last it said: {last}")
+        note = f"handover from {was} ({why}): " + "; ".join(parts)
+        self.note(t["id"], note)
+        return note
+
+    def task_history(self, tid: int) -> dict:
+        """Everything on record about a task, oldest first: what was done to it and by whom (the audit log),
+        each agent run with its cost and how it ended, the questions and pauses it raised, and the reviews and
+        fixes it had. One place to read what happened."""
+        t = self.require_task(tid)
+        kids = [k for k in self.list_tasks(parent_id=tid)]
+        ids = [tid] + [k["id"] for k in kids]
+        names = {tid: "", **{k["id"]: f"{k['kind']} #{k['id']}" for k in kids}}
+        marks = ",".join("?" for _ in ids)
+        events = []
+        for r in self._q(f"select * from audit where target in ({marks}) order by id",      # noqa: S608 # nosec B608
+                         tuple(f"task:{i}" for i in ids)):
+            d = json.loads(r["detail"] or "{}")
+            i = int(r["target"].split(":")[1])
+            said = "; ".join(f"{k}: {str(v)[:160]}" for k, v in d.items() if v not in (None, "", [], {}))[:400]
+            events.append({"at": r["created_at"], "who": r["actor"], "what": r["action"], "of": names[i],
+                           "detail": said})
+        runs = [_row(r) for r in self._q(f"select * from task_runs where task_id in ({marks}) order by id",  # noqa: S608 # nosec B608
+                                         tuple(ids))]
+        for r in runs:
+            events.append({"at": r["created_at"], "who": r["agent"], "of": names[r["task_id"]],
+                           "what": f"run ({r['purpose']}) {'failed' if r['exit_code'] else 'finished'}",
+                           "detail": f"{r['tokens_in'] + r['tokens_out']:,} tokens, {int(r['seconds'])} s"})
+        for a in self._q(f"select * from approvals where task_id in ({marks}) order by id", tuple(ids)):  # noqa: S608 # nosec B608
+            events.append({"at": a["created_at"], "who": a["requester"], "of": names.get(a["task_id"], ""),
+                           "what": f"asked ({a['kind']})", "detail": (a["action"] or "")[:300]})
+            if a["decided_at"]:
+                events.append({"at": a["decided_at"], "who": a["decided_by"] or "", "of": names.get(a["task_id"], ""),
+                               "what": f"answered: {a['status']}", "detail": (a["reason"] or "")[:300]})
+        for k in kids:
+            events.append({"at": k["created_at"], "who": k["created_by"] if "created_by" in k else "",
+                           "of": names[k["id"]], "what": "started", "detail": k["title"][:200]})
+        events.sort(key=lambda e: e["at"])
+        agents: dict[str, dict] = {}
+        for r in runs:
+            a = agents.setdefault(r["agent"], {"runs": 0, "failed": 0, "tokens": 0})
+            a["runs"] += 1
+            a["failed"] += 1 if r["exit_code"] else 0
+            a["tokens"] += r["tokens_in"] + r["tokens_out"]
+        return {"task": t, "events": events, "agents": agents, "notes": t.get("progress") or "",
+                "tokens": sum(a["tokens"] for a in agents.values()), "runs": len(runs),
+                "failed": sum(a["failed"] for a in agents.values()),
+                "reviews": sum(1 for k in kids if k["kind"] == "review"),
+                "fixes": sum(1 for k in kids if k["kind"] == "fix")}
 
     def others_for(self, task: dict, but: str) -> list[str]:
         """The agents other than `but` that could take this task (capabilities, project, not its author)."""

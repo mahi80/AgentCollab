@@ -536,6 +536,31 @@ class Events:
                 await asyncio.wait_for(self.changed.wait(), timeout)
 
 
+class Kept:
+    """A small table the hub keeps across restarts: one value per key, in its memory table."""
+
+    def __init__(self, store: Store, name: str) -> None:
+        self.store, self.name = store, name
+
+    def get(self, key, default=None):
+        rows = self.store.recall(HUB, f"{self.name}:{key}")
+        return json.loads(rows[0]["value"]) if rows else default
+
+    def __getitem__(self, key):
+        found = self.get(key)
+        if found is None:
+            raise KeyError(key)
+        return found
+
+    def __setitem__(self, key, value) -> None:
+        self.store.remember(HUB, f"{self.name}:{key}", json.dumps(value))
+
+    def pop(self, key, default=None):
+        found = self.get(key, default)
+        self.store.forget(HUB, f"{self.name}:{key}")
+        return found
+
+
 def create_app(db_path: str | None = None, admin_token: str | None = None, human_name: str | None = None,
                github: GitHub | None = None, webhook_secret: str | None = None,
                lease_seconds: float | None = None, max_attempts: int | None = None,
@@ -1235,10 +1260,12 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             return "no sandbox run yet (this project requires one: the worker, or the sandbox_run tool, records it)"
         return None if runs[0]["status"] == "passed" else f"the latest sandbox run {runs[0]['status']}"
 
-    merge_tries: dict[int, tuple[str, int, float]] = {}    # task -> (the commit, merges tried, when the last was)
-    merge_refused: dict[int, str] = {}                     # task -> why its last merge did not go through
-    open_said: dict[int, str] = {}                         # task -> what the room was last told it waits for
-    conflict_seen: dict[int, str] = {}                     # task -> the commit a merge conflict got its fix for
+    # kept in the hub's own memory table: a restart (every deploy is one) used to forget them, so a merge that
+    # had been refused was announced and tried again from the start, and a reason was said a second time
+    merge_tries = Kept(store, "merge-tries")       # task -> (the commit, merges tried, when the last was)
+    merge_refused = Kept(store, "merge-refused")   # task -> why its last merge did not go through
+    open_said = Kept(store, "open-said")           # task -> what the room was last told it waits for
+    conflict_seen = Kept(store, "conflict-seen")   # task -> the commit a merge conflict got its fix for
 
     async def request_merge(t: dict, requester: str, live: bool = True) -> dict | None:
         """Open a merge approval for a human if every other gate is green. Returns the approval or None."""
@@ -3884,6 +3911,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             on_team = {a["name"] for a in staffing.members(before["workspace"])}
             if body.assignee != "any" and body.assignee not in on_team:
                 raise StoreError(f"{body.assignee} is not on the team of {before['workspace']}", 409)
+        if before["claimed_by"] and before["claimed_by"] != body.assignee and before["kind"] in ("work", "fix"):
+            store.handover(before, before["claimed_by"], f"{me['name']} gave the task to {body.assignee}")
         t = await task_changed(store.reassign(tid, body.assignee, f"{me['name']}: {body.note}".strip(": ")))
         await log(me["name"], "task.reassign", f"task:{tid}", {"assignee": body.assignee})
         who = f"@{body.assignee}" if body.assignee != "any" else "@here"
@@ -4076,6 +4105,13 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         a = await request_merge(t, me["name"])
         return {"approval": a}
 
+    @app.get("/api/tasks/{tid}/history")
+    async def task_history(tid: int, me: dict = Depends(principal)):
+        """Everything on record about a task, oldest first, with what it cost and who held it."""
+        t = store.require_task(tid)
+        fence(me, t["workspace"])
+        return store.task_history(tid)
+
     @app.get("/api/tasks/{tid}/gates")
     async def gates(tid: int, _: dict = Depends(principal)):
         t = store.require_task(tid)
@@ -4093,6 +4129,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         event = request.headers.get("X-GitHub-Event", "")
         p = json.loads(raw or b"{}")
         repo = (p.get("repository") or {}).get("full_name", "")
+        if repo:        # when this repository last told the hub something: the Overview says so, or that it never has
+            store.remember(HUB, f"webhook:{repo.lower()}", str(time.time()))
 
         if event == "workflow_run" and p.get("action") == "completed":
             run = p["workflow_run"]

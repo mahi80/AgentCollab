@@ -745,3 +745,5 @@ textarea.doc-edit { min-height: min(58vh, 620px); tab-size: 2; }
 .near { margin: 0 0 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .near .chip { border: 1px solid var(--line); border-radius: 999px; background: var(--panel); padding: 2px 10px; font: inherit; font-size: 13px; cursor: pointer; color: var(--link); }
 .near .chip.done { color: var(--ok); }
+.hist { padding-left: 18px; margin: 0; }
+.hist li { margin: 0 0 6px; }

@@ -464,6 +464,9 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                 "safe_by": store.require_workspace(ws).get("safe_by") or "laptop",
                 "run_by": store.require_workspace(ws).get("run_by") or "ask",
                 "merge_by": store.require_workspace(ws).get("merge_by") or "agents",
+                "repo": store.require_workspace(ws).get("repo") or "",
+                "webhook_at": next((float(m["value"]) for m in store.recall(
+                    "agentcollab", f"webhook:{(store.require_workspace(ws).get('repo') or '').lower()}")), None),
                 "decided": answered_without_people(room),
                 "stage": (await api(request, "GET", f"/api/workspaces/{ws}/stage"))[1],
                 "tokens": store.token_report(ws), "faces_of": FACES}
@@ -735,6 +738,15 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                           and x["kind"] not in flowmap.SIDE]}
         return HTMLResponse(render("modal_task.html", t={**t, "wait": app.state.merge_wait(t)}, me=me, room=room,
                                    back=back, steps=flowmap.steps(t), links=links))
+
+    @app.get("/ui/task/{tid}/history", include_in_schema=False)
+    async def task_history(request: Request, tid: int, room: str = "general", back: str = ""):
+        """One place to read what happened to a task: who did what, each run and its cost, what was asked."""
+        need(request)
+        status, body = await api(request, "GET", f"/api/tasks/{tid}/history")
+        if status >= 400:
+            return HTMLResponse(render("modal_text.html", title=f"Task #{tid}", text=err(status, body)))
+        return HTMLResponse(render("modal_task_history.html", h=body, room=room, back=back))
 
     def flow_of(room: str) -> dict:
         """The room's tasks as a map: a node each, linked to what comes next (flowmap.layout)."""

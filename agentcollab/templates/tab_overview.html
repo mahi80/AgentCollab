@@ -49,6 +49,7 @@
   <span class="seg" role="group" aria-label="Who merges reviewed pull requests">{% for by, word in [('agents', 'the agents'), ('people', 'a person')] %}<button
     hx-post="/ui/project/{{ ws|urlencode }}/merging?by={{ by }}&amp;room={{ room|urlencode }}" hx-target="#panel" hx-swap="outerHTML"
     aria-pressed="{{ 'true' if merge_by == by else 'false' }}" class="{{ 'on' if merge_by == by else '' }}">{{ word }}</button>{% endfor %}</span></p>
+  {% if repo %}<p class="sub">{% if webhook_at %}GitHub last told the hub about {{ repo }} {{ webhook_at|since }}: CI results, merges and pushes arrive within seconds.{% else %}GitHub has never told this hub anything about {{ repo }}, so the hub looks there itself every 5 minutes. With the repository's webhook set (guide, section 5), CI results, merges and pushes arrive within seconds.{% endif %}</p>{% endif %}
 </article>
 <section class="pair">
   <div><h3>✅ Last merged</h3>{% for t in merged %}<p class="ov-need">#{{ t.id }} {{ t.title }} <span class="sub">{{ t.updated_at|since }}</span></p>{% else %}<p class="sub">Nothing merged yet.</p>{% endfor %}</div>
