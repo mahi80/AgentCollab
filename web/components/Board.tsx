@@ -84,8 +84,9 @@ export default function Board({ room, tick, picked, onPick }: { room: string; ti
   const [adding, setAdding] = useState(false);
   const [held, setHeld] = useState<number | null>(null);
   const [over, setOver] = useState("");
+  const [whole, setWhole] = useState("");               // the column shown whole
 
-  const load = useCallback(() => api.board(room).then((b) => { setData(b); setNote(""); }).catch((e) => setNote(e.message)), [room]);
+  const load = useCallback(() => (whole ? api.boardWhole(room, whole) : api.board(room)).then((b) => { setData(b); setNote(""); }).catch((e) => setNote(e.message)), [room, whole]);
   useEffect(() => { void load(); }, [load, tick]);
 
   async function drop(to: string) {
@@ -94,6 +95,19 @@ export default function Board({ room, tick, picked, onPick }: { room: string; ti
     if (!id) return;
     try { await api.act(id, { action: "move", to }); setSaid(`#${id} moved.`); void load(); }
     catch (e) { setSaid((e as Error).message); }
+  }
+
+  /** A To do card dropped on another To do card goes before it: the order agents take them in. */
+  async function before(target: number) {
+    const id = held;
+    setHeld(null); setOver("");
+    const todo = data?.columns.find((c) => c.key === "todo")?.tasks.map((t) => t.id) || [];
+    if (!id || id === target || !todo.includes(id) || !todo.includes(target)) return false;
+    const rest = todo.filter((x) => x !== id);
+    rest.splice(rest.indexOf(target), 0, id);
+    try { await api.orderTodo(rest); setSaid(`#${id} now comes before #${target}.`); void load(); }
+    catch (e) { setSaid((e as Error).message); }
+    return true;
   }
 
   if (!data) return <section className="board">{note ? <p className="trouble" role="alert">{note}</p> : <p className="quiet pad">Laying out the board…</p>}</section>;
@@ -115,6 +129,7 @@ export default function Board({ room, tick, picked, onPick }: { room: string; ti
               {c.tasks.map((t) => (
                 <li key={t.id}>
                   <button className={`card ${picked === t.id ? "picked" : ""}`} draggable={t.can_move} onClick={() => onPick(t.id)}
+                    onDrop={(e) => { if (c.key === "todo" && held && held !== t.id && data.columns[0].tasks.some((x) => x.id === held)) { e.preventDefault(); e.stopPropagation(); void before(t.id); } }}
                     onDragStart={(e) => { setHeld(t.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(t.id)); }}
                     onDragEnd={() => { setHeld(null); setOver(""); }}>
                     <span className="cardtop"><span className="no">#{t.id}</span>
@@ -131,7 +146,8 @@ export default function Board({ room, tick, picked, onPick }: { room: string; ti
                 </li>
               ))}
             </ul>
-            {c.total > c.tasks.length && <p className="quiet more">and {c.total - c.tasks.length} more, in the <a href={`/?room=${encodeURIComponent(room)}&tab=tasks`}>classic task list</a></p>}
+            {c.total > c.tasks.length && <p className="quiet more">and {c.total - c.tasks.length} more. <button className="textlink" onClick={() => setWhole(c.key)}>Show all</button></p>}
+            {whole === c.key && c.total > 30 && <p className="quiet more"><button className="textlink" onClick={() => setWhole("")}>Show fewer</button></p>}
             {c.tasks.length === 0 && <p className="quiet empty">Nothing here.</p>}
           </section>
         ))}

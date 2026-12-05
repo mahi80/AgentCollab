@@ -18,6 +18,8 @@ export type Ask = {
   choices?: string[]; reach?: string;
   plan?: { summary: string; design: string[]; tasks: { title: string; who: string; size: number | null }[];
     docs: { key: string; id: number; version: number | null }[]; raw: Record<string, unknown>[] | null };
+  change?: { summary: string; risks: string[]; red: number; amber: number; set_aside: string[];
+    rows: { op: string; title: string; task: number | null; worst: string; checks: { level: string; text: string }[] }[] };
 };
 export type TaskBrief = {
   id: number; title: string; kind: string; status: string; claimed_by: string | null; assignee: string | null;
@@ -43,6 +45,7 @@ export type Home = {
   me: { name: string; role: string }; version: string;
   projects: { room: string; repo: string; stage: string; count: Partial<Record<State, number>>; total: number;
     needs: number }[];
+  needs: Ask[];
 };
 
 export class SignedOut extends Error {}
@@ -215,3 +218,24 @@ export type Library = { teams: { key: string; title: string; about: string; memb
 export const library = () => ask<Library>("/app/data/library");
 export const addAgents = (b: { room: string; laptop: string; team?: string; role?: string; preset?: string; name?: string }) =>
   change("/app/data/library", b) as Promise<{ added: string[]; laptop: string }>;
+
+/* ---- the rest: order of To do, design, progress, mirrors, an agent started by hand, a question to the board ---- */
+export const boardWhole = (room: string, lane: string) => ask<Board>(`/app/data/board?room=${encodeURIComponent(room)}&whole=${lane}`);
+export const orderTodo = (ids: number[]) => change("/app/data/board/order", { ids }) as Promise<{ ok: boolean }>;
+export const askDesign = (room: string, inputs: string) => change("/app/data/design", { room, inputs }) as Promise<{ ok: boolean }>;
+export const askChange = (doc: number) => change(`/app/data/doc/${doc}/change-request`, {}) as Promise<{ ok: boolean }>;
+export type Progress = { percent: number; by: Record<string, number>; repo: string; webhook_at: number | null;
+  sandbox: { runs: number; passed: number; failed: number; error: number; by_reviewers: number };
+  deploys: { env: string; status: string; at: number | null; url: string }[] };
+export const progress = (room: string) => ask<Progress>(`/app/data/progress?room=${encodeURIComponent(room)}`);
+export type Twin = { ready: boolean; why?: string; can: boolean;
+  jira?: { connected: boolean; site: string; project: string; label: string };
+  confluence?: { connected: boolean; site: string; space: string; parent: string };
+  last?: { at: number | null; created: number; updated: number; imported: number; errors: string[] } | null;
+  links?: { system: string; local: string; remote: string; url: string; state: string; pending: boolean; error: string }[] };
+export const twin = (room: string) => ask<Twin>(`/app/data/twin?room=${encodeURIComponent(room)}`);
+export const setTwin = (room: string, b: Record<string, string | boolean>) => change("/app/data/twin", { room, ...b }) as Promise<{ ok: boolean }>;
+export const registerAgent = (b: { room: string; role: string; preset: string; name: string }) =>
+  change("/app/data/agent", b) as Promise<{ name: string; token: string; url: string; start: string }>;
+export const askBoard = (room: string, text: string) =>
+  ask<{ mood: string; reply: string }>(`/ui/q/ask?room=${encodeURIComponent(room)}&text=${encodeURIComponent(text)}`);

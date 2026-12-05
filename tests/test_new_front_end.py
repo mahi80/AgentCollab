@@ -385,3 +385,68 @@ def test_a_plan_is_changed_before_it_is_approved_and_agents_are_added(hub, admin
     assert [a["name"] for a in admin.agents() if a["kind"] == "agent"] == ["shop-architect"]   # nobody half added
     built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
     assert "Approve with my changes" in built and "Add and start" in built
+
+
+def test_the_last_pieces_of_the_classic_view_are_in_the_new_one(hub, admin, agent):
+    """What waits on the first page, To do in a person's order, a column whole, the design asked for, progress,
+    the mirrors, an agent a person starts by hand, a permission answered always (a rule, removable), and a
+    question to the board."""
+    be, first, second = _seeded(admin, agent)
+    third = admin.create_task("shop", "Third", requires=["code"])
+    be.join("shop")
+    be.ask("shop", "Which database?", options=["PostgreSQL", "SQLite"])
+    c, app = signed_in(hub), {"X-AgentCollab": "app"}
+    home = c.get("/app/data/home").json()
+    assert [(a["kind"], a["room"]) for a in home["needs"]] == [("question", "shop")]
+
+    def todo():
+        return [t["id"] for t in c.get("/app/data/board", params={"room": "shop"}).json()["columns"][0]["tasks"]]
+    assert todo() == [second["id"], third["id"]]
+    assert c.post("/app/data/board/order", json={"ids": [third["id"], second["id"]]}).status_code == 403
+    assert c.post("/app/data/board/order", json={"ids": [third["id"], second["id"]]}, headers=app).status_code == 200
+    assert todo() == [third["id"], second["id"]]
+    whole = c.get("/app/data/board", params={"room": "shop", "whole": "done"}).json()
+    assert [col["key"] for col in whole["columns"]] == ["todo", "doing", "review", "done"]
+
+    p = c.get("/app/data/progress", params={"room": "shop"}).json()
+    assert p["percent"] == 0 and p["repo"] == "mahi80/shop" and p["webhook_at"] is None and p["deploys"] == []
+    assert p["sandbox"]["runs"] == 0 and sum(p["by"].values()) == 3
+    assert c.get("/app/data/progress", params={"room": "general"}).status_code == 404
+    twin = c.get("/app/data/twin", params={"room": "shop"}).json()
+    assert twin["can"] is True and (twin["ready"] is False or twin["jira"]["connected"] is False)
+    assert c.post("/app/data/twin", json={"room": "shop", "project": "APP"}).status_code == 403
+
+    assert c.post("/app/data/design", json={"room": "shop", "inputs": "redraw"}).status_code == 403
+    asked = c.post("/app/data/design", json={"room": "shop", "inputs": "redraw the data flow"}, headers=app)
+    assert asked.status_code == 200 and any(t["kind"] == "design" for t in admin.tasks("shop"))
+    brd = admin.add_artifact("Shop BRD", "brd", workspace="shop", text="# Shop\n")
+    nothing = c.post(f"/app/data/doc/{brd['id']}/change-request", json={}, headers=app)
+    assert nothing.status_code >= 400 and nothing.json()["detail"]                 # no approved plan yet: said so
+
+    role = c.get("/app/data/library").json()["roles"][0]["role"]
+    hand = {"room": "shop", "role": role, "preset": "claude", "name": "shop-tester"}
+    assert c.post("/app/data/agent", json={**hand, "preset": "abacus"}, headers=app).status_code == 422
+    made = c.post("/app/data/agent", json=hand, headers=app).json()
+    assert "name" in made, made
+    assert made["name"] == "shop-tester" and made["token"] and "--workspace shop" in made["start"]
+    me = httpx.get(f"{hub}/api/me", headers={"Authorization": f"Bearer {made['token']}"})
+    assert me.status_code == 200 and "shop-tester" in me.text
+
+    c.post("/app/data/settings", json={"room": "shop", "routine_by": "people"}, headers=app)    # they come to people
+    perm = be._call("POST", "/api/permissions", json={"room": "shop", "tool": "Bash", "task_id": first["id"],
+                                                      "input": {"command": "terraform apply"}})
+    listed = [a for a in c.get("/app/data/home").json()["needs"] if a["kind"] == "permission"]
+    assert [a["id"] for a in listed] == [perm["id"]] and listed[0]["reach"] == "terraform apply"
+    answer = f"/app/data/decide/{perm['id']}"
+    assert c.post(answer, json={"decision": "sometimes"}, headers=app).status_code == 422
+    assert c.post(answer, json={"decision": "deny_always", "reason": "plan only"}, headers=app).status_code == 200
+    rules = c.get("/app/data/activity", params={"room": "shop"}).json()["rules"]
+    assert [(r["behavior"], r["can"]) for r in rules] == [("deny", True)]            # always: it is a rule now
+    assert c.post(f"/app/data/rule/{rules[0]['id']}/remove", json={}, headers=app).json() == {"ok": True}
+    assert c.get("/app/data/activity", params={"room": "shop"}).json()["rules"] == []
+
+    said = c.get("/ui/q/ask", params={"room": "shop", "text": "what is stuck?"}).json()
+    assert said["reply"]
+    built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
+    for words in ("Ask for the design", "Show all", "I will start it myself", "Jira and Confluence", "/ui/q/ask"):
+        assert words in built

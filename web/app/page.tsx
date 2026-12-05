@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Chat from "@/components/Chat";
 import AccountSheet from "@/components/AccountSheet";
+import AskBoard from "@/components/AskBoard";
 import Activity from "@/components/Activity";
 import Board from "@/components/Board";
 import Docs from "@/components/Docs";
@@ -47,6 +48,7 @@ export default function Page() {
   const [panel, setPanel] = useState(false);
   const [making, setMaking] = useState(false);
   const [account, setAccount] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [trouble, setTrouble] = useState("");
   const live = useRef(where);
   live.current = where;
@@ -112,6 +114,13 @@ export default function Page() {
         <p className="lede">Each line is a project. Open one to see where every task is and what waits for you.</p>
         {trouble && <p className="trouble" role="alert">{trouble}</p>}
         {homeData.projects.length === 0 && <p className="quiet">No project yet. <button className="textlink" onClick={() => setMaking(true)}>Create the first one</button></p>}
+        {homeData.needs.length > 0 && (
+          <section className="homeneeds" aria-label="What waits for you, in every project">
+            <h2>{homeData.needs.length} wait{homeData.needs.length === 1 ? "s" : ""} for you</h2>
+            <Needs asks={homeData.needs} room="" everywhere onDone={() => void load()}
+              onPick={(id, room) => go({ room, task: id, tab: "map", doc: null })} onDoc={(id, room) => go({ room, tab: "docs", doc: id, task: null })} />
+          </section>
+        )}
         <ul className="projects">{homeData.projects.map((p) => (
           <li key={p.room}>
             <button onClick={() => go({ room: p.room, task: null, tab: "map", doc: null })}>
@@ -150,6 +159,7 @@ export default function Page() {
         <button className={`needsbtn ${proj && proj.needs.length ? "some" : ""}`} onClick={() => setPanel(!panel)} aria-expanded={panel}>
           {proj && proj.needs.length ? `${proj.needs.length} wait${proj.needs.length === 1 ? "s" : ""} for you` : "Nothing waits for you"}
         </button>
+        <button className="classic askq" onClick={() => setAsking(true)}>Ask</button>
         <a className="classic" href={`/?room=${encodeURIComponent(where.room)}`}>Classic view</a>
       </header>
       {trouble && <p className="trouble" role="alert">{trouble}</p>}
@@ -168,6 +178,7 @@ export default function Page() {
           ))}
         </footer>
       )}
+      {asking && <AskBoard room={where.room} onClose={() => setAsking(false)} onPick={(id) => { setAsking(false); go({ task: id, tab: "map" }); }} />}
       {panel && proj && <div className="sheet"><Needs asks={proj.needs} room={where.room} onDone={() => void load()} onPick={(id) => { setPanel(false); go({ task: id, tab: "map" }); }} onDoc={(id) => { setPanel(false); go({ tab: "docs", doc: id, task: null }); }} /></div>}
       {where.task && <Drawer view={view} room={where.room} onPick={(id) => go({ task: id })} onClose={() => go({ task: null })} onChanged={() => { setTick((n) => n + 1); void load(); }} />}
     </main>

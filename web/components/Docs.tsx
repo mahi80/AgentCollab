@@ -6,6 +6,7 @@ import { ago, type Doc, type DocBrief } from "@/lib/api";
 import { parse } from "@/components/Markdown";
 import AddDoc from "@/components/AddDoc";
 import Changes from "@/components/Changes";
+import Sheet from "@/components/Sheet";
 
 type Props = { room: string; tick: number; picked: number | null; onPick: (id: number) => void };
 
@@ -26,6 +27,8 @@ export default function Docs({ room, tick, picked, onPick }: Props) {
   const [look, setLook] = useState(false);                     // the draft as it will read
   const [saving, setSaving] = useState(false);
   const [diffOf, setDiffOf] = useState<number | null>(null);
+  const [design, setDesign] = useState<string | null>(null);   // what to look at, while asking for the design
+  const [told, setTold] = useState("");
 
   const open = picked ?? list?.[0]?.id ?? null;
   const brief = list?.find((d) => d.id === open) || null;
@@ -87,6 +90,7 @@ export default function Docs({ room, tick, picked, onPick }: Props) {
     <section className="docs" aria-label={`Documents of ${room}`}>
       <nav className="doclist" aria-label="Documents">
         <button className="adddoc" onClick={() => setAdding(true)}>Add document</button>
+        <button className="adddoc" onClick={() => setDesign("")}>Ask for the design</button>
         {list === null && !note && <p className="quiet">Fetching the documents…</p>}
         {list && list.length === 0 && <p className="quiet">No documents yet. Add the BRD, emails or notes; the architect writes the design with the first plan.</p>}
         {list && list.map((d) => (
@@ -122,8 +126,13 @@ export default function Docs({ room, tick, picked, onPick }: Props) {
                   </label>
                 )}
                 {shown.versions.length > 1 && draft === null && <button className="edit" onClick={() => setDiffOf(version ?? shown.version ?? 0)}>What changed</button>}
+                {draft === null && !brief?.design && ["brd", "spec", "email", "notes", "doc"].includes(shown.kind) && (
+                  <button className="edit" title="Ask the architect what this version changes in the planned work"
+                    onClick={() => { setTold(""); api.askChange(shown.id).then(() => setTold("The architect was asked what this changes. Its answer comes under what waits for you.")).catch((e) => setTold(e.message)); }}>What does it change?</button>
+                )}
                 {shown.can_edit && draft === null && <button className="edit" onClick={() => { setDraft(shown.text); setLook(false); }}>Edit</button>}
               </div>
+              {told && <p className="older" role="status">{told} <button onClick={() => setTold("")}>Dismiss</button></p>}
               {reading && reading.status !== "current" && (
                 <p className="older">You are reading version {reading.version} ({reading.status}).{" "}
                   <button onClick={() => setVersion(undefined)}>Read the current one</button></p>
@@ -163,6 +172,17 @@ export default function Docs({ room, tick, picked, onPick }: Props) {
         )}
       </article>
       {diffOf !== null && open != null && <Changes title={`${shown?.name || "Document"}: what changed`} load={loadDiff} onClose={() => setDiffOf(null)} />}
+      {design !== null && (
+        <Sheet title={`Ask for the design of ${room}`} onClose={() => setDesign(null)}>
+          <form className="stack" onSubmit={(e) => { e.preventDefault(); const what = design; api.askDesign(room, what).then(() => { setDesign(null); setTold("The architect was asked for the design. Its three documents come to you to approve."); }).catch((err) => setNote(err.message)); }}>
+            <p className="hint">The architect writes or rewrites the three design documents (architecture, tech stack, low-level design) from the code as it stands. You approve them before they count.</p>
+            <label>What should it look at or change? <span className="opt">optional</span>
+              <textarea rows={4} value={design} onChange={(e) => setDesign(e.target.value)} placeholder="As in: we moved to PostgreSQL, redraw the data flow" /></label>
+            {note && <p className="trouble" role="alert">{note}</p>}
+            <div className="row end"><button type="button" className="plain" onClick={() => setDesign(null)}>Cancel</button><button className="go">Ask the architect</button></div>
+          </form>
+        </Sheet>
+      )}
       {adding && <AddDoc room={room} onClose={() => setAdding(false)} onAdded={(id) => { setAdding(false); setAgain((n) => n + 1); if (id) onPick(id); }} />}
     </section>
   );

@@ -792,6 +792,24 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                                       "who": x.get("assignee") if x.get("assignee") not in (None, "", "any")
                                       else " ".join(x.get("requires") or []) or "anyone",
                                       "size": x.get("budget")} for x in (plan.get("tasks") or [])[:80]]}
+            if a["kind"] == "change":           # each change with what it touches now, as the classic review has it
+                from .planreview import review_change
+                t = store.get_task(a["task_id"]) or {}
+                ws = store.get_workspace(t["workspace"]) if t.get("workspace") else None
+                work = {x["id"]: x for x in store.list_tasks() if x["workspace"] == t.get("workspace")}
+                r = review_change(t, plan, merged_policy((ws or {}).get("policy")), work)
+                words = {"add": "New", "follow_up": "Follow-up", "change": "Changed", "drop": "Dropped"}
+                out["change"] = {
+                    "summary": str(r.get("summary") or "")[:1200],
+                    "risks": [str(x)[:300] for x in r.get("risks") or []],
+                    "red": r["red"], "amber": r["amber"],
+                    "rows": [{"op": words.get(c["op"], c["op"]), "title": str(c.get("title") or (c.get("target") or {})
+                                                                           .get("title") or "")[:200],
+                              "task": (c.get("target") or {}).get("id"), "worst": c["worst"],
+                              "checks": [{"level": lv, "text": str(tx)[:300]} for lv, tx in c["checks"]]}
+                             for c in r["rows"][:60]],
+                    "set_aside": [str(x.get("title") or x)[:200] if isinstance(x, dict) else str(x)[:200]
+                                  for x in r.get("set_aside") or []]}
         return out
 
     @app.get("/app/data/home", include_in_schema=False)
@@ -809,6 +827,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                         "count": flow["count"], "total": len(flow["nodes"]),
                         "needs": len(waiting(me, room["name"]))})
         return {"me": {"name": me["name"], "role": me.get("role") or ""}, "projects": out,
+                "needs": [brief_ask(a) for a in waiting(me) if a.get("can_decide")][:40],
                 "version": __version__}
 
     @app.get("/app/data/project", include_in_schema=False)
@@ -881,7 +900,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         return out
 
     @app.get("/app/data/board", include_in_schema=False)
-    async def app_board(request: Request, room: str):
+    async def app_board(request: Request, room: str, whole: str = ""):
         """A room's tasks by column, as the classic board has them: To do in the order agents take them, the
         latest finished first, a review inside the task it reviews. With who can be given a task."""
         me = app_need(request)
@@ -893,7 +912,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             found = lane[key]
             if not found and key == "blocked":
                 continue
-            shown = found[:60 if key != "done" else 30]
+            shown = found if whole == key else found[:60 if key != "done" else 30]
             cols.append({"key": key, "title": title, "total": len(found), "tasks": [{
                 **brief_task(t), "requires": t.get("requires") or [],
                 "after": [d for d in t["depends_on"] if t["status"] == "open"
@@ -930,6 +949,16 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         if status >= 400:
             raise HTTPException(status, err(status, got) or "not added")
         return {"id": got.get("id") if isinstance(got, dict) else None}
+
+    @app.post("/app/data/board/order", include_in_schema=False)
+    async def app_board_order(request: Request):
+        """To do, in the order a person dragged its cards into: the order agents take them in."""
+        app_need(request, mutate=True)
+        ids = [i for i in ((await request.json()).get("ids") or []) if isinstance(i, int)]
+        status, got = await api(request, "POST", "/api/tasks/order", json={"task_ids": ids})
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "the order was not kept")
+        return {"ok": True}
 
     @app.post("/app/data/task/{tid}/act", include_in_schema=False)
     async def app_task_act(request: Request, tid: int):
@@ -1228,6 +1257,123 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         # the one time a secret is shown: to the person who just made it, on their own screen
         return {"ok": True, "token": made.get("token") if what in ("token", "laptop") else None,
                 "name": made.get("name") or name, "email": made.get("email")}
+
+    @app.post("/app/data/design", include_in_schema=False)
+    async def app_ask_design(request: Request):
+        """Ask the architect for the project's design (again): its three documents, from the code as it stands
+        and from what the person wants looked at."""
+        app_need(request, mutate=True)
+        body = await request.json()
+        ws = room_ws(str(body.get("room") or ""))
+        if not ws:
+            raise HTTPException(404, "this room is not a project")
+        status, got = await api(request, "POST", f"/api/workspaces/{quote(ws, safe='')}/design",
+                                json={"inputs": str(body.get("inputs") or "")[:8000]})
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "the design was not asked for")
+        return {"ok": True}
+
+    @app.post("/app/data/doc/{aid}/change-request", include_in_schema=False)
+    async def app_doc_change(request: Request, aid: int):
+        """Ask the architect what the current version of a document changes in the planned work."""
+        app_need(request, mutate=True)
+        status, got = await api(request, "POST", f"/api/artifacts/{aid}/change-request")
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "not asked")
+        return {"ok": True}
+
+    @app.get("/app/data/progress", include_in_schema=False)
+    async def app_progress(request: Request, room: str):
+        """How far the project is: its tasks by state, its sandbox runs, what was deployed, and when GitHub
+        last told the hub anything about its repository."""
+        app_need(request)
+        ws = room_ws(room)
+        if not ws:
+            raise HTTPException(404, "this room is not a project")
+        prog, box = store.progress(ws), store.sandbox_summary(ws) or {}
+        repo = (store.require_workspace(ws).get("repo") or "")
+        heard = next((float(m["value"]) for m in store.recall("agentcollab", f"webhook:{repo.lower()}")), None)
+        return {"percent": prog.get("percent_done") or 0, "by": prog.get("by_status") or {}, "repo": repo,
+                "webhook_at": heard,
+                "sandbox": {k: box.get(k) or 0 for k in ("runs", "passed", "failed", "error", "by_reviewers")},
+                "deploys": [{"env": d.get("environment") or "", "status": d.get("status") or "",
+                             "at": d.get("created_at"),
+                             "url": d["url"] if str(d.get("url") or "").startswith("https://") else ""}
+                            for d in store.list_deployments(ws)[:8]]}
+
+    @app.get("/app/data/twin", include_in_schema=False)
+    async def app_twin(request: Request, room: str):
+        """What of the project is mirrored in Jira and Confluence, and how the mirror is set."""
+        me = app_need(request)
+        ws = room_ws(room)
+        if not ws:
+            raise HTTPException(404, "this room is not a project")
+        status, t = await api(request, "GET", f"/api/workspaces/{quote(ws, safe='')}/twin")
+        if status >= 400 or not isinstance(t, dict) or "links" not in t:
+            return {"ready": False, "why": (t.get("detail") if isinstance(t, dict) else "") or "No data.",
+                    "can": bool(me.get("decides"))}
+        cfg = t.get("config") or {}
+        jira, conf, last = cfg.get("jira") or {}, cfg.get("confluence") or {}, t.get("last") or None
+        return {"ready": True, "can": bool(me.get("decides")),
+                "jira": {"connected": bool((t.get("jira") or {}).get("connected")),
+                         "site": (t.get("jira") or {}).get("site") or "", "project": jira.get("project") or "",
+                         "label": jira.get("import_label") or ""},
+                "confluence": {"connected": bool((t.get("confluence") or {}).get("connected")),
+                               "site": (t.get("confluence") or {}).get("site") or "",
+                               "space": conf.get("space") or "", "parent": str(conf.get("parent") or "")},
+                "last": None if not last else {"at": last.get("at"), "created": last.get("created") or 0,
+                                               "updated": last.get("updated") or 0,
+                                               "imported": last.get("imported") or 0,
+                                               "errors": [str(e)[:300] for e in last.get("errors") or []][:8]},
+                "links": [{"system": x.get("system") or "", "local": str(x.get("local") or ""),
+                           "remote": str(x.get("remote") or ""), "url": x.get("url") or "",
+                           "state": x.get("state") or "", "pending": bool(x.get("pending")),
+                           "error": (x.get("error") or "")[:300]} for x in (t.get("links") or [])[:200]]}
+
+    @app.post("/app/data/twin", include_in_schema=False)
+    async def app_twin_set(request: Request):
+        """Set where the project is mirrored (a Jira project, a Confluence space), or (sync) mirror it now."""
+        app_need(request, mutate=True)
+        body = await request.json()
+        ws = room_ws(str(body.get("room") or ""))
+        if not ws:
+            raise HTTPException(404, "this room is not a project")
+        if body.get("sync"):
+            status, got = await api(request, "POST", f"/api/workspaces/{quote(ws, safe='')}/twin/sync")
+        else:
+            old, twin = store.require_workspace(ws)["twin"] or {}, {}
+            if str(body.get("project") or "").strip():
+                twin["jira"] = {**(old.get("jira") or {}), "project": str(body["project"]).strip(),
+                                "import_label": str(body.get("label") or "").strip()}
+            if str(body.get("space") or "").strip():
+                twin["confluence"] = {**(old.get("confluence") or {}), "space": str(body["space"]).strip(),
+                                      "parent": str(body.get("parent") or "").strip()}
+            status, got = await api(request, "PUT", f"/api/workspaces/{quote(ws, safe='')}", json={"twin": twin})
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "that did not happen")
+        return {"ok": True}
+
+    @app.post("/app/data/agent", include_in_schema=False)
+    async def app_register_agent(request: Request):
+        """Register one agent that a person starts themselves, where no laptop daemon does it for them. Its
+        token is in the answer this once, with the command that starts it."""
+        from .roles import PRESET_RUNTIME
+        app_need(request, mutate=True)
+        body = await request.json()
+        ws, preset = room_ws(str(body.get("room") or "")), str(body.get("preset") or "claude")
+        if not ws:
+            raise HTTPException(404, "this room is not a project")
+        if preset not in PRESET_RUNTIME:
+            raise HTTPException(422, f"the CLI is one of: {', '.join(sorted(PRESET_RUNTIME))}")
+        role = str(body.get("role") or "")
+        name = str(body.get("name") or "").strip() or f"{ws}-{role}"
+        status, got = await api(request, "POST", "/api/agents", json={
+            "name": name, "runtime": PRESET_RUNTIME[preset], "roles": [role], "workspaces": [ws]})
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "not registered")
+        return {"name": got["agent"]["name"], "token": got["token"], "url": public_url(request),
+                "start": f"agentcollab worker --preset {preset} --repo . --workspace {ws}"
+                         + (" --ask-permission" if preset == "claude" else "")}
 
     @app.get("/app/data/chat", include_in_schema=False)
     async def app_chat(request: Request, room: str, after: int = 0):

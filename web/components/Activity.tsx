@@ -2,25 +2,27 @@
 
 import { useCallback, useEffect, useState } from "react";
 import * as api from "@/lib/api";
-import { ago, type Activity as Data } from "@/lib/api";
+import { ago, type Activity as Data, type Progress } from "@/lib/api";
 
-type Part = "asked" | "laptops" | "record" | "locks";
+type Part = "progress" | "asked" | "laptops" | "record" | "locks";
 const PARTS: { key: Part; word: string }[] = [
-  { key: "asked", word: "Requests" }, { key: "laptops", word: "Laptops" }, { key: "locks", word: "Locks" }, { key: "record", word: "Record" },
+  { key: "progress", word: "Progress" },  { key: "asked", word: "Requests" }, { key: "laptops", word: "Laptops" }, { key: "locks", word: "Locks" }, { key: "record", word: "Record" },
 ];
 const STATUS: Record<string, string> = { pending: "waiting", approved: "approved", rejected: "rejected", expired: "withdrawn", answered: "answered" };
 
 /** What has happened in the project: every request and its answer, the laptops, the locks, the hub's record. */
 export default function Activity({ room, tick }: { room: string; tick: number }) {
   const [d, setD] = useState<Data | null>(null);
-  const [part, setPart] = useState<Part>("asked");
+  const [part, setPart] = useState<Part>("progress");
   const [note, setNote] = useState("");
   const [said, setSaid] = useState("");
   const [busy, setBusy] = useState(false);
-  const [only, setOnly] = useState(false);          // requests: only those still waiting
+  const [only, setOnly] = useState(false);
+  const [prog, setProg] = useState<Progress | null>(null);          // requests: only those still waiting
 
   const load = useCallback(() => api.activity(room).then((x) => { setD(x); setNote(""); }).catch((e) => setNote(e.message)), [room]);
   useEffect(() => { void load(); }, [load, tick]);
+  useEffect(() => { if (part === "progress") api.progress(room).then(setProg).catch(() => setProg(null)); }, [part, room, tick]);
 
   async function doing(what: () => Promise<unknown>, done: string) {
     setBusy(true); setSaid("");
@@ -38,6 +40,33 @@ export default function Activity({ room, tick }: { room: string; tick: number })
         </div>
         {said && <p className="said" role="status">{said} <button className="textlink" onClick={() => setSaid("")}>Dismiss</button></p>}
         {note && <p className="trouble" role="alert">{note}</p>}
+
+        {part === "progress" && (<>
+          <section className="block">
+            <h2>{prog ? `${prog.percent}% done` : "Progress"}</h2>
+            {!prog && <p className="quiet">Counting…</p>}
+            {prog && (<>
+              <div className="meter" role="img" aria-label={`${prog.percent} percent of the tasks are done`}><span style={{ width: `${prog.percent}%` }} /></div>
+              <p className="quiet">{Object.entries(prog.by).map(([k, v]) => `${v} ${k.replace(/_/g, " ")}`).join(", ") || "No tasks yet."}</p>
+              <p className="quiet">{prog.repo ? (prog.webhook_at ? `GitHub last told this hub about ${prog.repo} ${ago(prog.webhook_at)}.` : `GitHub has never told this hub anything about ${prog.repo}: check the repository's webhook. Until then the hub asks GitHub itself every few minutes.`) : "No repository is set."}</p>
+            </>)}
+          </section>
+          {prog && (<>
+            <section className="block">
+              <h2>Sandbox runs</h2>
+              <p className="quiet">{prog.sandbox.runs ? `${prog.sandbox.runs} runs: ${prog.sandbox.passed} passed, ${prog.sandbox.failed} failed${prog.sandbox.error ? `, ${prog.sandbox.error} did not start` : ""}. ${prog.sandbox.by_reviewers} were a reviewer's own.` : "None yet."}</p>
+            </section>
+            <section className="block">
+              <h2>Deployments</h2>
+              {prog.deploys.length === 0 && <p className="quiet">None yet.</p>}
+              <ul className="rows">{prog.deploys.map((x, i) => (
+                <li key={i}><span className={`state ${x.status === "success" ? "idle" : x.status === "failure" ? "failing" : "working"}`}>{x.status}</span>
+                  <span className="grow"><b>{x.env}</b> <span className="quiet">{x.at ? ago(x.at) : ""}</span></span>
+                  {x.url && <a href={x.url} target="_blank" rel="noopener noreferrer">The run</a>}</li>
+              ))}</ul>
+            </section>
+          </>)}
+        </>)}
 
         {part === "asked" && (<>
           {d.rules.length > 0 && (

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import * as api from "@/lib/api";
-import type { Library, Member, Settings } from "@/lib/api";
+import { ago, type Library, type Member, type Settings, type Twin } from "@/lib/api";
 import Sheet from "@/components/Sheet";
 
 type Rule = { key: keyof Settings["rules"]; title: string; ask: string; choices: { value: string; word: string; means: string }[] };
@@ -57,6 +57,7 @@ function AddAgents({ room, onClose, onAdded }: { room: string; onClose: () => vo
   const [laptop, setLaptop] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  const [byHand, setByHand] = useState<{ name: string; token: string; url: string; start: string } | null>(null);
   useEffect(() => {
     api.library().then((l) => { setLib(l); setTeam(l.teams[0]?.key || ""); setRole(l.roles[0]?.role || ""); setPreset(l.roles[0]?.preset || "claude"); setLaptop(l.laptops[0] || ""); })
       .catch((e) => setNote(e.message));
@@ -68,11 +69,26 @@ function AddAgents({ room, onClose, onAdded }: { room: string; onClose: () => vo
       onAdded(`${got.added.join(", ")} added and asked to start on ${got.laptop}.`);
     } catch (err) { setNote((err as Error).message); } finally { setBusy(false); }
   }
+  async function hand() {
+    setBusy(true); setNote("");
+    try { setByHand(await api.registerAgent({ room, role, preset, name })); } catch (err) { setNote((err as Error).message); } finally { setBusy(false); }
+  }
   const picked = lib?.teams.find((t) => t.key === team), one = lib?.roles.find((r) => r.role === role);
   return (
     <Sheet title={`Add agents to ${room}`} onClose={onClose} busy={busy}>
       {!lib && !note && <p className="quiet">One moment…</p>}
-      {lib && (
+      {byHand && (
+        <div className="stack">
+          <div className="once" role="status">
+            <p><b>{byHand.name} is registered.</b> Its token, shown this once. Copy it now.</p>
+            <pre tabIndex={0}>{byHand.token}</pre>
+            <div className="row"><button className="go" onClick={() => void navigator.clipboard.writeText(byHand.token)}>Copy</button></div>
+            <p className="hint">In a clone of the project, with AGENTCOLLAB_URL set to {byHand.url} and AGENTCOLLAB_TOKEN set to this token: <code>{byHand.start}</code></p>
+          </div>
+          <div className="row end"><button className="go" onClick={() => onAdded(`${byHand.name} is registered. It works once you start it.`)}>Done</button></div>
+        </div>
+      )}
+      {lib && !byHand && (
         <form className="stack" onSubmit={add}>
           {lib.laptops.length === 0 && <p className="trouble">None of your laptops is reporting now, so there is nowhere to start an agent. On the laptop with the code: <code>agentcollab daemon --repo .</code></p>}
           <fieldset>
@@ -99,11 +115,55 @@ function AddAgents({ room, onClose, onAdded }: { room: string; onClose: () => vo
           <p className="hint">That laptop needs a clone of the project's repository and the agent's CLI signed in. Its daemon gets each agent its token: none is shown here.</p>
           {note && <p className="trouble" role="alert">{note}</p>}
           <div className="row end"><button type="button" className="plain" onClick={onClose} disabled={busy}>Cancel</button>
+            {what === "one" && <button type="button" className="plain" disabled={busy} onClick={() => void hand()} title="Register it and get its token and start command, to run it yourself">I will start it myself</button>}
             <button className="go" disabled={busy || !laptop}>{busy ? "Adding…" : "Add and start"}</button></div>
         </form>
       )}
       {!lib && note && <p className="trouble" role="alert">{note}</p>}
     </Sheet>
+  );
+}
+
+function Mirrors({ room, tick }: { room: string; tick: number }) {
+  const [t, setT] = useState<Twin | null>(null);
+  const [f, setF] = useState({ project: "", label: "", space: "", parent: "" });
+  const [said, setSaid] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => api.twin(room).then((x) => {
+    setT(x);
+    if (x.ready) setF({ project: x.jira!.project, label: x.jira!.label, space: x.confluence!.space, parent: x.confluence!.parent });
+  }).catch(() => setT(null)), [room]);
+  useEffect(() => { void load(); }, [load, tick]);
+  async function doing(body: Record<string, string | boolean>, done: string) {
+    setBusy(true); setSaid("");
+    try { await api.setTwin(room, body); setSaid(done); await load(); } catch (e) { setSaid((e as Error).message); } finally { setBusy(false); }
+  }
+  if (!t) return null;
+  return (
+    <details className="block fold">
+      <summary><h2>Jira and Confluence</h2></summary>
+      {!t.ready ? <p className="quiet">{t.why}</p> : (<>
+        <p className="quiet">Jira: {t.jira!.connected ? `${t.jira!.site}${t.jira!.project ? `, project ${t.jira!.project}` : ", no project set"}` : "not connected (the hub is started with JIRA_URL, JIRA_EMAIL and JIRA_TOKEN)"}.
+          {" "}Confluence: {t.confluence!.connected ? `${t.confluence!.site}${t.confluence!.space ? `, space ${t.confluence!.space}` : ", no space set"}` : "not connected"}.</p>
+        {t.last && <p className="quiet">Last mirrored {t.last.at ? ago(t.last.at) : ""}: {t.last.created} created, {t.last.updated} updated, {t.last.imported} imported.{t.last.errors.map((e, i) => <span key={i} className="because bad">{e}</span>)}</p>}
+        {said && <p className="said" role="status">{said}</p>}
+        {t.can && (
+          <form className="stack mirrors" onSubmit={(e) => { e.preventDefault(); void doing(f, "Saved."); }}>
+            <div className="two">
+              <label>Jira project key<input value={f.project} onChange={(e) => setF({ ...f, project: e.target.value })} placeholder="APP" disabled={busy} /></label>
+              <label>Issues with this label become tasks<input value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} placeholder="agent-ready" disabled={busy} /></label>
+              <label>Confluence space key<input value={f.space} onChange={(e) => setF({ ...f, space: e.target.value })} placeholder="ENG" disabled={busy} /></label>
+              <label>Publish under page id<input value={f.parent} onChange={(e) => setF({ ...f, parent: e.target.value })} placeholder="the space's first page" disabled={busy} /></label>
+            </div>
+            <div className="row end"><button type="button" className="plain" disabled={busy} onClick={() => void doing({ sync: true }, "Mirrored.")}>Mirror now</button><button className="go" disabled={busy}>Save</button></div>
+          </form>
+        )}
+        <ul className="rows">{(t.links || []).map((x, i) => (
+          <li key={i}><span className="state">{x.system}</span><span className="grow">{x.local} <span className="quiet">{x.pending ? "being created" : x.state}</span>{x.error && <span className="because bad">{x.error}</span>}</span>
+            {x.url.startsWith("https://") ? <a href={x.url} target="_blank" rel="noopener noreferrer">{x.remote}</a> : <span className="quiet">{x.remote}</span>}</li>
+        ))}{(t.links || []).length === 0 && <li><span className="quiet">Nothing is mirrored yet.</span></li>}</ul>
+      </>)}
+    </details>
   );
 }
 
@@ -182,6 +242,7 @@ export default function Team({ room, tick }: { room: string; tick: number }) {
                 : <p className="quiet">This is the last stage.</p>}
           </>) : <p className="quiet">This project is not run in stages.</p>}
         </section>
+        <Mirrors room={room} tick={tick} />
         {adding && <AddAgents room={room} onClose={() => setAdding(false)} onAdded={(t) => { setAdding(false); setSaid(t); void load(); }} />}
       </div>
     </section>
