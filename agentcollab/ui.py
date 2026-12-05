@@ -1341,13 +1341,20 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         if body.get("sync"):
             status, got = await api(request, "POST", f"/api/workspaces/{quote(ws, safe='')}/twin/sync")
         else:
-            old, twin = store.require_workspace(ws)["twin"] or {}, {}
-            if str(body.get("project") or "").strip():
-                twin["jira"] = {**(old.get("jira") or {}), "project": str(body["project"]).strip(),
-                                "import_label": str(body.get("label") or "").strip()}
-            if str(body.get("space") or "").strip():
-                twin["confluence"] = {**(old.get("confluence") or {}), "space": str(body["space"]).strip(),
-                                      "parent": str(body.get("parent") or "").strip()}
+            # what the request does not name stays as it is: naming a space must not unset the Jira project.
+            # A part named with an empty key is taken away.
+            old = store.require_workspace(ws)["twin"] or {}
+            twin = {k: v for k, v in old.items() if k in ("jira", "confluence")}
+            if "project" in body:
+                twin.pop("jira", None)
+                if str(body.get("project") or "").strip():
+                    twin["jira"] = {**(old.get("jira") or {}), "project": str(body["project"]).strip(),
+                                    "import_label": str(body.get("label") or "").strip()}
+            if "space" in body:
+                twin.pop("confluence", None)
+                if str(body.get("space") or "").strip():
+                    twin["confluence"] = {**(old.get("confluence") or {}), "space": str(body["space"]).strip(),
+                                          "parent": str(body.get("parent") or "").strip()}
             status, got = await api(request, "PUT", f"/api/workspaces/{quote(ws, safe='')}", json={"twin": twin})
         if status >= 400:
             raise HTTPException(status, err(status, got) or "that did not happen")

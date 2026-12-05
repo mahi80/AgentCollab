@@ -415,6 +415,14 @@ def test_the_last_pieces_of_the_classic_view_are_in_the_new_one(hub, admin, agen
     twin = c.get("/app/data/twin", params={"room": "shop"}).json()
     assert twin["can"] is True and (twin["ready"] is False or twin["jira"]["connected"] is False)
     assert c.post("/app/data/twin", json={"room": "shop", "project": "APP"}).status_code == 403
+    named = {"room": "shop", "project": "APP", "label": ""}
+    assert c.post("/app/data/twin", json=named, headers=app).status_code == 200
+    assert c.post("/app/data/twin", json={"room": "shop", "space": "ENG"}, headers=app).status_code == 200
+    kept = next(w for w in admin.workspaces() if w["name"] == "shop")["twin"]         # a space named: the project stays
+    assert kept["jira"]["project"] == "APP" and kept["confluence"]["space"] == "ENG"
+    assert c.post("/app/data/twin", json={"room": "shop", "space": ""}, headers=app).status_code == 200
+    kept = next(w for w in admin.workspaces() if w["name"] == "shop")["twin"]
+    assert "confluence" not in kept and kept["jira"]["project"] == "APP"
 
     assert c.post("/app/data/design", json={"room": "shop", "inputs": "redraw"}).status_code == 403
     asked = c.post("/app/data/design", json={"room": "shop", "inputs": "redraw the data flow"}, headers=app)
@@ -448,5 +456,6 @@ def test_the_last_pieces_of_the_classic_view_are_in_the_new_one(hub, admin, agen
     said = c.get("/ui/q/ask", params={"room": "shop", "text": "what is stuck?"}).json()
     assert said["reply"]
     built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
-    for words in ("Ask for the design", "Show all", "I will start it myself", "Jira and Confluence", "/ui/q/ask"):
+    for words in ("Ask for the design", "Show all", "I will start it myself", "Jira and Confluence", "/ui/q/ask",
+                  "Ask the assistant"):
         assert words in built

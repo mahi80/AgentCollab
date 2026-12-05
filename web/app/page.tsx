@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Chat from "@/components/Chat";
 import AccountSheet from "@/components/AccountSheet";
-import AskBoard from "@/components/AskBoard";
+import Assistant from "@/components/Assistant";
 import Activity from "@/components/Activity";
 import Board from "@/components/Board";
 import Docs from "@/components/Docs";
@@ -48,7 +48,6 @@ export default function Page() {
   const [panel, setPanel] = useState(false);
   const [making, setMaking] = useState(false);
   const [account, setAccount] = useState(false);
-  const [asking, setAsking] = useState(false);
   const [trouble, setTrouble] = useState("");
   const live = useRef(where);
   live.current = where;
@@ -135,6 +134,7 @@ export default function Page() {
         ))}</ul>
         {making && <NewProject onClose={() => setMaking(false)} onOpen={(room) => { setMaking(false); go({ room, task: null, tab: "map", doc: null }); }} />}
         {account && <AccountSheet onClose={() => setAccount(false)} />}
+        <Assistant room="" tick={tick} onPick={() => undefined} />
         <p className="foot">Signed in as {homeData.me.name}. <button className="textlink" onClick={() => setAccount(true)}>Tokens, laptops and people</button>. Hub {homeData.version}. <a href="/">Classic view</a></p>
       </main>
     );
@@ -159,7 +159,6 @@ export default function Page() {
         <button className={`needsbtn ${proj && proj.needs.length ? "some" : ""}`} onClick={() => setPanel(!panel)} aria-expanded={panel}>
           {proj && proj.needs.length ? `${proj.needs.length} wait${proj.needs.length === 1 ? "s" : ""} for you` : "Nothing waits for you"}
         </button>
-        <button className="classic askq" onClick={() => setAsking(true)}>Ask</button>
         <a className="classic" href={`/?room=${encodeURIComponent(where.room)}`}>Classic view</a>
       </header>
       {trouble && <p className="trouble" role="alert">{trouble}</p>}
@@ -178,7 +177,7 @@ export default function Page() {
           ))}
         </footer>
       )}
-      {asking && <AskBoard room={where.room} onClose={() => setAsking(false)} onPick={(id) => { setAsking(false); go({ task: id, tab: "map" }); }} />}
+      <Assistant room={where.room} tick={tick} onPick={(id) => go({ task: id, tab: where.tab === "board" ? "board" : "map" })} />
       {panel && proj && <div className="sheet"><Needs asks={proj.needs} room={where.room} onDone={() => void load()} onPick={(id) => { setPanel(false); go({ task: id, tab: "map" }); }} onDoc={(id) => { setPanel(false); go({ tab: "docs", doc: id, task: null }); }} /></div>}
       {where.task && <Drawer view={view} room={where.room} onPick={(id) => go({ task: id })} onClose={() => go({ task: null })} onChanged={() => { setTick((n) => n + 1); void load(); }} />}
     </main>
