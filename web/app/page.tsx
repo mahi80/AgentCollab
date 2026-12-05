@@ -17,7 +17,8 @@ import { STATES, type Home, type Project, type State, type TaskView } from "@/li
 
 type Tab = "map" | "board" | "chat" | "docs" | "team" | "activity";
 type Where = { room: string; task: number | null; tab: Tab; doc: number | null };
-const TABS: { key: Tab; word: string }[] = [{ key: "map", word: "Map" }, { key: "board", word: "Board" }, { key: "chat", word: "Chat" }, { key: "docs", word: "Documents" }, { key: "team", word: "Team" }, { key: "activity", word: "Activity" }];
+const TABS: { key: Tab; word: string }[] = [{ key: "docs", word: "Documents" }, { key: "map", word: "Map" }, { key: "board", word: "Board" }, { key: "chat", word: "Chat" },
+  { key: "team", word: "Team" }, { key: "activity", word: "Activity" }];
 
 function read(): Where {
   const q = new URLSearchParams(window.location.search);
