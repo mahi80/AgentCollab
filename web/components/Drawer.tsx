@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { act, ago, type TaskBrief, type TaskView } from "@/lib/api";
+import { useCallback, useState } from "react";
+import { act, ago, taskDiff, type TaskBrief, type TaskView } from "@/lib/api";
+import Changes from "@/components/Changes";
 
 const done = (t: TaskBrief) => t.status === "done" || t.status === "merged";
 
@@ -72,6 +73,9 @@ function Actions({ view, onDone }: { view: TaskView; onDone: () => void }) {
 export default function Drawer({ view, room, onPick, onClose, onChanged }: {
   view: TaskView | null; room: string; onPick: (id: number) => void; onClose: () => void; onChanged: () => void;
 }) {
+  const [diff, setDiff] = useState(false);
+  const id = view?.task.id || 0;
+  const loadDiff = useCallback(() => taskDiff(id), [id]);
   if (!view) return <aside className="drawer" aria-busy="true"><p className="quiet">Opening the task…</p></aside>;
   const t = view.task;
   const at = view.steps.find((s) => s.at === "on");
@@ -102,6 +106,7 @@ export default function Drawer({ view, room, onPick, onClose, onChanged }: {
       <Actions view={view} onDone={onChanged} />
 
       <div className="links">
+        {(t.branch || t.pr_number) && <button className="textlink" onClick={() => setDiff(true)}>View its changes</button>}
         {t.pr_url && <a href={t.pr_url} target="_blank" rel="noopener">Pull request #{t.pr_number} on GitHub</a>}
         <a href={`/?room=${encodeURIComponent(room)}&tab=tasks`}>Open in the classic view</a>
       </div>
@@ -140,6 +145,7 @@ export default function Drawer({ view, room, onPick, onClose, onChanged }: {
       </section>
 
       {t.detail && <section><h3>What was asked</h3><p className="asked">{t.detail}</p></section>}
+      {diff && <Changes title={`#${t.id} ${t.title}: its changes`} load={loadDiff} onClose={() => setDiff(false)} />}
     </aside>
   );
 }

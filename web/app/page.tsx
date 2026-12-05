@@ -2,8 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Chat from "@/components/Chat";
+import AccountSheet from "@/components/AccountSheet";
+import Activity from "@/components/Activity";
 import Board from "@/components/Board";
 import Docs from "@/components/Docs";
+import Team from "@/components/Team";
 import NewProject from "@/components/NewProject";
 import Drawer from "@/components/Drawer";
 import Needs from "@/components/Needs";
@@ -11,9 +14,9 @@ import TrackMap from "@/components/TrackMap";
 import * as api from "@/lib/api";
 import { STATES, type Home, type Project, type State, type TaskView } from "@/lib/api";
 
-type Tab = "map" | "board" | "chat" | "docs";
+type Tab = "map" | "board" | "chat" | "docs" | "team" | "activity";
 type Where = { room: string; task: number | null; tab: Tab; doc: number | null };
-const TABS: { key: Tab; word: string }[] = [{ key: "map", word: "Map" }, { key: "board", word: "Board" }, { key: "chat", word: "Chat" }, { key: "docs", word: "Documents" }];
+const TABS: { key: Tab; word: string }[] = [{ key: "map", word: "Map" }, { key: "board", word: "Board" }, { key: "chat", word: "Chat" }, { key: "docs", word: "Documents" }, { key: "team", word: "Team" }, { key: "activity", word: "Activity" }];
 
 function read(): Where {
   const q = new URLSearchParams(window.location.search);
@@ -21,7 +24,7 @@ function read(): Where {
   const tab = q.get("tab");
   const d = Number(q.get("doc"));
   return { room: q.get("room") || "", task: Number.isInteger(n) && n > 0 ? n : null,
-    tab: tab === "chat" || tab === "docs" || tab === "board" ? tab : "map", doc: Number.isInteger(d) && d > 0 ? d : null };
+    tab: tab === "chat" || tab === "docs" || tab === "board" || tab === "team" || tab === "activity" ? tab : "map", doc: Number.isInteger(d) && d > 0 ? d : null };
 }
 
 function Bar({ count, total }: { count: Partial<Record<State, number>>; total: number }) {
@@ -43,6 +46,7 @@ export default function Page() {
   const [lit, setLit] = useState<State | null>(null);
   const [panel, setPanel] = useState(false);
   const [making, setMaking] = useState(false);
+  const [account, setAccount] = useState(false);
   const [trouble, setTrouble] = useState("");
   const live = useRef(where);
   live.current = where;
@@ -121,7 +125,8 @@ export default function Page() {
           </li>
         ))}</ul>
         {making && <NewProject onClose={() => setMaking(false)} onOpen={(room) => { setMaking(false); go({ room, task: null, tab: "map", doc: null }); }} />}
-        <p className="foot">Signed in as {homeData.me.name}. Hub {homeData.version}. <a href="/">Classic view</a></p>
+        {account && <AccountSheet onClose={() => setAccount(false)} />}
+        <p className="foot">Signed in as {homeData.me.name}. <button className="textlink" onClick={() => setAccount(true)}>Tokens, laptops and people</button>. Hub {homeData.version}. <a href="/">Classic view</a></p>
       </main>
     );
   }
@@ -149,6 +154,8 @@ export default function Page() {
       </header>
       {trouble && <p className="trouble" role="alert">{trouble}</p>}
       {where.tab === "board" && <Board room={where.room} tick={tick} picked={where.task} onPick={(id) => go({ task: id })} />}
+      {where.tab === "activity" && <Activity room={where.room} tick={tick} />}
+      {where.tab === "team" && <Team room={where.room} tick={tick} />}
       {where.tab === "chat" && <Chat room={where.room} tick={tick} />}
       {where.tab === "docs" && <Docs room={where.room} tick={tick} picked={where.doc} onPick={(id) => go({ doc: id })} />}
       {where.tab === "map" && !proj && !trouble && <p className="quiet pad">Drawing the map…</p>}

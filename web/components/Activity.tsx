@@ -1,0 +1,121 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import * as api from "@/lib/api";
+import { ago, type Activity as Data } from "@/lib/api";
+
+type Part = "asked" | "laptops" | "record" | "locks";
+const PARTS: { key: Part; word: string }[] = [
+  { key: "asked", word: "Requests" }, { key: "laptops", word: "Laptops" }, { key: "locks", word: "Locks" }, { key: "record", word: "Record" },
+];
+const STATUS: Record<string, string> = { pending: "waiting", approved: "approved", rejected: "rejected", expired: "withdrawn", answered: "answered" };
+
+/** What has happened in the project: every request and its answer, the laptops, the locks, the hub's record. */
+export default function Activity({ room, tick }: { room: string; tick: number }) {
+  const [d, setD] = useState<Data | null>(null);
+  const [part, setPart] = useState<Part>("asked");
+  const [note, setNote] = useState("");
+  const [said, setSaid] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [only, setOnly] = useState(false);          // requests: only those still waiting
+
+  const load = useCallback(() => api.activity(room).then((x) => { setD(x); setNote(""); }).catch((e) => setNote(e.message)), [room]);
+  useEffect(() => { void load(); }, [load, tick]);
+
+  async function doing(what: () => Promise<unknown>, done: string) {
+    setBusy(true); setSaid("");
+    try { await what(); setSaid(done); await load(); } catch (e) { setSaid((e as Error).message); } finally { setBusy(false); }
+  }
+
+  if (!d) return <section className="team">{note ? <p className="trouble" role="alert">{note}</p> : <p className="quiet pad">Fetching the record…</p>}</section>;
+  const asked = only ? d.asked.filter((a) => a.status === "pending") : d.asked;
+  return (
+    <section className="team" aria-label={`Activity in ${room}`}>
+      <div className="teamcol">
+        <div className="seg parts" role="tablist" aria-label="Kinds of activity">
+          {PARTS.map((p) => <button key={p.key} role="tab" aria-selected={part === p.key} className={part === p.key ? "on" : ""} onClick={() => setPart(p.key)}>
+            {p.word}{p.key === "locks" && d.locks.length ? ` ${d.locks.length}` : ""}</button>)}
+        </div>
+        {said && <p className="said" role="status">{said} <button className="textlink" onClick={() => setSaid("")}>Dismiss</button></p>}
+        {note && <p className="trouble" role="alert">{note}</p>}
+
+        {part === "asked" && (<>
+          {d.rules.length > 0 && (
+            <section className="block">
+              <h2>Standing answers</h2>
+              <p className="quiet">Permission requests that are answered without asking, because somebody chose Always.</p>
+              <ul className="rows">{d.rules.map((r) => (
+                <li key={r.id}>
+                  <span className={`state ${r.behavior === "allow" ? "idle" : "failing"}`}>{r.behavior === "allow" ? "Allowed" : "Denied"}</span>
+                  <span className="grow"><code>{r.tool}{r.pattern ? ` ${r.pattern}` : ""}</code> <span className="quiet">for {r.agent}, by {r.by}, {ago(r.at)}</span></span>
+                  {r.can && <button disabled={busy} onClick={() => void doing(() => api.removeRule(r.id), "Removed: it will be asked again.")}>Remove</button>}
+                </li>
+              ))}</ul>
+            </section>
+          )}
+          <section className="block">
+            <h2>Requests and answers</h2>
+            <label className="pick"><input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} /><span>Only what still waits</span></label>
+            {asked.length === 0 && <p className="quiet">{only ? "Nothing waits." : "Nothing has been asked yet."}</p>}
+            <ul className="rows tall">{asked.map((a) => (
+              <li key={a.id}>
+                <span className={`state ${a.status === "approved" || a.status === "answered" ? "idle" : a.status === "rejected" ? "failing" : a.status === "pending" ? "working" : ""}`}>{STATUS[a.status] || a.status}</span>
+                <span className="grow"><b>{a.what}</b>
+                  <span className="quiet"> {a.word}, #{a.id}, from {a.who}, {ago(a.at)}{a.by ? `, answered by ${a.by}` : ""}{a.waits_for ? `, waits for ${a.waits_for}` : ""}</span>
+                  {a.reason && <span className="because">{a.reason}</span>}</span>
+              </li>
+            ))}</ul>
+          </section>
+        </>)}
+
+        {part === "laptops" && (<>
+          <section className="block">
+            <h2>Laptops</h2>
+            {d.laptops.length === 0 && <p className="quiet">No laptop runs the daemon. On the laptop with the code and the agent CLIs: <code>agentcollab daemon --repo .</code> with that laptop's token.</p>}
+            <ul className="rows tall">{d.laptops.map((m) => (
+              <li key={m.name}>
+                <span className={`state ${m.online ? "idle" : ""}`}>{m.online ? "Reporting" : "Silent"}</span>
+                <span className="grow"><b>{m.name}</b> <span className="quiet">{m.owner || "nobody"}'s{!m.online && m.seen ? `, last heard from ${ago(m.seen)}` : ""}.
+                  {m.accept ? ` Takes ${m.accept} of the hub's agents${m.accept_in.length ? ` in ${m.accept_in.join(", ")}` : ""}.` : " Takes none of the hub's agents."}</span>
+                  <span className="because">Clones: {Object.entries(m.repos).map(([w, p]) => `${w} at ${p}`).join(", ") || "none"}</span>
+                  {m.workers.map((w, i) => <span key={i} className="because">{w.agent}{w.project ? ` in ${w.project}` : ""}: {w.state}{w.restarts ? `, started ${w.restarts} times over` : ""}{w.error ? <em className="bad"> {w.error}</em> : null}</span>)}
+                </span>
+              </li>
+            ))}</ul>
+          </section>
+          <section className="block">
+            <h2>Running now</h2>
+            <p className="quiet">Instances seen in the last five minutes.</p>
+            {d.sessions.length === 0 && <p className="quiet">None.</p>}
+            <ul className="rows">{d.sessions.map((x, i) => (
+              <li key={i}><span className="grow"><b>{x.agent}</b> <span className="quiet">{x.project || "all projects"}, {x.client} on {x.host}, seen {ago(x.seen)}</span><span className="because">{x.cwd}</span></span></li>
+            ))}</ul>
+          </section>
+        </>)}
+
+        {part === "locks" && (
+          <section className="block">
+            <h2>Locks</h2>
+            <p className="quiet">What an agent holds so that no other changes it at the same time.</p>
+            {d.locks.length === 0 && <p className="quiet">No locks are held.</p>}
+            <ul className="rows">{d.locks.map((k) => (
+              <li key={k.resource}><span className="grow"><code>{k.resource}</code> <span className="quiet">held by {k.holder}</span></span>
+                {k.can && <button disabled={busy} onClick={() => void doing(() => api.unlock(k.resource), "Released.")}>Release</button>}</li>
+            ))}</ul>
+          </section>
+        )}
+
+        {part === "record" && (
+          <section className="block">
+            <h2>The hub's record</h2>
+            <p className="quiet">The last 100 things on record that you may see.</p>
+            {d.record.length === 0 && <p className="quiet">Nothing yet.</p>}
+            <ol className="happened">{d.record.map((r, i) => (
+              <li key={i}><span className="when">{ago(r.at)}</span> <b>{r.who}</b> {r.what.replace(/[._]/g, " ")} {r.of && <span className="quiet">{r.of}</span>}</li>
+            ))}</ol>
+          </section>
+        )}
+      </div>
+    </section>
+  );
+}

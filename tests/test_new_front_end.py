@@ -235,3 +235,118 @@ def test_each_kind_of_request_is_answered_where_it_is_shown(hub, admin, agent):
     assert {"Cart API", "Cart page"} <= {t["title"] for t in admin.tasks("shop")}
     built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
     assert "Allow always" in built and "deny_always" in built and "Or type an answer" in built
+
+
+def test_how_a_project_is_run_is_changed_from_the_new_view(hub, admin, agent):
+    """Team: the four rules, how many agents the hub may run, the agents with what each is on, and the stage."""
+    be, first, _ = _seeded(admin, agent)
+    c, app = signed_in(hub), {"X-AgentCollab": "app"}
+    s = c.get("/app/data/settings", params={"room": "shop"}).json()
+    assert s["rules"] == {"merge_by": "people", "safe_by": "laptop", "run_by": "ask", "routine_by": "architect"}
+    assert s["can"] is True and s["limit"] == 0 and s["repo"] == "mahi80/shop" and s["laptops"] == []
+    me = next(m for m in s["members"] if m["name"] == "shop-backend")
+    assert me["state"] == "working" and me["on"] == [{"id": first["id"], "title": "Models"}] and me["can_run"] is True
+    assert c.get("/app/data/settings", params={"room": "general"}).status_code == 404
+
+    assert c.post("/app/data/settings", json={"room": "shop", "merge_by": "agents"}).status_code == 403
+    assert c.post("/app/data/settings", json={"room": "shop", "merge_by": "robots"}, headers=app).status_code == 422
+    assert c.post("/app/data/settings", json={"room": "shop", "max_agents": 99}, headers=app).status_code == 422
+    assert c.post("/app/data/settings", json={"room": "shop"}, headers=app).status_code == 422
+    ok = c.post("/app/data/settings", json={"room": "shop", "merge_by": "agents", "max_agents": 3, "supervise": True},
+                headers=app)
+    assert ok.status_code == 200
+    s = c.get("/app/data/settings", params={"room": "shop"}).json()
+    assert s["rules"]["merge_by"] == "agents" and s["limit"] == 3 and s["supervise"] is True
+
+    nowhere = c.post("/app/data/agent/shop-backend/start", json={}, headers=app)
+    assert nowhere.status_code == 409 and "laptops" in nowhere.json()["detail"]        # no daemon reports
+    assert c.post("/app/data/agent/ghost/start", json={}, headers=app).status_code == 404
+    assert c.post("/app/data/agent/shop-backend/dance", json={}, headers=app).status_code == 404
+    gate = c.post("/app/data/stage/advance", json={"room": "shop"}, headers=app)
+    assert gate.status_code >= 400 and gate.json()["detail"]                           # not run in stages: said so
+    built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
+    assert "Who decides what" in built and "/app/data/settings" in built
+
+
+def test_a_document_is_edited_and_a_change_is_read_in_the_new_view(hub, admin, agent):
+    """A person's own version of a document, what a version changed, and a task's change, as JSON for the page."""
+    be, first, _ = _seeded(admin, agent)
+    c, app = signed_in(hub), {"X-AgentCollab": "app"}
+    brd = admin.add_artifact("Shop BRD", "brd", workspace="shop", text="# Shop\n\n- Export orders as CSV\n")
+    doc = c.get(f"/app/data/doc/{brd['id']}").json()
+    assert doc["can_edit"] is True and doc["version"] == 1 and doc["versions"][0]["summary"] == ""
+    edit = f"/app/data/doc/{brd['id']}/edit"
+    assert c.post(edit, json={"text": "x"}).status_code == 403
+    assert c.post(edit, json={"text": "  "}, headers=app).status_code == 422
+    saved = c.post(edit, json={"text": "# Shop\r\n\r\n- Export orders as CSV and PDF\r\n", "summary": "PDF too"},
+                   headers=app).json()
+    assert saved == {"version": 2, "waits": False}
+    doc = c.get(f"/app/data/doc/{brd['id']}").json()
+    assert "and PDF" in doc["text"] and "\r" not in doc["text"] and doc["versions"][-1]["summary"] == "PDF too"
+    diff = c.get(f"/app/data/doc/{brd['id']}/diff").json()
+    assert diff["title"] == "Version 1 to version 2" and diff["cut"] is False
+    assert "-- Export orders as CSV\n" in diff["diff"] and "+- Export orders as CSV and PDF" in diff["diff"]
+    assert c.get("/app/data/doc/99999/diff").status_code == 404
+
+    be.heartbeat(first["id"], diff="diff --git a/models.py b/models.py\n--- a/models.py\n+++ b/models.py\n"
+                                    "@@ -0,0 +1 @@\n+class Order: ...\n")
+    change = c.get(f"/app/data/task/{first['id']}/diff").json()
+    assert "+class Order: ..." in change["diff"] and change["title"] == f"Task #{first['id']}" and change["runs"] == []
+    assert c.get("/app/data/task/99999/diff").status_code == 404
+    built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
+    assert "Save as a new version" in built and "View its changes" in built
+
+
+def test_what_has_happened_is_one_page_in_the_new_view(hub, admin, agent):
+    """Activity: requests with their answers, standing answers, laptops, locks and the record, for one room."""
+    be, first, _ = _seeded(admin, agent)
+    be.join("shop")
+    be.ask("shop", "Which database?", options=["PostgreSQL", "SQLite"])
+    be.lock("src/models.py")
+    c, app = signed_in(hub), {"X-AgentCollab": "app"}
+    a = c.get("/app/data/activity", params={"room": "shop"}).json()
+    assert [(x["kind"], x["status"], x["who"]) for x in a["asked"]] == [("question", "pending", "shop-backend")]
+    assert a["asked"][0]["waits_for"] and a["rules"] == [] and a["laptops"] == []
+    assert a["locks"] == [{"resource": "src/models.py", "holder": "shop-backend", "can": True}]
+    assert any(r["who"] == "shop-backend" for r in a["record"])
+    assert c.get("/app/data/activity", params={"room": "nowhere"}).status_code == 404
+    assert c.post("/app/data/unlock", json={"resource": "src/models.py"}).status_code == 403
+    assert c.post("/app/data/unlock", json={"resource": "src/models.py"}, headers=app).json() == {"ok": True}
+    assert c.get("/app/data/activity", params={"room": "shop"}).json()["locks"] == []
+    gone = c.post("/app/data/rule/99999/remove", json={}, headers=app)
+    assert gone.status_code >= 400 and gone.json()["detail"]
+    built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
+    assert "Standing answers" in built and "/app/data/activity" in built
+
+
+def test_tokens_laptops_and_people_from_the_new_view(hub, admin):
+    """A person's tokens and laptops and who is here. A secret is in the answer once, when it is made, and in
+    no list after."""
+    c, app = signed_in(hub), {"X-AgentCollab": "app"}
+    a = c.get("/app/data/account").json()
+    assert a["me"]["admin"] is True and a["access"] == ["developer", "lead", "admin"] and a["laptops"] == []
+    assert [p["name"] for p in a["people"]] == [a["me"]["name"]] and a["invites"] is not None
+    assert c.post("/app/data/account/token", json={"name": "cli"}).status_code == 403
+    assert c.post("/app/data/account/explode", json={}, headers=app).status_code == 404
+    assert c.post("/app/data/account/laptop", json={"name": " "}, headers=app).status_code == 422
+    made = c.post("/app/data/account/token", json={"name": "cli"}, headers=app).json()
+    assert made["ok"] and len(made["token"]) > 20
+    lap = c.post("/app/data/account/laptop", json={"name": "office-mac"}, headers=app).json()
+    assert lap["token"] and lap["name"] == "office-mac"
+    a = c.get("/app/data/account").json()
+    assert [t["name"] for t in a["tokens"]] == ["cli"] and [m["name"] for m in a["laptops"]] == ["office-mac"]
+    assert made["token"] not in str(a) and lap["token"] not in str(a)                  # never listed again
+    assert httpx.get(f"{hub}/api/me", headers={"Authorization": f"Bearer {made['token']}"}).status_code == 200
+    tid = a["tokens"][0]["id"]
+    assert c.post("/app/data/account/token-revoke", json={"id": tid}, headers=app).json()["token"] is None
+    assert httpx.get(f"{hub}/api/me", headers={"Authorization": f"Bearer {made['token']}"}).status_code == 401
+    assert c.post("/app/data/account/laptop-remove", json={"name": "office-mac"}, headers=app).status_code == 200
+    inv = c.post("/app/data/account/invite", json={"email": "ann@example.com", "access": "lead"}, headers=app)
+    assert inv.status_code == 200 and inv.json()["email"] == "ann@example.com" and inv.json()["token"] is None
+    a = c.get("/app/data/account").json()
+    assert a["tokens"] == [] and a["laptops"] == []
+    assert [i["email"] for i in a["invites"]["list"]] == ["ann@example.com"]
+    gone = c.post("/app/data/account/invite-remove", json={"id": a["invites"]["list"][0]["id"]}, headers=app)
+    assert gone.status_code == 200
+    built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
+    assert "shown this once" in built and "/app/data/account" in built

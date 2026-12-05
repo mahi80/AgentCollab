@@ -763,13 +763,17 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         return {k: t.get(k) for k in ("id", "title", "kind", "status", "claimed_by", "assignee", "pr_number", "pr_url",
                                       "ci_status", "review_verdict", "branch", "updated_at", "room", "workspace")}
 
+    def plain_word(kind: str) -> str:
+        """What a kind of request is called, without the classic view's picture in front of it."""
+        return re.sub(r"^[^A-Za-z]+", "", KIND_WORDS.get(kind, KIND_WORDS["generic"]))
+
     def brief_ask(a: dict) -> dict:
         """Something that waits for a person, with what its kind needs to be answered where it is shown: a
         question's choices, what "always" would cover for a permission, a plan's tasks."""
         lines = (a.get("detail") or "").strip().splitlines()
         out = {"id": a["id"], "kind": a["kind"], "what": a["action"], "who": a["requester"], "room": a["room"],
                "task": a.get("task_id"), "at": a["created_at"], "why": lines[0][:300] if lines else "",
-               "more": "\n".join(lines[1:])[:1500], "word": a.get("word") or a["kind"]}
+               "more": "\n".join(lines[1:])[:1500], "word": plain_word(a["kind"])}
         options = [str(o) for o in (a.get("options") or []) if o]
         if a["kind"] == "question":
             out["choices"] = options[:12]
@@ -952,6 +956,231 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             raise HTTPException(status, err(status, got) or "that did not happen")
         return {"ok": True}
 
+    RULES = {"merge_by": ("agents", "people"), "safe_by": ("laptop", "hub"), "run_by": ("ask", "agents"),
+             "routine_by": ("architect", "people")}
+    RULE_DEFAULT = {"merge_by": "agents", "safe_by": "laptop", "run_by": "ask", "routine_by": "architect"}
+
+    @app.get("/app/data/settings", include_in_schema=False)
+    async def app_settings(request: Request, room: str):
+        """How a project is run: who merges and who answers which permission request, how many agents the hub
+        may run, its team with where each agent runs and how that is going, and its stage."""
+        me = app_need(request)
+        ws = room_ws(room)
+        if not ws:
+            raise HTTPException(404, "this room is not a project")
+        w = store.require_workspace(ws)
+        team = (await api(request, "GET", f"/api/workspaces/{quote(ws, safe='')}/team"))[1]
+        stage = (await api(request, "GET", f"/api/workspaces/{quote(ws, safe='')}/stage"))[1]
+        team, stage = (team if isinstance(team, dict) else {}), (stage if isinstance(stage, dict) else {})
+        fleet = {f["agent"]: f for f in store.fleet_view()["agents"]}
+        mine = me.get("mine") or set()
+        return {"room": room, "project": ws, "repo": w.get("repo") or "", "can": bool(me.get("decides")),
+                "rules": {k: w.get(k) or RULE_DEFAULT[k] for k in RULES},
+                "limit": team.get("limit") or 0, "supervise": bool(team.get("supervise")),
+                "running": team.get("running") or 0, "attention": [str(x.get("why") or x.get("text") or x)[:300]
+                                                                   for x in (team.get("attention") or [])][:8],
+                "members": [{"name": m["name"], "roles": m.get("roles") or [], "runtime": m.get("runtime") or "",
+                             "machine": m.get("machine") or "", "state": m.get("state") or "",
+                             "error": (m.get("error") or "")[:300], "managed": bool(m.get("managed")),
+                             "on": [{"id": t["id"], "title": t["title"]} for t in (m.get("tasks") or [])[:3]],
+                             "wanted": (fleet.get(m["name"]) or {}).get("desired") or "",
+                             "can_run": bool(me.get("decides") or m["name"] in mine)}
+                            for m in (team.get("members") or [])],
+                "laptops": [m["name"] for m in my_laptops(me)],
+                "stage": {"name": stage.get("stage"), "title": stage.get("title") or "", "next": stage.get("next"),
+                          "blockers": [str(b)[:300] for b in (stage.get("blockers") or [])][:12]}}
+
+    @app.post("/app/data/settings", include_in_schema=False)
+    async def app_set(request: Request):
+        """Change how a project is run: one of its four rules, or how many agents the hub may run and whether its
+        architect supervises. The hub's API decides who may; what it refuses is said in its words."""
+        app_need(request, mutate=True)
+        body = await request.json()
+        ws = room_ws(str(body.get("room") or ""))
+        if not ws:
+            raise HTTPException(404, "this room is not a project")
+        rules = {k: body[k] for k in RULES if k in body}
+        for k, v in rules.items():
+            if v not in RULES[k]:
+                raise HTTPException(422, f"{k} is one of: {', '.join(RULES[k])}")
+        staff: dict = {}
+        if "max_agents" in body:
+            if not isinstance(body["max_agents"], int) or not 0 <= body["max_agents"] <= 16:
+                raise HTTPException(422, "the number of agents is between 0 and 16")
+            staff["max_agents"] = body["max_agents"]
+        if "supervise" in body:
+            staff["supervise"] = bool(body["supervise"])
+        if not rules and not staff:
+            raise HTTPException(422, "nothing to change")
+        if rules:
+            status, got = await api(request, "PUT", f"/api/workspaces/{quote(ws, safe='')}", json=rules)
+            if status >= 400:
+                raise HTTPException(status, err(status, got) or "not changed")
+        if staff:
+            status, got = await api(request, "PUT", f"/api/workspaces/{quote(ws, safe='')}/staffing", json=staff)
+            if status >= 400:
+                raise HTTPException(status, err(status, got) or "not changed")
+        return {"ok": True}
+
+    @app.post("/app/data/agent/{name}/{action}", include_in_schema=False)
+    async def app_agent_run(request: Request, name: str, action: str):
+        """Start or stop an agent's worker on one of this person's laptops, as Start and Stop do beside an agent
+        in the classic view."""
+        from .roles import PRESET_RUNTIME
+        me = app_need(request, mutate=True)
+        if action not in ("start", "stop"):
+            raise HTTPException(404, "unknown action")
+        body = await request.json()
+        who = store.get_agent(name)
+        if not who:
+            raise HTTPException(404, "no such agent")
+        row = next((f for f in store.fleet_view()["agents"] if f["agent"] == name), None)
+        online, on = [m["name"] for m in my_laptops(me)], str(body.get("on") or "")
+        preset = (row or {}).get("preset") or next((p for p, r in PRESET_RUNTIME.items() if r == who.get("runtime")),
+                                                   None)
+        machine = row["machine"] if row and (action == "stop" or row["machine"] in online) else (online or [""])[0]
+        if action == "start" and on:
+            if on not in online:
+                raise HTTPException(409, f"{on} is not one of your laptops that is online now: "
+                                         + (", ".join(online) or "none is"))
+            machine = on
+        if not preset:
+            raise HTTPException(409, f"{name} runs on {who.get('runtime', 'a tool')} that a worker cannot start")
+        if not machine:
+            raise HTTPException(409, "none of your laptops runs the daemon: on the laptop with the code, "
+                                     "agentcollab daemon --repo .")
+        status, got = await api(request, "PUT", f"/api/fleet/{quote(name, safe='')}", json={
+            "machine": machine, "preset": preset, "desired": "run" if action == "start" else "stop",
+            "parallel": (row or {}).get("parallel", 1),
+            "ask_permission": row["ask_permission"] if row else preset == "claude"})
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "that did not happen")
+        return {"ok": True, "machine": machine}
+
+    @app.post("/app/data/stage/advance", include_in_schema=False)
+    async def app_advance(request: Request):
+        """Ask for the gate to the project's next stage: a person approves it under what waits."""
+        app_need(request, mutate=True)
+        ws = room_ws(str((await request.json()).get("room") or ""))
+        if not ws:
+            raise HTTPException(404, "this room is not a project")
+        status, got = await api(request, "POST", f"/api/workspaces/{quote(ws, safe='')}/advance")
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "the gate was not asked for")
+        return {"ok": True}
+
+    @app.get("/app/data/activity", include_in_schema=False)
+    async def app_activity(request: Request, room: str):
+        """What has been asked and how it was answered in this room, the standing answers to permission
+        requests, the laptops and running instances, the locks held, and the hub's record."""
+        me = app_need(request)
+        store.require_room(room)
+        mine = me.get("mine") or set()
+        asked = [a for a in store.list_approvals() if a["room"] == room][-150:]
+        return {
+            "room": room,
+            "asked": [{"id": a["id"], "kind": a["kind"], "word": plain_word(a["kind"]),
+                       "what": a["action"], "who": a["requester"], "status": a["status"], "at": a["created_at"],
+                       "by": a.get("decided_by") or "", "reason": (a.get("reason") or "")[:400],
+                       "waits_for": who_decides(a) if a["status"] == "pending" else ""}
+                      for a in reversed(asked)],
+            "rules": [{"id": r["id"], "behavior": r["behavior"], "tool": r["tool"], "pattern": r.get("pattern") or "",
+                       "agent": r["agent"], "room": r["room"], "by": r["created_by"], "at": r["created_at"],
+                       "can": bool(me.get("decides") or r["created_by"] == me["name"])}
+                      for r in store.list_rules() if r["room"] == room],
+            "laptops": [{"name": m["name"], "owner": m.get("owner") or "", "online": bool(m["online"]),
+                         "seen": m.get("last_seen"), "accept": m.get("accept") or 0,
+                         "accept_in": m.get("accept_in") or [], "repos": m.get("repos") or {},
+                         "workers": [{"agent": w["agent"], "project": w.get("workspace") or "", "state": w["state"],
+                                      "restarts": w.get("restarts") or 0, "error": (w.get("error") or "")[:300]}
+                                     for w in (m.get("report") or [])]} for m in store.list_machines()],
+            "sessions": [{"agent": x["agent"], "project": x.get("workspace") or "", "client": x.get("client") or "",
+                          "host": x.get("host") or "", "seen": x["last_seen"], "cwd": x.get("cwd") or ""}
+                         for x in store.list_sessions()],
+            "locks": [{"resource": k["resource"], "holder": k["holder"],
+                       "can": bool(me.get("decides") or k["holder"] in mine)} for k in store.list_locks()],
+            "record": [{"who": a["actor"], "what": a["action"], "of": a.get("target") or "", "at": a["created_at"]}
+                       for a in app.state.audit_for(me, store.list_audit(limit=100))]}
+
+    @app.post("/app/data/rule/{rid}/remove", include_in_schema=False)
+    async def app_remove_rule(request: Request, rid: int):
+        """Take back a standing answer to a permission request: from then on it is asked again."""
+        app_need(request, mutate=True)
+        status, got = await api(request, "DELETE", f"/api/permissions/rules/{rid}")
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "not removed")
+        return {"ok": True}
+
+    @app.post("/app/data/unlock", include_in_schema=False)
+    async def app_unlock(request: Request):
+        """Release a lock an agent holds (a lead, an admin, or the owner of the agent that holds it)."""
+        app_need(request, mutate=True)
+        resource = str((await request.json()).get("resource") or "")
+        status, got = await api(request, "DELETE", "/api/locks", params={"resource": resource})
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "not released")
+        return {"ok": True}
+
+    @app.get("/app/data/account", include_in_schema=False)
+    async def app_account(request: Request):
+        """What is this person's: their tokens (never the secret, which is shown once when made) and laptops;
+        and who is here, with the invites when the person is an admin."""
+        me = app_need(request)
+        person = me["kind"] == "human"
+        machines = (await api(request, "GET", "/api/machines"))[1] if person else []
+        status, people = await api(request, "GET", "/api/people")
+        invites = (await api(request, "GET", "/api/invites"))[1] if me.get("admin") else None
+        return {
+            "me": {"name": me["name"], "access": me.get("access") or "", "admin": bool(me.get("admin"))},
+            "url": public_url(request), "access": list(ACCESS),
+            "tokens": [{"id": t["id"], "name": t.get("name") or "", "made": t["created_at"], "used": t.get("last_used")}
+                       for t in (store.list_person_tokens(me["name"]) if person else [])],
+            "laptops": [{"name": m["name"], "online": bool(m["online"]), "seen": m.get("last_seen")}
+                        for m in machines if isinstance(m, dict) and m.get("owner") == me["name"]],
+            "people": [{"name": x["name"], "access": x.get("access") or "", "emails": x.get("emails") or [],
+                        "agents": len(x.get("agents") or []), "laptops": x.get("laptops") or [],
+                        "operator": bool(x.get("operator")), "gone": bool(x.get("disabled"))}
+                       for x in (people if status < 400 and isinstance(people, list) else [])],
+            "invites": None if not isinstance(invites, dict) else {
+                "google": bool(invites.get("google")),
+                "list": [{"id": i["id"], "email": i["email"], "access": i["access"], "by": i.get("invited_by") or "",
+                          "at": i["created_at"], "as": i.get("accepted_by") or "",
+                          "open": not i.get("accepted_at") or i["email"].startswith("@")}
+                         for i in invites.get("invites") or []]}}
+
+    @app.post("/app/data/account/{what}", include_in_schema=False)
+    async def app_account_do(request: Request, what: str):
+        """One change to what is this person's or to who is here: token (a new one, shown this once),
+        token-revoke, laptop (its token, shown this once), laptop-remove, invite, invite-remove, access, remove.
+        The hub's API decides who may do which."""
+        app_need(request, mutate=True)
+        body = await request.json()
+        name = str(body.get("name") or "").strip()
+        calls = {
+            "token": ("POST", "/api/me/tokens", {"name": name}),
+            "token-revoke": ("DELETE", f"/api/me/tokens/{int(body.get('id') or 0)}", None),
+            "laptop": ("POST", "/api/machines", {"name": name}),
+            "laptop-remove": ("DELETE", f"/api/machines/{quote(name, safe='')}", None),
+            "invite": ("POST", "/api/invites", {"email": str(body.get("email") or "").strip(),
+                                                "access": str(body.get("access") or "developer"), "name": name}),
+            "invite-remove": ("DELETE", f"/api/invites/{int(body.get('id') or 0)}", None),
+            "access": ("PUT", f"/api/people/{quote(name, safe='')}", {"access": str(body.get("access") or "")}),
+            "remove": ("DELETE", f"/api/people/{quote(name, safe='')}", None),
+        }
+        if what not in calls:
+            raise HTTPException(404, "unknown change")
+        if what in ("laptop", "laptop-remove", "access", "remove") and not name:
+            raise HTTPException(422, "it needs a name")
+        method, path, payload = calls[what]
+        status, got = await (api(request, method, path, json=payload) if payload is not None
+                             else api(request, method, path))
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "that did not happen")
+        made = got if isinstance(got, dict) else {}
+        # the one time a secret is shown: to the person who just made it, on their own screen
+        return {"ok": True, "token": made.get("token") if what in ("token", "laptop") else None,
+                "name": made.get("name") or name, "email": made.get("email")}
+
     @app.get("/app/data/chat", include_in_schema=False)
     async def app_chat(request: Request, room: str, after: int = 0):
         """A room's conversation: the last 200 messages, or those after one the page already has."""
@@ -1103,9 +1332,61 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             raise HTTPException(status, err(status, got) or "not found")
         a = store.require_artifact(aid)
         text = got.get("text") if isinstance(got, dict) else str(got)
+        from .docview import is_markdown
+        shown = store.get_version(aid, version)
         return {"id": aid, "name": a["name"], "kind": a["kind"], "text": (text or "")[:400000],
+                "version": shown["version"] if shown else None,
+                "can_edit": bool(shown and is_markdown(shown["filename"]) and a["kind"] != "skill"),
                 "versions": [{"version": v["version"], "status": v["status"], "by": v["author"],
-                              "at": v["created_at"]} for v in a.get("versions") or []]}
+                              "at": v["created_at"], "summary": (v.get("summary") or "")[:200]}
+                             for v in a.get("versions") or []]}
+
+    @app.post("/app/data/doc/{aid}/edit", include_in_schema=False)
+    async def app_edit_doc(request: Request, aid: int):
+        """A person's own version of a document: what they typed, kept as its next version (it counts at once
+        for a lead or an admin, and waits for one otherwise, as in the classic view)."""
+        me = app_need(request, mutate=True)
+        body = await request.json()
+        store.require_artifact(aid)
+        text = str(body.get("text") or "").replace("\r\n", "\n")
+        if not text.strip():
+            raise HTTPException(422, "an empty document is not saved")
+        status, got = await api(request, "POST", f"/api/artifacts/{aid}/versions", json={
+            "text": text, "filename": store.get_version(aid)["filename"],
+            "summary": str(body.get("summary") or "").strip()[:200] or f"edited by {me['name']}"})
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "not saved")
+        return {"version": got.get("version"), "waits": not me.get("decides")}
+
+    def cut_diff(diff: str, most: int = 300000) -> dict:
+        """A diff for the page: whole when it is of a size a page can show, else its start, saying so."""
+        return {"diff": diff[:most], "cut": len(diff) > most}
+
+    @app.get("/app/data/doc/{aid}/diff", include_in_schema=False)
+    async def app_doc_diff(request: Request, aid: int, version: int | None = None, against: int | None = None):
+        """What a version of a document changed, against the one before it or the one named."""
+        app_need(request)
+        params = {k: v for k, v in {"version": version, "against": against}.items() if v}
+        status, d = await api(request, "GET", f"/api/artifacts/{aid}/diff", params=params)
+        if status >= 400:
+            raise HTTPException(status, err(status, d) or "no change to show")
+        return {"title": f"Version {d['from']} to version {d['to']}", **cut_diff(d["diff"] or "")}
+
+    @app.get("/app/data/task/{tid}/diff", include_in_schema=False)
+    async def app_task_diff(request: Request, tid: int):
+        """A task's change: its pull request's, its branch's, or what its agent has changed so far. With the
+        sandbox runs that go with it."""
+        app_need(request)
+        status, d = await api(request, "GET", f"/api/tasks/{tid}/diff", params={"source": "auto"})
+        if status >= 400:
+            raise HTTPException(status, err(status, d) or "no change to show")
+        runs = [{"who": who, "status": run["status"], "by": run["agent"], "at": run["created_at"],
+                 "command": run["command"] or "start only", "output": (run["output"] or "")[-3000:]}
+                for who, run in (("Sandbox run", d.get("sandbox")), ("Reviewer's own run", d.get("sandbox_review")))
+                if run]
+        return {"title": f"Task #{tid}", "source": d.get("source") or "", "branch": d.get("branch") or "",
+                "base": d.get("base") or "", "pr": d.get("pr"), "note": d.get("note") or "", "runs": runs,
+                **cut_diff(d.get("diff") or "")}
 
     @app.post("/app/data/decide/{aid}", include_in_schema=False)
     async def app_decide(request: Request, aid: int):

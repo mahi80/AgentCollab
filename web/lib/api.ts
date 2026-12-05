@@ -80,8 +80,8 @@ export type DocBrief = {
   by: string; at: number | null; summary: string; proposed: number;
 };
 export type Doc = {
-  id: number; name: string; kind: string; text: string;
-  versions: { version: number; status: string; by: string; at: number }[];
+  id: number; name: string; kind: string; text: string; version: number | null; can_edit: boolean;
+  versions: { version: number; status: string; by: string; at: number; summary: string }[];
 };
 const mine = { "Content-Type": "application/json", "X-AgentCollab": "app" };
 export const chat = (room: string, after = 0) =>
@@ -155,3 +155,54 @@ export const newTask = (t: { room: string; title: string; detail: string; assign
   change("/app/data/task", t) as Promise<{ id: number | null }>;
 export const act = (id: number, body: { action: "pause" | "resume" | "reopen" | "pr" | "assign" | "move"; reason?: string; agent?: string; to?: string }) =>
   change(`/app/data/task/${id}/act`, body) as Promise<{ ok: boolean }>;
+
+/* ---- how a project is run ---- */
+export type Member = { name: string; roles: string[]; runtime: string; machine: string; state: string; error: string; managed: boolean;
+  on: { id: number; title: string }[]; wanted: string; can_run: boolean };
+export type Settings = {
+  room: string; project: string; repo: string; can: boolean;
+  rules: { merge_by: string; safe_by: string; run_by: string; routine_by: string };
+  limit: number; supervise: boolean; running: number; attention: string[]; members: Member[]; laptops: string[];
+  stage: { name: string | null; title: string; next: string | null; blockers: string[] };
+};
+export const settings = (room: string) => ask<Settings>(`/app/data/settings?room=${encodeURIComponent(room)}`);
+export const setProject = (room: string, part: Record<string, string | number | boolean>) =>
+  change("/app/data/settings", { room, ...part }) as Promise<{ ok: boolean }>;
+export const runAgent = (name: string, action: "start" | "stop", on = "") =>
+  change(`/app/data/agent/${encodeURIComponent(name)}/${action}`, { on }) as Promise<{ ok: boolean; machine: string }>;
+export const advance = (room: string) => change("/app/data/stage/advance", { room }) as Promise<{ ok: boolean }>;
+
+/* ---- changes: a document's versions, a task's work ---- */
+export type Change = { title: string; diff: string; cut: boolean; source?: string; branch?: string; base?: string; pr?: number | null; note?: string;
+  runs?: { who: string; status: string; by: string; at: number; command: string; output: string }[] };
+export const docDiff = (id: number, version?: number) => ask<Change>(`/app/data/doc/${id}/diff${version ? `?version=${version}` : ""}`);
+export const taskDiff = (id: number) => ask<Change>(`/app/data/task/${id}/diff`);
+export const editDoc = (id: number, text: string, summary: string) =>
+  change(`/app/data/doc/${id}/edit`, { text, summary }) as Promise<{ version: number; waits: boolean }>;
+
+/* ---- what has happened: requests and answers, rules, laptops, locks, the record ---- */
+export type Activity = {
+  room: string;
+  asked: { id: number; kind: string; word: string; what: string; who: string; status: string; at: number; by: string; reason: string; waits_for: string }[];
+  rules: { id: number; behavior: string; tool: string; pattern: string; agent: string; room: string; by: string; at: number; can: boolean }[];
+  laptops: { name: string; owner: string; online: boolean; seen: number | null; accept: number; accept_in: string[]; repos: Record<string, string>;
+    workers: { agent: string; project: string; state: string; restarts: number; error: string }[] }[];
+  sessions: { agent: string; project: string; client: string; host: string; seen: number; cwd: string }[];
+  locks: { resource: string; holder: string; can: boolean }[];
+  record: { who: string; what: string; of: string; at: number }[];
+};
+export const activity = (room: string) => ask<Activity>(`/app/data/activity?room=${encodeURIComponent(room)}`);
+export const removeRule = (id: number) => change(`/app/data/rule/${id}/remove`, {}) as Promise<{ ok: boolean }>;
+export const unlock = (resource: string) => change("/app/data/unlock", { resource }) as Promise<{ ok: boolean }>;
+
+/* ---- what is this person's, and who is here ---- */
+export type Account = {
+  me: { name: string; access: string; admin: boolean }; url: string; access: string[];
+  tokens: { id: number; name: string; made: number; used: number | null }[];
+  laptops: { name: string; online: boolean; seen: number | null }[];
+  people: { name: string; access: string; emails: string[]; agents: number; laptops: string[]; operator: boolean; gone: boolean }[];
+  invites: null | { google: boolean; list: { id: number; email: string; access: string; by: string; at: number; as: string; open: boolean }[] };
+};
+export const account = () => ask<Account>("/app/data/account");
+export const accountDo = (what: string, body: Record<string, string | number>) =>
+  change(`/app/data/account/${what}`, body) as Promise<{ ok: boolean; token: string | null; name: string; email: string | null }>;

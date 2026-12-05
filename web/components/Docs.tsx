@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "@/lib/api";
 import { ago, type Doc, type DocBrief } from "@/lib/api";
 import { parse } from "@/components/Markdown";
 import AddDoc from "@/components/AddDoc";
+import Changes from "@/components/Changes";
 
 type Props = { room: string; tick: number; picked: number | null; onPick: (id: number) => void };
 
@@ -20,6 +21,11 @@ export default function Docs({ room, tick, picked, onPick }: Props) {
   const page = useRef<HTMLElement>(null);
   const [adding, setAdding] = useState(false);
   const [again, setAgain] = useState(0);
+  const [draft, setDraft] = useState<string | null>(null);     // the text being edited, when it is
+  const [summary, setSummary] = useState("");
+  const [look, setLook] = useState(false);                     // the draft as it will read
+  const [saving, setSaving] = useState(false);
+  const [diffOf, setDiffOf] = useState<number | null>(null);
 
   const open = picked ?? list?.[0]?.id ?? null;
   const brief = list?.find((d) => d.id === open) || null;
@@ -29,7 +35,7 @@ export default function Docs({ room, tick, picked, onPick }: Props) {
     api.docs(room).then((d) => { setList(d.docs); setNote(""); }).catch((e) => setNote(e.message));
   }, [room, tick, again]);
 
-  useEffect(() => { setVersion(undefined); setContents(false); }, [open]);
+  useEffect(() => { setVersion(undefined); setContents(false); setDraft(null); setLook(false); }, [open]);
 
   useEffect(() => {                                    // a new current version is read as soon as there is one
     if (open == null) return;
@@ -40,9 +46,19 @@ export default function Docs({ room, tick, picked, onPick }: Props) {
       .catch((e) => { if (!off) setNote(e.message); })
       .finally(() => { if (!off) setBusy(false); });
     return () => { off = true; };
-  }, [open, version, current]);
+  }, [open, version, current, again]);
 
-  const made = useMemo(() => (doc ? parse(doc.text, room) : null), [doc, room]);
+  const made = useMemo(() => (doc ? parse(draft !== null && look ? draft : doc.text, room) : null), [doc, room, draft, look]);
+  const loadDiff = useCallback(() => api.docDiff(open!, diffOf || undefined), [open, diffOf]);
+
+  async function save() {
+    if (open == null || draft === null) return;
+    setSaving(true); setNote("");
+    try {
+      const got = await api.editDoc(open, draft, summary);
+      setDraft(null); setSummary(""); setLook(false); setVersion(got.waits ? got.version : undefined); setAgain((n) => n + 1);
+    } catch (e) { setNote((e as Error).message); } finally { setSaving(false); }
+  }
   const heads = useMemo(() => (made ? made.headings.filter((h) => h.level <= 3) : []), [made]);
 
   useEffect(() => {
@@ -105,7 +121,8 @@ export default function Docs({ room, tick, picked, onPick }: Props) {
                     </select>
                   </label>
                 )}
-                <a className="edit" href={`/?room=${encodeURIComponent(room)}&tab=docs`}>Edit or review</a>
+                {shown.versions.length > 1 && draft === null && <button className="edit" onClick={() => setDiffOf(version ?? shown.version ?? 0)}>What changed</button>}
+                {shown.can_edit && draft === null && <button className="edit" onClick={() => { setDraft(shown.text); setLook(false); }}>Edit</button>}
               </div>
               {reading && reading.status !== "current" && (
                 <p className="older">You are reading version {reading.version} ({reading.status}).{" "}
@@ -123,10 +140,29 @@ export default function Docs({ room, tick, picked, onPick }: Props) {
                 ))}</ol>
               </nav>
             )}
-            <div className="body">{made.body}</div>
+            {draft !== null && (
+              <div className="editor">
+                <div className="edbar">
+                  <div className="seg" role="radiogroup" aria-label="Write or read the draft">
+                    <button type="button" role="radio" aria-checked={!look} className={!look ? "on" : ""} onClick={() => setLook(false)}>Write</button>
+                    <button type="button" role="radio" aria-checked={look} className={look ? "on" : ""} onClick={() => setLook(true)}>Read it</button>
+                  </div>
+                  <label className="sr" htmlFor="edsum">What you changed, in a line</label>
+                  <input id="edsum" value={summary} onChange={(e) => setSummary(e.target.value)} placeholder="What you changed, in a line" disabled={saving} />
+                  <button className="plain" onClick={() => { setDraft(null); setLook(false); }} disabled={saving}>Discard</button>
+                  <button className="go" onClick={() => void save()} disabled={saving || !draft.trim() || draft === shown.text}>{saving ? "Saving…" : "Save as a new version"}</button>
+                </div>
+                {!look && (<>
+                  <label className="sr" htmlFor="edtext">The document's text, in Markdown</label>
+                  <textarea id="edtext" value={draft} onChange={(e) => setDraft(e.target.value)} spellCheck disabled={saving} />
+                </>)}
+              </div>
+            )}
+            {(draft === null || look) && <div className="body">{made.body}</div>}
           </div>
         )}
       </article>
+      {diffOf !== null && open != null && <Changes title={`${shown?.name || "Document"}: what changed`} load={loadDiff} onClose={() => setDiffOf(null)} />}
       {adding && <AddDoc room={room} onClose={() => setAdding(false)} onAdded={(id) => { setAdding(false); setAgain((n) => n + 1); if (id) onPick(id); }} />}
     </section>
   );
