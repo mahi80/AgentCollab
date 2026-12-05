@@ -101,3 +101,46 @@ export function ago(at: number, now = Date.now() / 1000): string {
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
   return `${Math.floor(s / 86400)} d ago`;
 }
+
+/* ---- creating: a project, its documents, what it should build ---- */
+export type Options = {
+  teams: { key: string; title: string; about: string; agents: number }[];
+  laptops: string[]; kinds: string[]; upload_mb: number; decides: boolean;
+};
+export type Picked = { file: File; name: string; kind: string };
+const change = (path: string, body: unknown) =>
+  ask<never>(path, { method: "POST", headers: { "Content-Type": "application/json", "X-AgentCollab": "app" }, body: JSON.stringify(body) });
+
+export const options = () => ask<Options>("/app/data/options");
+export const newProject = (p: { name: string; repo: string; team: string; laptop: string; max_agents: number; ci: boolean }) =>
+  change("/app/data/project", p) as Promise<{ room: string; done: string[]; notes: string[] }>;
+export const start = (room: string, text: string, artifacts: number[]) =>
+  change("/app/data/start", { room, text, artifacts }) as Promise<{ ok: boolean }>;
+
+function base64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",", 2)[1] || "");
+    r.onerror = () => reject(new Error(`${file.name} could not be read`));
+    r.readAsDataURL(file);
+  });
+}
+export async function addDoc(room: string, p: Picked) {
+  const content_b64 = await base64(p.file);
+  return change("/app/data/docs", { room, name: p.name, kind: p.kind, filename: p.file.name, content_b64 }) as Promise<{ id: number; name: string; waits: boolean }>;
+}
+
+export const KIND_WORD: Record<string, string> = {
+  brd: "BRD", email: "Email", notes: "Notes", spec: "Spec", review: "Review", slides: "Slides", doc: "Other document",
+};
+/** What a file probably is, from its name: the person can change it. */
+export function guess(filename: string): string {
+  const n = filename.toLowerCase();
+  if (/\.(eml|msg)$/.test(n) || /e-?mail/.test(n)) return "email";
+  if (/brd|requirement/.test(n)) return "brd";
+  if (/\.(pptx?|key)$/.test(n) || /deck|slides/.test(n)) return "slides";
+  if (/spec/.test(n)) return "spec";
+  if (/review/.test(n)) return "review";
+  if (/notes?|minutes|\bmom\b/.test(n)) return "notes";
+  return "doc";
+}

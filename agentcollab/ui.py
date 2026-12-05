@@ -852,6 +852,102 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             raise HTTPException(status, err(status, got) or "not sent")
         return {"id": got.get("id") if isinstance(got, dict) else None}
 
+    DOC_KINDS = ("brd", "email", "notes", "spec", "review", "slides", "doc")
+
+    @app.get("/app/data/options", include_in_schema=False)
+    async def app_options(request: Request):
+        """What the forms of the new view offer: the ready-made teams, this person's laptops that report now,
+        the kinds of document, how large a file may be, and whether what this person adds counts at once."""
+        me = app_need(request)
+        from .roles import library
+        return {"teams": [{"key": t["key"], "title": t["title"], "about": t["about"], "agents": len(t["members"])}
+                          for t in library()["teams"]],
+                "laptops": [m["name"] for m in my_laptops(me)], "kinds": list(DOC_KINDS),
+                "upload_mb": int(os.environ.get("AGENTCOLLAB_MAX_UPLOAD_MB", "25")), "decides": bool(me.get("decides"))}
+
+    @app.post("/app/data/project", include_in_schema=False)
+    async def app_new_project(request: Request):
+        """A project: its repository and room, then who builds it (the hub's own agents up to a number, or a
+        ready-made team started on a laptop). What it should build is asked for after its documents are in
+        (/app/data/start), so the plan is written with them. `done` and `notes` say what happened and what did
+        not: a project that was created is never reported as a failure because a later step was."""
+        me = app_need(request, mutate=True)
+        body = await request.json()
+        name, repo = str(body.get("name") or "").strip(), str(body.get("repo") or "").strip()
+        team, laptop = str(body.get("team") or ""), str(body.get("laptop") or "")
+        if not re.fullmatch(r"[A-Za-z0-9_.\-]+", name):
+            raise HTTPException(422, "a project's name is letters, digits, dots, dashes and underscores, "
+                                     "with no spaces")
+        if not re.fullmatch(r"[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+", repo):
+            raise HTTPException(422, "the repository is written owner/name, as in mahi80/shop")
+        if team and laptop not in [m["name"] for m in my_laptops(me)]:
+            raise HTTPException(422, "a team is started on one of your laptops, and none of that name is "
+                                     "reporting now: let the hub run the agents, or add the team later")
+        status, got = await api(request, "POST", "/api/workspaces", json={
+            "name": name, "repo": repo, "ci_required": bool(body.get("ci", True))})
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "the project was not created")
+        done, notes = [f"Project {name} created for {repo}"], []
+        if team:
+            status, got = await api(request, "POST", "/api/library/team", json={
+                "team": team, "workspace": name, "prefix": f"{name}-"})
+            if status >= 400:
+                notes.append(f"Its team was not created: {err(status, got)}")
+            else:
+                await started(request, got["agents"], name, laptop)
+                done.append(f"{len(got['agents'])} agents started on {laptop}")
+        try:
+            most = max(0, min(16, int(body.get("max_agents") or 0)))
+        except (TypeError, ValueError):
+            most = 0
+        if most:
+            status, got = await api(request, "PUT", f"/api/workspaces/{quote(name, safe='')}/staffing",
+                                    json={"max_agents": most})
+            if status >= 400:
+                notes.append(f"The hub was not let to run its agents: {err(status, got)}")
+            else:
+                done.append(f"The hub runs up to {most} agents at once")
+        return {"room": name, "done": done, "notes": notes}
+
+    @app.post("/app/data/docs", include_in_schema=False)
+    async def app_add_doc(request: Request):
+        """A document for the project (a BRD, an email, notes…), as the classic Docs tab adds one."""
+        me = app_need(request, mutate=True)
+        body = await request.json()
+        room, name = str(body.get("room") or ""), str(body.get("name") or "").strip()
+        kind = str(body.get("kind") or "doc")
+        ws = room_ws(room)
+        if not ws:
+            raise HTTPException(404, "no such project")
+        if not name or kind not in DOC_KINDS or not body.get("content_b64"):
+            raise HTTPException(422, "a document needs a name, a kind and a file")
+        status, got = await api(request, "POST", "/api/artifacts", json={
+            "name": name[:200], "kind": kind, "workspace": ws, "filename": str(body.get("filename") or name)[:200],
+            "content_b64": str(body["content_b64"]), "summary": str(body.get("summary") or "")[:500]})
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "not added")
+        return {"id": got["id"], "name": got["name"], "waits": not me.get("decides")}
+
+    @app.post("/app/data/start", include_in_schema=False)
+    async def app_start(request: Request):
+        """What the project should build, with the documents to read first: an agent that can plan drafts the
+        design and the tasks, and nothing starts until a person approves them."""
+        app_need(request, mutate=True)
+        body = await request.json()
+        room, text = str(body.get("room") or ""), str(body.get("text") or "").strip()
+        ws = room_ws(room)
+        if not ws:
+            raise HTTPException(404, "no such project")
+        if not text:
+            raise HTTPException(422, "say what it should build")
+        ids = [int(i) for i in (body.get("artifacts") or []) if isinstance(i, int)]
+        status, got = await api(request, "POST", "/api/requirements", json={
+            "room": room, "title": text.splitlines()[0][:80], "detail": text[:20000], "workspace": ws,
+            "artifacts": ids})
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "not asked")
+        return {"ok": True}
+
     @app.get("/app/data/docs", include_in_schema=False)
     async def app_docs(request: Request, room: str):
         """The project's documents, the design first: what each is, its current version and who wrote it."""

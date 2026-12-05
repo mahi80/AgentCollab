@@ -111,3 +111,50 @@ def test_diagrams_have_a_look_of_their_own_in_the_new_view():
     assert 'securityLevel: "strict"' in frame and "htmlLabels: false" in frame          # the same for both looks
     built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
     assert 'look:"clear"' in built and "Full screen" in built and "On this page" in built
+
+
+def test_a_project_is_created_with_its_documents_and_what_to_build(hub, admin):
+    """New project in the new view: the project and who builds it, then its documents, then what to build with
+    those documents named, so the plan is written with them in front of the architect."""
+    import base64
+    c, app = signed_in(hub), {"X-AgentCollab": "app"}
+    opt = c.get("/app/data/options").json()
+    assert opt["teams"] and "brd" in opt["kinds"] and "skill" not in opt["kinds"] and opt["upload_mb"] > 0
+    assert opt["laptops"] == [] and opt["decides"] is True
+
+    new = {"name": "loans", "repo": "mahi80/loans", "max_agents": 3, "ci": True}
+    assert c.post("/app/data/project", json=new).status_code == 403                    # not from the app
+    assert c.post("/app/data/project", json={**new, "name": "two words"}, headers=app).status_code == 422
+    assert c.post("/app/data/project", json={**new, "repo": "loans"}, headers=app).status_code == 422
+    nowhere = c.post("/app/data/project", json={**new, "team": opt["teams"][0]["key"], "laptop": "ghost"}, headers=app)
+    assert nowhere.status_code == 422 and "laptop" in nowhere.json()["detail"]
+    assert "loans" not in [w["name"] for w in admin.workspaces()]                      # nothing was half made
+
+    made = c.post("/app/data/project", json=new, headers=app).json()
+    assert made["room"] == "loans" and made["notes"] == [] and "up to 3 agents" in " ".join(made["done"])
+    ws = next(w for w in admin.workspaces() if w["name"] == "loans")
+    assert ws["repo"] == "mahi80/loans"
+    again = c.post("/app/data/project", json=new, headers=app)
+    assert again.status_code >= 400 and again.json()["detail"]                         # said in words, not a crash
+
+    brd = base64.b64encode(b"# BRD\n\nR1. An applicant uploads a salary slip.\n").decode()
+    doc = {"room": "loans", "name": "Loans BRD", "kind": "brd", "filename": "brd.md", "content_b64": brd}
+    assert c.post("/app/data/docs", json=doc).status_code == 403
+    assert c.post("/app/data/docs", json={**doc, "room": "nowhere"}, headers=app).status_code == 404
+    assert c.post("/app/data/docs", json={**doc, "kind": "skill"}, headers=app).status_code == 422
+    assert c.post("/app/data/docs", json={**doc, "content_b64": ""}, headers=app).status_code == 422
+    added = c.post("/app/data/docs", json=doc, headers=app).json()
+    assert added["name"] == "Loans BRD" and added["waits"] is False
+    listed = c.get("/app/data/docs", params={"room": "loans"}).json()["docs"]
+    assert [d["name"] for d in listed] == ["Loans BRD"] and listed[0]["kind"] == "brd"
+    assert "salary slip" in c.get(f"/app/data/doc/{added['id']}").json()["text"]
+
+    assert c.post("/app/data/start", json={"room": "loans", "text": ""}, headers=app).status_code == 422
+    assert c.post("/app/data/start", json={"room": "nowhere", "text": "x"}, headers=app).status_code == 404
+    asked = c.post("/app/data/start", json={"room": "loans", "text": "Loan intake\nwith scoring",
+                                             "artifacts": [added["id"]]}, headers=app)
+    assert asked.status_code == 200 and asked.json() == {"ok": True}
+    plans = [t for t in admin.tasks("loans") if t["kind"] == "plan"]
+    assert len(plans) == 1 and "Loan intake" in plans[0]["title"]
+    built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
+    assert "New project" in built and "Add document" in built and "/app/data/start" in built

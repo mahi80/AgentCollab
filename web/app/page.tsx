@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Chat from "@/components/Chat";
 import Docs from "@/components/Docs";
+import NewProject from "@/components/NewProject";
 import Drawer from "@/components/Drawer";
 import Needs from "@/components/Needs";
 import TrackMap from "@/components/TrackMap";
@@ -40,6 +41,7 @@ export default function Page() {
   const [view, setView] = useState<TaskView | null>(null);
   const [lit, setLit] = useState<State | null>(null);
   const [panel, setPanel] = useState(false);
+  const [making, setMaking] = useState(false);
   const [trouble, setTrouble] = useState("");
   const live = useRef(where);
   live.current = where;
@@ -98,10 +100,13 @@ export default function Page() {
   if (!where.room) {
     return (
       <main className="home">
-        <h1>Your projects</h1>
+        <div className="hometop">
+          <h1>Your projects</h1>
+          <button className="go" onClick={() => setMaking(true)}>New project</button>
+        </div>
         <p className="lede">Each line is a project. Open one to see where every task is and what waits for you.</p>
         {trouble && <p className="trouble" role="alert">{trouble}</p>}
-        {homeData.projects.length === 0 && <p className="quiet">No project yet. Create one in the <a href="/">classic view</a>.</p>}
+        {homeData.projects.length === 0 && <p className="quiet">No project yet. <button className="textlink" onClick={() => setMaking(true)}>Create the first one</button></p>}
         <ul className="projects">{homeData.projects.map((p) => (
           <li key={p.room}>
             <button onClick={() => go({ room: p.room, task: null, tab: "map", doc: null })}>
@@ -114,6 +119,7 @@ export default function Page() {
             </button>
           </li>
         ))}</ul>
+        {making && <NewProject onClose={() => setMaking(false)} onOpen={(room) => { setMaking(false); go({ room, task: null, tab: "map", doc: null }); }} />}
         <p className="foot">Signed in as {homeData.me.name}. Hub {homeData.version}. <a href="/">Classic view</a></p>
       </main>
     );

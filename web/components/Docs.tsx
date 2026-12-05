@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as api from "@/lib/api";
 import { ago, type Doc, type DocBrief } from "@/lib/api";
 import { parse } from "@/components/Markdown";
+import AddDoc from "@/components/AddDoc";
 
 type Props = { room: string; tick: number; picked: number | null; onPick: (id: number) => void };
 
@@ -17,6 +18,8 @@ export default function Docs({ room, tick, picked, onPick }: Props) {
   const [at, setAt] = useState("");                    // the heading being read
   const [contents, setContents] = useState(false);     // the list of headings, on a narrow screen
   const page = useRef<HTMLElement>(null);
+  const [adding, setAdding] = useState(false);
+  const [again, setAgain] = useState(0);
 
   const open = picked ?? list?.[0]?.id ?? null;
   const brief = list?.find((d) => d.id === open) || null;
@@ -24,7 +27,7 @@ export default function Docs({ room, tick, picked, onPick }: Props) {
 
   useEffect(() => {
     api.docs(room).then((d) => { setList(d.docs); setNote(""); }).catch((e) => setNote(e.message));
-  }, [room, tick]);
+  }, [room, tick, again]);
 
   useEffect(() => { setVersion(undefined); setContents(false); }, [open]);
 
@@ -67,8 +70,9 @@ export default function Docs({ room, tick, picked, onPick }: Props) {
   return (
     <section className="docs" aria-label={`Documents of ${room}`}>
       <nav className="doclist" aria-label="Documents">
+        <button className="adddoc" onClick={() => setAdding(true)}>Add document</button>
         {list === null && !note && <p className="quiet">Fetching the documents…</p>}
-        {list && list.length === 0 && <p className="quiet">No documents yet. The architect writes the design with the first plan; you can add a brief in the classic view.</p>}
+        {list && list.length === 0 && <p className="quiet">No documents yet. Add the BRD, emails or notes; the architect writes the design with the first plan.</p>}
         {list && list.map((d) => (
           <button key={d.id} className={open === d.id ? "on" : ""} aria-current={open === d.id ? "page" : undefined} onClick={() => onPick(d.id)}>
             <span className="dname">{d.name}</span>
@@ -123,6 +127,7 @@ export default function Docs({ room, tick, picked, onPick }: Props) {
           </div>
         )}
       </article>
+      {adding && <AddDoc room={room} onClose={() => setAdding(false)} onAdded={(id) => { setAdding(false); setAgain((n) => n + 1); if (id) onPick(id); }} />}
     </section>
   );
 }
