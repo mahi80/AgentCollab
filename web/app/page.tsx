@@ -10,15 +10,16 @@ import * as api from "@/lib/api";
 import { STATES, type Home, type Project, type State, type TaskView } from "@/lib/api";
 
 type Tab = "map" | "chat" | "docs";
-type Where = { room: string; task: number | null; tab: Tab };
+type Where = { room: string; task: number | null; tab: Tab; doc: number | null };
 const TABS: { key: Tab; word: string }[] = [{ key: "map", word: "Map" }, { key: "chat", word: "Chat" }, { key: "docs", word: "Documents" }];
 
 function read(): Where {
   const q = new URLSearchParams(window.location.search);
   const n = Number(q.get("task"));
   const tab = q.get("tab");
+  const d = Number(q.get("doc"));
   return { room: q.get("room") || "", task: Number.isInteger(n) && n > 0 ? n : null,
-    tab: tab === "chat" || tab === "docs" ? tab : "map" };
+    tab: tab === "chat" || tab === "docs" ? tab : "map", doc: Number.isInteger(d) && d > 0 ? d : null };
 }
 
 function Bar({ count, total }: { count: Partial<Record<State, number>>; total: number }) {
@@ -31,7 +32,7 @@ function Bar({ count, total }: { count: Partial<Record<State, number>>; total: n
 }
 
 export default function Page() {
-  const [where, setWhere] = useState<Where>({ room: "", task: null, tab: "map" });
+  const [where, setWhere] = useState<Where>({ room: "", task: null, tab: "map", doc: null });
   const [tick, setTick] = useState(0);
   const [ready, setReady] = useState(false);
   const [homeData, setHome] = useState<Home | null>(null);
@@ -49,6 +50,7 @@ export default function Page() {
     if (now.room) q.set("room", now.room);
     if (now.task) q.set("task", String(now.task));
     if (now.tab !== "map") q.set("tab", now.tab);
+    if (now.tab === "docs" && now.doc) q.set("doc", String(now.doc));
     window.history.pushState(null, "", `${window.location.pathname}${q.toString() ? `?${q}` : ""}`);
     setWhere(now);
   }, []);
@@ -102,7 +104,7 @@ export default function Page() {
         {homeData.projects.length === 0 && <p className="quiet">No project yet. Create one in the <a href="/">classic view</a>.</p>}
         <ul className="projects">{homeData.projects.map((p) => (
           <li key={p.room}>
-            <button onClick={() => go({ room: p.room, task: null, tab: "map" })}>
+            <button onClick={() => go({ room: p.room, task: null, tab: "map", doc: null })}>
               <span className="pname">{p.room}</span>
               <span className="prepo">{p.repo || "no repository"}{p.stage ? `, ${p.stage} stage` : ""}</span>
               <Bar count={p.count} total={p.total} />
@@ -121,7 +123,7 @@ export default function Page() {
   return (
     <main className={`project ${where.task ? "with-drawer" : ""}`}>
       <header className="top">
-        <button className="backhome" onClick={() => go({ room: "", task: null, tab: "map" })} aria-label="All projects">Projects</button>
+        <button className="backhome" onClick={() => go({ room: "", task: null, tab: "map", doc: null })} aria-label="All projects">Projects</button>
         <h1>{where.room}</h1>
         <nav className="views" aria-label="Views of this project">
           {TABS.map((v) => <button key={v.key} className={where.tab === v.key ? "on" : ""} aria-current={where.tab === v.key ? "page" : undefined}
@@ -140,7 +142,7 @@ export default function Page() {
       </header>
       {trouble && <p className="trouble" role="alert">{trouble}</p>}
       {where.tab === "chat" && <Chat room={where.room} tick={tick} />}
-      {where.tab === "docs" && <Docs room={where.room} tick={tick} />}
+      {where.tab === "docs" && <Docs room={where.room} tick={tick} picked={where.doc} onPick={(id) => go({ doc: id })} />}
       {where.tab === "map" && !proj && !trouble && <p className="quiet pad">Drawing the map…</p>}
       {where.tab === "map" && proj && proj.flow.nodes.length === 0 && <p className="quiet pad">No tasks yet. Once a plan is approved, each task is a plate here, joined to the one that comes next.</p>}
       {where.tab === "map" && proj && proj.flow.nodes.length > 0 && <TrackMap flow={proj.flow} picked={where.task} lit={lit} onPick={(id) => go({ task: id })} />}

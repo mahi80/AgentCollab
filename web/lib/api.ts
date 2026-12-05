@@ -44,15 +44,23 @@ export type Home = {
 
 export class SignedOut extends Error {}
 
+const WAKING = new Set([502, 503, 504]);
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 async function ask<T>(path: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(path, { credentials: "same-origin", cache: "no-store", ...init });
-  if (r.status === 401) throw new SignedOut("sign in");
-  if (!r.ok) {
-    let why = `${r.status}`;
+  const reading = !init?.method || init.method === "GET";
+  for (let turn = 0; ; turn++) {
+    let r: Response;
+    try { r = await fetch(path, { credentials: "same-origin", cache: "no-store", ...init }); }
+    catch { if (reading && turn < 3) { await pause(1500 * (turn + 1)); continue; } throw new Error("The hub could not be reached. Check your connection."); }
+    if (r.status === 401) throw new SignedOut("sign in");
+    if (r.ok) return r.json() as Promise<T>;
+    // the hub's host answers for it while the hub wakes: asking again is all it takes
+    if (reading && WAKING.has(r.status) && turn < 4) { await pause(2000 * (turn + 1)); continue; }
+    let why = WAKING.has(r.status) ? "The hub is waking up. Try again in a moment." : `The hub answered ${r.status}.`;
     try { const b = await r.json(); why = b.detail || why; } catch { /* the hub's host answered, not the hub */ }
     throw new Error(why);
   }
-  return r.json() as Promise<T>;
 }
 
 export const home = () => ask<Home>("/app/data/home");

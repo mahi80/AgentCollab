@@ -1,113 +1,127 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as api from "@/lib/api";
 import { ago, type Doc, type DocBrief } from "@/lib/api";
-import { draw } from "@/lib/diagram";
+import { parse } from "@/components/Markdown";
 
-function Diagram({ code, room }: { code: string; room: string }) {
-  const [got, setGot] = useState<{ svg?: string; width?: number; height?: number; error?: string } | null>(null);
-  useEffect(() => { let off = false; draw(code).then((d) => { if (!off) setGot(d); }); return () => { off = true; }; }, [code]);
-  if (got?.svg) {
-    return (
-      <figure className="diagram drawn">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img alt={`Diagram: ${code.trim().split("\n")[0].slice(0, 80)}`} width={got.width} height={got.height}
-          src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(got.svg)}`} />
-      </figure>
-    );
-  }
-  return (
-    <figure className="diagram">
-      <figcaption>{got?.error ? `This diagram could not be drawn (${got.error}). Its text:` : "Drawing the diagram…"}
-        {got?.error && <> <a href={`/?room=${encodeURIComponent(room)}&tab=docs`}>Open in the classic view</a></>}</figcaption>
-      <pre>{code}</pre>
-    </figure>
-  );
-}
+type Props = { room: string; tick: number; picked: number | null; onPick: (id: number) => void };
 
-/** A document's text as headings, lists, paragraphs and code. Built as elements, never as markup: what an agent
- *  wrote is shown, not run. A diagram is drawn by the hub's sealed frame and shown as a picture. */
-function Body({ text, room }: { text: string; room: string }) {
-  const out: ReactNode[] = [];
-  const lines = text.split("\n");
-  let list: string[] = [], para: string[] = [];
-  const inline = (s: string, k: number) => s.split(/(`[^`]+`|\*\*[^*]+\*\*)/).map((p, i) =>
-    p.startsWith("`") ? <code key={`${k}-${i}`}>{p.slice(1, -1)}</code>
-      : p.startsWith("**") ? <b key={`${k}-${i}`}>{p.slice(2, -2)}</b> : p);
-  const flush = (k: number) => {
-    if (para.length) { out.push(<p key={`p${k}`}>{inline(para.join(" "), k)}</p>); para = []; }
-    if (list.length) { out.push(<ul key={`u${k}`}>{list.map((x, i) => <li key={i}>{inline(x, k * 1000 + i)}</li>)}</ul>); list = []; }
-  };
-  for (let i = 0; i < lines.length; i++) {
-    const ln = lines[i];
-    const fence = ln.match(/^```(\w*)/);
-    if (fence) {
-      flush(i);
-      const code: string[] = [];
-      for (i++; i < lines.length && !lines[i].startsWith("```"); i++) code.push(lines[i]);
-      out.push(fence[1] === "mermaid" ? <Diagram key={`d${i}`} code={code.join("\n")} room={room} />
-        : <pre key={`c${i}`}>{code.join("\n")}</pre>);
-      continue;
-    }
-    const h = ln.match(/^(#{1,4})\s+(.*)/);
-    if (h) { flush(i); const T = (`h${Math.min(4, h[1].length + 1)}`) as "h2" | "h3" | "h4"; out.push(<T key={`h${i}`}>{h[2]}</T>); continue; }
-    const li = ln.match(/^\s*(?:[-*]|\d+\.)\s+(.*)/);
-    if (li) { if (para.length) flush(i); list.push(li[1]); continue; }
-    if (!ln.trim()) { flush(i); continue; }
-    if (list.length) flush(i);
-    para.push(ln.trim());
-  }
-  flush(lines.length);
-  return <div className="body">{out}</div>;
-}
-
-export default function Docs({ room, tick }: { room: string; tick: number }) {
+/** The project's documents: pick one on the left, read it in the middle, jump by its headings on the right. */
+export default function Docs({ room, tick, picked, onPick }: Props) {
   const [list, setList] = useState<DocBrief[] | null>(null);
-  const [open, setOpen] = useState<number | null>(null);
   const [version, setVersion] = useState<number | undefined>(undefined);
   const [doc, setDoc] = useState<Doc | null>(null);
+  const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  const [at, setAt] = useState("");                    // the heading being read
+  const [contents, setContents] = useState(false);     // the list of headings, on a narrow screen
+  const page = useRef<HTMLElement>(null);
+
+  const open = picked ?? list?.[0]?.id ?? null;
+  const brief = list?.find((d) => d.id === open) || null;
+  const current = brief?.version ?? null;
 
   useEffect(() => {
-    api.docs(room).then((d) => { setList(d.docs); setOpen((o) => o ?? (d.docs[0]?.id ?? null)); }).catch((e) => setNote(e.message));
+    api.docs(room).then((d) => { setList(d.docs); setNote(""); }).catch((e) => setNote(e.message));
   }, [room, tick]);
-  useEffect(() => {
+
+  useEffect(() => { setVersion(undefined); setContents(false); }, [open]);
+
+  useEffect(() => {                                    // a new current version is read as soon as there is one
     if (open == null) return;
-    setDoc(null);
-    api.doc(open, version).then(setDoc).catch((e) => setNote(e.message));
-  }, [open, version]);
+    let off = false;
+    setBusy(true);
+    api.doc(open, version)
+      .then((d) => { if (off) return; setDoc((was) => { if (was?.id !== d.id) page.current?.scrollTo({ top: 0 }); return d; }); setNote(""); })
+      .catch((e) => { if (!off) setNote(e.message); })
+      .finally(() => { if (!off) setBusy(false); });
+    return () => { off = true; };
+  }, [open, version, current]);
+
+  const made = useMemo(() => (doc ? parse(doc.text, room) : null), [doc, room]);
+  const heads = useMemo(() => (made ? made.headings.filter((h) => h.level <= 3) : []), [made]);
+
+  useEffect(() => {
+    const el = page.current;
+    if (!el || heads.length < 2) return;
+    const see = () => {
+      let on = heads[0].id;
+      for (const h of heads) { const n = document.getElementById(h.id); if (n && n.offsetTop - el.scrollTop <= 96) on = h.id; }
+      setAt(on);
+    };
+    see();
+    el.addEventListener("scroll", see, { passive: true });
+    return () => el.removeEventListener("scroll", see);
+  }, [heads]);
+
+  const jump = (id: string) => {
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.getElementById(id)?.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" });
+    setContents(false);
+  };
+
+  const shown = doc && doc.id === open ? doc : null;
+  const reading = shown?.versions.find((v) => v.version === version);
 
   return (
     <section className="docs" aria-label={`Documents of ${room}`}>
       <nav className="doclist" aria-label="Documents">
-        {list === null && <p className="quiet">Fetching the documents…</p>}
+        {list === null && !note && <p className="quiet">Fetching the documents…</p>}
         {list && list.length === 0 && <p className="quiet">No documents yet. The architect writes the design with the first plan; you can add a brief in the classic view.</p>}
         {list && list.map((d) => (
-          <button key={d.id} className={open === d.id ? "on" : ""} aria-current={open === d.id ? "page" : undefined}
-            onClick={() => { setOpen(d.id); setVersion(undefined); }}>
+          <button key={d.id} className={open === d.id ? "on" : ""} aria-current={open === d.id ? "page" : undefined} onClick={() => onPick(d.id)}>
             <span className="dname">{d.name}</span>
-            <span className="dmeta">{d.design ? "design" : d.kind}, version {d.version ?? "none"}{d.at ? `, ${ago(d.at)}` : ""}</span>
-            {d.proposed > 0 && <span className="dnew">{d.proposed} new version{d.proposed === 1 ? "" : "s"} to look at</span>}
+            <span className="dmeta">{d.design ? "Design" : d.kind}{d.at ? `, ${ago(d.at)}` : ""}</span>
+            {d.proposed > 0 && <span className="dnew">{d.proposed} new to review</span>}
           </button>
         ))}
       </nav>
-      <article className="doc">
-        {note && <p className="trouble" role="alert">{note}</p>}
-        {open != null && !doc && !note && <p className="quiet">Opening the document…</p>}
-        {doc && (<>
-          <header>
-            <h2>{doc.name}</h2>
-            {doc.versions.length > 1 && (
-              <label>Version <select value={version ?? ""} onChange={(e) => setVersion(e.target.value ? Number(e.target.value) : undefined)}>
-                <option value="">current</option>
-                {doc.versions.map((v) => <option key={v.version} value={v.version}>{v.version} ({v.status}, {v.by})</option>)}
-              </select></label>
+      <article className={`doc ${busy ? "busy" : ""}`} ref={page} aria-busy={busy}>
+        {note && (
+          <p className="trouble" role="alert">{note}{" "}
+            <button className="again" onClick={() => { setNote(""); setList(null); api.docs(room).then((d) => setList(d.docs)).catch((e) => setNote(e.message)); }}>Try again</button></p>
+        )}
+        {open != null && !shown && !note && <div className="skeleton" role="status" aria-label="Opening the document"><i /><i /><i /><i /></div>}
+        {shown && made && (
+          <div className={`read ${heads.length > 2 ? "with-toc" : ""}`}>
+            <header className="dochead">
+              <h2>{shown.name}</h2>
+              <p className="docmeta">
+                {brief?.design ? "Design document" : "Document"}
+                {brief?.version ? `, version ${version ?? brief.version}` : ""}
+                {brief?.by && !version ? `, by ${brief.by}` : ""}{brief?.at && !version ? `, ${ago(brief.at)}` : ""}
+              </p>
+              <div className="doctools">
+                {shown.versions.length > 1 && (
+                  <label>Version{" "}
+                    <select value={version ?? ""} onChange={(e) => setVersion(e.target.value ? Number(e.target.value) : undefined)}>
+                      <option value="">Current</option>
+                      {shown.versions.slice().reverse().map((v) => <option key={v.version} value={v.version}>{v.version}, {v.status}, by {v.by}</option>)}
+                    </select>
+                  </label>
+                )}
+                <a className="edit" href={`/?room=${encodeURIComponent(room)}&tab=docs`}>Edit or review</a>
+              </div>
+              {reading && reading.status !== "current" && (
+                <p className="older">You are reading version {reading.version} ({reading.status}).{" "}
+                  <button onClick={() => setVersion(undefined)}>Read the current one</button></p>
+              )}
+            </header>
+            {heads.length > 2 && (
+              <nav className={`toc ${contents ? "open" : ""}`} aria-label="On this page">
+                <button className="tocbtn" onClick={() => setContents(!contents)} aria-expanded={contents}>On this page <span aria-hidden="true">{contents ? "−" : "+"}</span></button>
+                <p className="toctitle">On this page</p>
+                <ol>{heads.map((h) => (
+                  <li key={h.id} className={`l${h.level} ${at === h.id ? "on" : ""}`}>
+                    <a href={`#${h.id}`} aria-current={at === h.id ? "location" : undefined} onClick={(e) => { e.preventDefault(); jump(h.id); }}>{h.text}</a>
+                  </li>
+                ))}</ol>
+              </nav>
             )}
-            <a href={`/?room=${encodeURIComponent(room)}&tab=docs`}>Edit or review it in the classic view</a>
-          </header>
-          <Body text={doc.text} room={room} />
-        </>)}
+            <div className="body">{made.body}</div>
+          </div>
+        )}
       </article>
     </section>
   );

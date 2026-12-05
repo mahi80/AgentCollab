@@ -1,12 +1,13 @@
 // Diagrams are drawn by the hub's own frame (/ui/diagram-frame): it has no origin, no cookie and no reach into
 // this page. It is sent a diagram's text and answers with a picture, shown here as an image, in which nothing runs.
 
-type Drawn = { svg?: string; width?: number; height?: number; error?: string };
+export type Drawn = { svg?: string; width?: number; height?: number; error?: string };
 
 let frame: HTMLIFrameElement | null = null;
 let ready: Promise<void> | null = null;
 let n = 0;
 const waiting = new Map<number, (d: Drawn) => void>();
+const drawn = new Map<string, Drawn>();          // a diagram drawn once is not drawn again
 
 function open(): Promise<void> {
   if (ready) return ready;
@@ -32,11 +33,13 @@ function open(): Promise<void> {
 }
 
 export async function draw(code: string): Promise<Drawn> {
+  const had = drawn.get(code);
+  if (had) return had;
   try { await open(); } catch (e) { return { error: (e as Error).message }; }
   return new Promise((resolve) => {
     const id = ++n;
     const late = setTimeout(() => { waiting.delete(id); resolve({ error: "it took too long to draw" }); }, 30000);
-    waiting.set(id, (d) => { clearTimeout(late); resolve(d); });
-    frame!.contentWindow!.postMessage({ id, code }, "*");
+    waiting.set(id, (d) => { clearTimeout(late); if (d.svg) drawn.set(code, d); resolve(d); });
+    frame!.contentWindow!.postMessage({ id, code, look: "clear" }, "*");
   });
 }

@@ -100,3 +100,14 @@ def test_the_room_and_the_documents_in_the_app(admin, agent, hub):
     anon = httpx.Client(base_url=hub)
     assert anon.get("/app/data/chat?room=shop").status_code == 401
     assert anon.get("/app/data/docs?room=shop").status_code == 401
+
+
+def test_diagrams_have_a_look_of_their_own_in_the_new_view():
+    """The frame that draws diagrams keeps the classic look unless it is asked for the clear one; the app asks."""
+    static = Path(agentcollab.__file__).parent / "static"
+    frame = (static / "diagram-frame.js").read_text(encoding="utf-8")
+    assert 'dress("classic", "")' in frame and "clear:" in frame and 'curve: "stepAfter"' in frame
+    assert 'typeof e.data.look === "string" ? e.data.look : "classic"' in frame       # a page that names none
+    assert 'securityLevel: "strict"' in frame and "htmlLabels: false" in frame          # the same for both looks
+    built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
+    assert 'look:"clear"' in built and "Full screen" in built and "On this page" in built
