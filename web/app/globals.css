@@ -149,12 +149,12 @@ h1, h2, h3 { font-family: var(--display); margin: 0; letter-spacing: -0.01em; }
 .views button.on { background: var(--ink); color: #fff; font-weight: 600; }
 
 /* the room's conversation */
-.chat { grid-column: 1; grid-row: 2; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.chat { grid-column: 1; grid-row: 2; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
 .said { overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
 .line { max-width: min(820px, 92%); background: var(--plate); border: 1px solid var(--edge); border-radius: 12px; padding: 8px 12px; }
-.line.person { align-self: flex-end; background: var(--ink); color: #fff; border-color: var(--ink); }
-.line.hub { background: none; border: none; padding: 2px 4px; color: var(--soft); max-width: 100%; }
-.line .by { margin: 0 0 2px; font-size: 13px; } .line .by span { opacity: .7; margin-left: 6px; }
+.line.person { align-self: flex-end; background: #e6ebe8; }
+.line.hub { background: none; border: none; border-radius: 0; padding: 2px 10px; color: var(--soft); max-width: 100%; }
+.line .by { margin: 0 0 4px; font-size: 13px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .line .by > span:last-child { color: var(--soft); }
 .line .text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .write { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 10px 16px; background: var(--plate); border-top: 1px solid var(--edge); }
 .write textarea { resize: none; padding: 8px 10px; border: 1px solid var(--rail); border-radius: 10px; font: inherit; background: #fff; }
@@ -473,13 +473,22 @@ h1, h2, h3 { font-family: var(--display); margin: 0; letter-spacing: -0.01em; }
 /* the assistant, in the corner of every page */
 .assistant { position: fixed; right: 16px; bottom: 16px; z-index: 30; display: grid; justify-items: end; gap: 10px; }
 .project .assistant { bottom: 62px; }
-.bubble { position: relative; display: flex; align-items: center; gap: 8px; background: var(--ink); color: #fff; border: none; border-radius: 999px; padding: 10px 18px 10px 10px;
-  font-weight: 600; box-shadow: 0 6px 20px rgba(19, 32, 28, .3); }
-.bubble .face { width: 28px; height: 28px; border-radius: 50%; background: var(--done); display: grid; place-items: center; font-weight: 700; }
-.bubble.worried .face { background: var(--stuck); } .bubble.waving .face { background: var(--review); } .bubble.resting .face { background: var(--waiting); }
+.assistant.placed { right: auto; bottom: auto; transform: translate(-50%, -50%); }
+.project .assistant.placed { bottom: auto; }
+.bubble { position: relative; display: flex; align-items: center; gap: 6px; background: var(--plate); color: var(--ink); border: 1.5px solid var(--ink); border-radius: 999px;
+  padding: 4px 16px 4px 5px; font-weight: 700; box-shadow: 0 6px 20px rgba(19, 32, 28, .22); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.bubble:active { cursor: grabbing; }
+.bubble .face { width: 44px; height: 44px; display: block; }
+.face .head { fill: var(--done); } .face .lampdot { fill: var(--done); } .face .stem { stroke: var(--ink); stroke-width: 2; }
+.face .glass { fill: #13201c; } .face .eye { fill: #fff; } .face .line { fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; }
+.bubble.worried .head, .bubble.worried .lampdot { fill: var(--stuck); } .bubble.waving .head, .bubble.waving .lampdot { fill: var(--review); }
+.bubble.resting .head, .bubble.resting .lampdot { fill: var(--waiting); }
+@media (prefers-reduced-motion: no-preference) {
+  .bubble.worried .lampdot, .bubble.waving .lampdot { animation: lamp 1.6s ease-in-out infinite; } @keyframes lamp { 50% { opacity: .25; } }
+}
 .bubble .badge { position: absolute; top: -6px; right: -4px; min-width: 22px; height: 22px; border-radius: 999px; background: var(--stuck); color: #fff; font-size: 12.5px;
   display: grid; place-items: center; padding: 0 6px; border: 2px solid var(--ground); }
-.talk { width: min(400px, calc(100vw - 32px)); max-height: min(560px, calc(100dvh - 150px)); display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto; gap: 10px;
+.talk { position: fixed; z-index: 31; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto; gap: 10px;
   background: var(--plate); border: 1px solid var(--edge); border-radius: 16px; padding: 14px; box-shadow: 0 18px 50px rgba(19, 32, 28, .28); }
 .talk header { display: flex; justify-content: space-between; align-items: center; gap: 10px; } .talk h2 { font-size: 17px; }
 .talk .qa { overflow-y: auto; align-content: start; } .talk .qa .q { text-align: right; } .talk .qa .q::before { content: ""; }
@@ -489,4 +498,30 @@ h1, h2, h3 { font-family: var(--display); margin: 0; letter-spacing: -0.01em; }
 .tries button:hover { border-color: var(--ink); }
 .talk form { display: flex; gap: 8px; } .talk form input { flex: 1; min-width: 0; font: inherit; padding: 9px 12px; border: 1px solid var(--rail); border-radius: 9px; }
 .talk .small { margin: 0; font-size: 12.5px; }
-@media (max-width: 520px) { .assistant { right: 12px; bottom: 12px; } .project .assistant { bottom: 58px; } .bubble .word { display: none; } .bubble { padding: 8px; } }
+@media (max-width: 520px) { .assistant { right: 12px; bottom: 12px; } .project .assistant { bottom: 58px; } .bubble .word { display: none; } .bubble { padding: 4px; } }
+
+/* who is who: the same face for a name everywhere */
+:root { --person: #13201c; --architect: #4b3fb5; --orchestrator: #0b7285; --reviewer: #a3306f; --builder: #2f6690; --hub: #5c6965; }
+.whois { display: inline-flex; align-items: center; gap: 5px; vertical-align: middle; max-width: 100%; }
+.whois b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.glyph { flex: none; width: 20px; height: 20px; padding: 2.5px; border-radius: 6px; background: var(--hub); fill: none; stroke: #fff; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.glyph.person { background: var(--person); border-radius: 50%; } .glyph.architect { background: var(--architect); } .glyph.orchestrator { background: var(--orchestrator); }
+.glyph.reviewer { background: var(--reviewer); } .glyph.builder { background: var(--builder); }
+.glyph.hub { background: var(--plate); stroke: var(--hub); box-shadow: inset 0 0 0 1.5px var(--hub); border-radius: 3px; }
+.glyph.unknown { background: var(--waiting); }
+.whois.big .glyph { width: 26px; height: 26px; padding: 3.5px; border-radius: 8px; } .whois.big .glyph.person { border-radius: 50%; } .whois.big .glyph.hub { border-radius: 4px; }
+.whois .role { font-size: 12px; font-weight: 600; border-radius: 999px; padding: 0 8px; line-height: 1.7; white-space: nowrap; color: #fff; background: var(--hub); }
+.whois.person .role { background: var(--person); } .whois.architect .role { background: var(--architect); } .whois.orchestrator .role { background: var(--orchestrator); }
+.whois.reviewer .role { background: var(--reviewer); } .whois.builder .role { background: var(--builder); }
+.whois.hub .role { background: none; color: var(--hub); box-shadow: inset 0 0 0 1.5px var(--hub); }
+.whois .you { font-size: 12px; color: var(--soft); }
+.whoiswho { margin: 0; font-size: 14px; } .whoiswho summary { cursor: pointer; color: var(--soft); font-weight: 600; padding: 6px 0; }
+.whoiswho ul { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; gap: 6px; } .whoiswho li { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.chat > .whoiswho { padding: 2px 16px; border-bottom: 1px solid var(--edge); background: var(--plate); }
+/* in the conversation, a line is edged in the colour of who said it */
+.chat .line { border-left: 4px solid var(--waiting); }
+.chat .line.from-person { border-left-color: var(--person); } .chat .line.from-architect { border-left-color: var(--architect); }
+.chat .line.from-orchestrator { border-left-color: var(--orchestrator); } .chat .line.from-reviewer { border-left-color: var(--reviewer); }
+.chat .line.from-builder { border-left-color: var(--builder); } .chat .line.from-hub { border-left: 4px dashed var(--hub); }
+.crew .whois b { font-weight: 700; } .cardfoot .whois .glyph { width: 16px; height: 16px; padding: 2px; border-radius: 5px; } .cardfoot .whois .glyph.person { border-radius: 50%; }
+@media (max-width: 520px) { .whoiswho li { grid-template-columns: 1fr; gap: 2px; } }

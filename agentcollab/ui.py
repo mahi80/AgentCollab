@@ -1382,6 +1382,31 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                 "start": f"agentcollab worker --preset {preset} --repo . --workspace {ws}"
                          + (" --ask-permission" if preset == "claude" else "")}
 
+    @app.get("/app/data/actors", include_in_schema=False)
+    async def app_actors(request: Request):
+        """Who is who, so the page can show each name with the same face everywhere: a person (with their access),
+        the architect, an orchestrator, a reviewer, a builder (with its role), and the hub itself, which speaks for
+        merges, CI, pull requests and the rules."""
+        from .hub import HUB
+        from .tree import role_of, title
+        me = app_need(request)
+        out = {HUB: {"type": "hub", "word": "Hub"}}
+        for a in store.list_agents():
+            if a["kind"] == "human":
+                out[a["name"]] = {"type": "person", "word": (a.get("access") or "person").capitalize()}
+                continue
+            caps, role = a.get("capabilities") or [], role_of(a)
+            if role == "architect" or ("plan" in caps and role in ("other", "backend")):
+                kind, word = "architect", "Architect"
+            elif "orchestrate" in caps:
+                kind, word = "orchestrator", "Orchestrator"
+            elif role == "reviewer" or ("review" in caps and "code" not in caps):
+                kind, word = "reviewer", "Reviewer"
+            else:
+                kind, word = "builder", title(role) if role != "other" else "Agent"
+            out[a["name"]] = {"type": kind, "word": word}
+        return {"me": me["name"], "actors": out}
+
     @app.get("/app/data/chat", include_in_schema=False)
     async def app_chat(request: Request, room: str, after: int = 0):
         """A room's conversation: the last 200 messages, or those after one the page already has."""

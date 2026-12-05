@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Chat from "@/components/Chat";
 import AccountSheet from "@/components/AccountSheet";
 import Assistant from "@/components/Assistant";
+import { ActorsProvider, Who, type Actors } from "@/lib/actors";
 import Activity from "@/components/Activity";
 import Board from "@/components/Board";
 import Docs from "@/components/Docs";
@@ -49,6 +50,8 @@ export default function Page() {
   const [panel, setPanel] = useState(false);
   const [making, setMaking] = useState(false);
   const [account, setAccount] = useState(false);
+  const [cast, setCast] = useState<Actors | null>(null);
+  useEffect(() => { api.actors().then(setCast).catch(() => undefined); }, [where.room]);
   const [trouble, setTrouble] = useState("");
   const live = useRef(where);
   live.current = where;
@@ -106,7 +109,7 @@ export default function Page() {
 
   if (!where.room) {
     return (
-      <main className="home">
+      <ActorsProvider value={cast}><main className="home">
         <div className="hometop">
           <h1>Your projects</h1>
           <button className="go" onClick={() => setMaking(true)}>New project</button>
@@ -137,13 +140,13 @@ export default function Page() {
         {account && <AccountSheet onClose={() => setAccount(false)} />}
         <Assistant room="" tick={tick} onPick={() => undefined} />
         <p className="foot">Signed in as {homeData.me.name}. <button className="textlink" onClick={() => setAccount(true)}>Tokens, laptops and people</button>. Hub {homeData.version}. <a href="/">Classic view</a></p>
-      </main>
+      </main></ActorsProvider>
     );
   }
 
   const count = proj?.flow.count || {};
   return (
-    <main className={`project ${where.task ? "with-drawer" : ""}`}>
+    <ActorsProvider value={cast}><main className={`project ${where.task ? "with-drawer" : ""}`}>
       <header className="top">
         <button className="backhome" onClick={() => go({ room: "", task: null, tab: "map", doc: null })} aria-label="All projects">Projects</button>
         <h1>{where.room}</h1>
@@ -174,13 +177,13 @@ export default function Page() {
       {proj && proj.agents.some((a) => a.on.length) && (
         <footer className="crew" aria-label="Who is working now">
           {proj.agents.filter((a) => a.on.length).map((a) => (
-            <button key={a.name} onClick={() => go({ task: a.on[0].id, tab: "map" })}><b>{a.name}</b> on #{a.on[0].id} {a.on[0].title}</button>
+            <button key={a.name} onClick={() => go({ task: a.on[0].id, tab: "map" })}><Who name={a.name} /> on #{a.on[0].id} {a.on[0].title}</button>
           ))}
         </footer>
       )}
       <Assistant room={where.room} tick={tick} onPick={(id) => go({ task: id, tab: where.tab === "board" ? "board" : "map" })} />
       {panel && proj && <div className="sheet"><Needs asks={proj.needs} room={where.room} onDone={() => void load()} onPick={(id) => { setPanel(false); go({ task: id, tab: "map" }); }} onDoc={(id) => { setPanel(false); go({ tab: "docs", doc: id, task: null }); }} /></div>}
       {where.task && <Drawer view={view} room={where.room} onPick={(id) => go({ task: id })} onClose={() => go({ task: null })} onChanged={() => { setTick((n) => n + 1); void load(); }} />}
-    </main>
+    </main></ActorsProvider>
   );
 }

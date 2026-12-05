@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Who } from "@/lib/actors";
 import { ago, decide, type Answer, type Ask } from "@/lib/api";
 
 const DOC: Record<string, string> = { architecture: "Architecture", tech_stack: "Tech stack", lld: "Low-level design" };
@@ -36,7 +37,7 @@ export default function Needs({ asks, room, onDone, onPick, onDoc, everywhere }:
         </>);
         return (
           <article key={a.id} className={`ask ${a.kind}`}>
-            <p className="quiet"><span className="askkind">{a.word}</span> {a.who} asks{everywhere ? ` in ${a.room}` : ""}, {ago(a.at)}{a.task ? <> · <button className="textlink" onClick={() => onPick(a.task!, a.room)}>task #{a.task}</button></> : null}</p>
+            <p className="quiet"><span className="askkind">{a.word}</span> <Who name={a.who} tag /> asks{everywhere ? ` in ${a.room}` : ""}, {ago(a.at)}{a.task ? <> · <button className="textlink" onClick={() => onPick(a.task!, a.room)}>task #{a.task}</button></> : null}</p>
             <p className="what">{a.what}</p>
             {a.why && <p className="why">{a.why}</p>}
             {a.more && <details><summary>The whole request</summary><pre>{a.more}</pre></details>}

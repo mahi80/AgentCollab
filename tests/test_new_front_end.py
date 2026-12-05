@@ -459,3 +459,23 @@ def test_the_last_pieces_of_the_classic_view_are_in_the_new_one(hub, admin, agen
     for words in ("Ask for the design", "Show all", "I will start it myself", "Jira and Confluence", "/ui/q/ask",
                   "Ask the assistant"):
         assert words in built
+
+
+def test_who_is_who_for_the_page(hub, admin, agent):
+    """Every name with what it is, so the page can give each the same face everywhere: a person, the architect,
+    an orchestrator, a reviewer, a builder with its role, and the hub itself."""
+    admin.create_workspace("shop", "mahi80/shop")
+    agent("shop-architect", "claude-code", ["plan", "code"], workspaces=["shop"])
+    agent("shop-lead", "claude-code", ["orchestrate"], workspaces=["shop"])
+    agent("shop-reviewer", "qoder", ["review"], workspaces=["shop"])
+    agent("shop-backend", "claude-code", ["code", "role:backend"], workspaces=["shop"])
+    agent("shop-ml", "claude-code", ["code", "role:ml"], workspaces=["shop"])
+    c = signed_in(hub)
+    got = c.get("/app/data/actors").json()
+    who = {k: (v["type"], v["word"]) for k, v in got["actors"].items()}
+    assert who["agentcollab"] == ("hub", "Hub") and who[got["me"]] == ("person", "Admin")
+    assert who["shop-architect"] == ("architect", "Architect") and who["shop-reviewer"] == ("reviewer", "Reviewer")
+    assert who["shop-lead"][0] in ("orchestrator", "architect")       # an orchestrator that also plans is the architect
+    assert who["shop-backend"] == ("builder", "Backend") and who["shop-ml"] == ("builder", "ML")
+    built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
+    assert "Who is who" in built and "/app/data/actors" in built and "Drag me anywhere" in built

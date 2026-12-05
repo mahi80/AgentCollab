@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import * as api from "@/lib/api";
 import { ago, type Board as BoardData, type Card } from "@/lib/api";
 import Sheet from "@/components/Sheet";
+import { useActors, Who } from "@/lib/actors";
 
 const WORD: Record<string, string> = {
   approved: "approved", changes_requested: "changes asked", failed: "failed", blocked: "paused", review: "in review", mr_review: "internal review",
@@ -78,6 +79,7 @@ function NewTask({ room, agents, onClose, onAdded }: { room: string; agents: str
 /** The project's tasks by where they are. A card opens its task; dragging one to another column pauses, resumes or
  *  reopens it, or says why it stays. */
 export default function Board({ room, tick, picked, onPick }: { room: string; tick: number; picked: number | null; onPick: (id: number) => void }) {
+  const cast = useActors();
   const [data, setData] = useState<BoardData | null>(null);
   const [note, setNote] = useState("");
   const [said, setSaid] = useState("");
@@ -137,7 +139,7 @@ export default function Board({ room, tick, picked, onPick }: { room: string; ti
                       {WORD[t.status] && <span className={`tags ${t.status}`}>{WORD[t.status]}</span>}
                       {t.after.length > 0 && <span className="tagk">after #{t.after.join(", #")}</span>}</span>
                     <span className="cardtitle">{t.title}</span>
-                    <span className="cardfoot"><span className="by">{who(t)}</span>
+                    <span className="cardfoot"><span className="by">{cast.actors[who(t)] ? <Who name={who(t)} /> : who(t)}</span>
                       {t.pr_number && <span>PR #{t.pr_number}</span>}
                       {t.ci_status && <span className={`ci ${t.ci_status}`}>CI {t.ci_status === "success" ? "passed" : t.ci_status === "failure" ? "failed" : t.ci_status}</span>}
                       {t.findings > 0 && <span className="ci failure">{t.findings} finding{t.findings === 1 ? "" : "s"}</span>}

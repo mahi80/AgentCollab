@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import * as api from "@/lib/api";
 import { ago, type Library, type Member, type Settings, type Twin } from "@/lib/api";
 import Sheet from "@/components/Sheet";
+import { Who, WhoIsWho } from "@/lib/actors";
 
 type Rule = { key: keyof Settings["rules"]; title: string; ask: string; choices: { value: string; word: string; means: string }[] };
 const RULES: Rule[] = [
@@ -27,7 +28,7 @@ function Agent({ m, laptops, busy, onRun }: { m: Member; laptops: string[]; busy
   const runs = m.wanted === "run";
   return (
     <li className={`member ${m.state}`}>
-      <div className="who"><b>{m.name}</b><span className="quiet">{m.roles.join(", ") || m.runtime}</span></div>
+      <div className="who"><Who name={m.name} tag big /><span className="quiet">{m.runtime}</span></div>
       <div className="does">
         <span className={`state ${m.state}`}>{STATE[m.state] || m.state || "Unknown"}</span>
         {m.machine && <span className="quiet"> on {m.machine}</span>}
@@ -196,6 +197,7 @@ export default function Team({ room, tick }: { room: string; tick: number }) {
         <section className="block">
           <div className="blockhead"><h2>Agents</h2><button className="plain" onClick={() => setAdding(true)}>Add agents</button></div>
           <p className="quiet">{s.repo ? `Working on ${s.repo}. ` : ""}{s.running} running now.</p>
+          <WhoIsWho />
           {s.attention.length > 0 && <ul className="attention">{s.attention.map((a, i) => <li key={i}>{a}</li>)}</ul>}
           {s.members.length === 0 && <p className="quiet">No agents yet. Let the hub run them below, or add a team.</p>}
           <ul className="members">{s.members.map((m) => (

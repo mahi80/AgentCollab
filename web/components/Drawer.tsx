@@ -3,6 +3,7 @@
 import { useCallback, useState } from "react";
 import { act, ago, taskDiff, type TaskBrief, type TaskView } from "@/lib/api";
 import Changes from "@/components/Changes";
+import { Who } from "@/lib/actors";
 
 const done = (t: TaskBrief) => t.status === "done" || t.status === "merged";
 
@@ -139,7 +140,7 @@ export default function Drawer({ view, room, onPick, onClose, onChanged }: {
         <h3>What happened</h3>
         {view.events.length === 0 && <p className="quiet">Nothing is on record yet.</p>}
         <ol className="happened">{[...view.events].reverse().map((e, i) => (
-          <li key={i}><span className="when">{ago(e.at)}</span> <b>{e.who}</b> {plain(e.what)}{e.of ? ` (${e.of})` : ""}
+          <li key={i}><span className="when">{ago(e.at)}</span> <Who name={e.who} /> {plain(e.what)}{e.of ? ` (${e.of})` : ""}
             {e.detail && <span className="detail">{e.detail}</span>}</li>
         ))}</ol>
       </section>

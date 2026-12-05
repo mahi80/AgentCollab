@@ -239,3 +239,5 @@ export const registerAgent = (b: { room: string; role: string; preset: string; n
   change("/app/data/agent", b) as Promise<{ name: string; token: string; url: string; start: string }>;
 export const askBoard = (room: string, text: string) =>
   ask<{ mood: string; reply: string }>(`/ui/q/ask?room=${encodeURIComponent(room)}&text=${encodeURIComponent(text)}`);
+
+export const actors = () => ask<{ me: string; actors: Record<string, { type: "person" | "architect" | "orchestrator" | "reviewer" | "builder" | "hub" | "unknown"; word: string }> }>("/app/data/actors");

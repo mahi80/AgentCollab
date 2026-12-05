@@ -1,11 +1,13 @@
 "use client";
 
+import { useActors, Who, WhoIsWho } from "@/lib/actors";
 import { useEffect, useRef, useState } from "react";
 import * as api from "@/lib/api";
 import { ago, type Message } from "@/lib/api";
 
 /** The project's room: what the agents, the hub and the people say, and a line to write in. */
 export default function Chat({ room, tick }: { room: string; tick: number }) {
+  const cast = useActors();
   const [rows, setRows] = useState<Message[] | null>(null);
   const [text, setText] = useState("");
   const [note, setNote] = useState("");
@@ -42,12 +44,13 @@ export default function Chat({ room, tick }: { room: string; tick: number }) {
 
   return (
     <section className="chat" aria-label={`Conversation in ${room}`}>
+      <WhoIsWho />
       <div className="said" onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
         {rows === null && <p className="quiet pad">Fetching the conversation…</p>}
         {rows && rows.length === 0 && <p className="quiet pad">Nobody has said anything here yet. Write to the agents below; put @ before a name to address one.</p>}
         {rows && rows.map((m) => (
-          <article key={m.id} className={`line ${m.kind === "system" ? "hub" : m.person ? "person" : "agent"}`}>
-            <p className="by"><b>{m.who}</b> <span>{ago(m.at)}</span></p>
+          <article key={m.id} className={`line ${m.kind === "system" ? "hub" : m.person ? "person" : "agent"} from-${cast.actors[m.who]?.type || "unknown"} ${m.who === cast.me ? "mine" : ""}`}>
+            <p className="by"><Who name={m.who} tag big /> <span>{ago(m.at)}</span></p>
             <p className="text">{m.text}</p>
           </article>
         ))}

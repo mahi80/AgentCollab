@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import * as api from "@/lib/api";
+import { Who } from "@/lib/actors";
 import { ago, type Activity as Data, type Progress } from "@/lib/api";
 
 type Part = "progress" | "asked" | "laptops" | "record" | "locks";
@@ -76,7 +77,7 @@ export default function Activity({ room, tick }: { room: string; tick: number })
               <ul className="rows">{d.rules.map((r) => (
                 <li key={r.id}>
                   <span className={`state ${r.behavior === "allow" ? "idle" : "failing"}`}>{r.behavior === "allow" ? "Allowed" : "Denied"}</span>
-                  <span className="grow"><code>{r.tool}{r.pattern ? ` ${r.pattern}` : ""}</code> <span className="quiet">for {r.agent}, by {r.by}, {ago(r.at)}</span></span>
+                  <span className="grow"><code>{r.tool}{r.pattern ? ` ${r.pattern}` : ""}</code> <span className="because">for <Who name={r.agent} />, set by <Who name={r.by} tag /> {ago(r.at)}</span></span>
                   {r.can && <button disabled={busy} onClick={() => void doing(() => api.removeRule(r.id), "Removed: it will be asked again.")}>Remove</button>}
                 </li>
               ))}</ul>
@@ -90,7 +91,9 @@ export default function Activity({ room, tick }: { room: string; tick: number })
               <li key={a.id}>
                 <span className={`state ${a.status === "approved" || a.status === "answered" ? "idle" : a.status === "rejected" ? "failing" : a.status === "pending" ? "working" : ""}`}>{STATUS[a.status] || a.status}</span>
                 <span className="grow"><b>{a.what}</b>
-                  <span className="quiet"> {a.word}, #{a.id}, from {a.who}, {ago(a.at)}{a.by ? `, answered by ${a.by}` : ""}{a.waits_for ? `, waits for ${a.waits_for}` : ""}</span>
+                  <span className="because">{a.word} #{a.id}, asked by <Who name={a.who} /> {ago(a.at)}</span>
+                  {a.by && <span className="because">Answered by <Who name={a.by} tag /></span>}
+                  {a.waits_for && <span className="because">Waits for {a.waits_for}</span>}
                   {a.reason && <span className="because">{a.reason}</span>}</span>
               </li>
             ))}</ul>
@@ -140,7 +143,7 @@ export default function Activity({ room, tick }: { room: string; tick: number })
             <p className="quiet">The last 100 things on record that you may see.</p>
             {d.record.length === 0 && <p className="quiet">Nothing yet.</p>}
             <ol className="happened">{d.record.map((r, i) => (
-              <li key={i}><span className="when">{ago(r.at)}</span> <b>{r.who}</b> {r.what.replace(/[._]/g, " ")} {r.of && <span className="quiet">{r.of}</span>}</li>
+              <li key={i}><span className="when">{ago(r.at)}</span> <Who name={r.who} /> {r.what.replace(/[._]/g, " ")} {r.of && <span className="quiet">{r.of}</span>}</li>
             ))}</ol>
           </section>
         )}
