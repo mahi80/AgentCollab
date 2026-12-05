@@ -15,6 +15,8 @@ export type Flow = {
 export type Ask = {
   id: number; kind: string; what: string; who: string; room: string; task: number | null; at: number;
   why: string; more: string; word: string;
+  choices?: string[]; reach?: string;
+  plan?: { summary: string; design: string[]; tasks: { title: string; who: string; size: number | null }[] };
 };
 export type TaskBrief = {
   id: number; title: string; kind: string; status: string; claimed_by: string | null; assignee: string | null;
@@ -30,7 +32,7 @@ export type TaskView = {
   after: TaskBrief[]; then: TaskBrief[]; side: (TaskBrief & { result: string })[];
   history: { runs: number; failed: number; tokens: number; reviews: number; fixes: number;
     agents: Record<string, { runs: number; failed: number; tokens: number }> };
-  events: Happened[];
+  events: Happened[]; can: string[]; agents: string[];
 };
 export type Project = {
   room: string; workspace: string | null; flow: Flow; needs: Ask[];
@@ -66,10 +68,10 @@ async function ask<T>(path: string, init?: RequestInit): Promise<T> {
 export const home = () => ask<Home>("/app/data/home");
 export const project = (room: string) => ask<Project>(`/app/data/project?room=${encodeURIComponent(room)}`);
 export const task = (id: number) => ask<TaskView>(`/app/data/task/${id}`);
-export const decide = (id: number, approve: boolean, reason: string) =>
+export type Answer = { approve?: boolean; reason?: string; decision?: "allow_once" | "allow_always" | "deny_once" | "deny_always"; answer?: string };
+export const decide = (id: number, a: Answer) =>
   ask<{ id: number; status: string | null }>(`/app/data/decide/${id}`, {
-    method: "POST", headers: { "Content-Type": "application/json", "X-AgentCollab": "app" },
-    body: JSON.stringify({ approve, reason }),
+    method: "POST", headers: { "Content-Type": "application/json", "X-AgentCollab": "app" }, body: JSON.stringify(a),
   });
 
 export type Message = { id: number; who: string; kind: string; text: string; at: number; person: boolean };
@@ -144,3 +146,12 @@ export function guess(filename: string): string {
   if (/notes?|minutes|\bmom\b/.test(n)) return "notes";
   return "doc";
 }
+
+/* ---- the board ---- */
+export type Card = TaskBrief & { requires: string[]; after: number[]; findings: number; can_move: boolean };
+export type Board = { room: string; columns: { key: string; title: string; total: number; tasks: Card[] }[]; agents: string[]; any: boolean };
+export const board = (room: string) => ask<Board>(`/app/data/board?room=${encodeURIComponent(room)}`);
+export const newTask = (t: { room: string; title: string; detail: string; assignee: string; requires: string; paths: string; after: string; budget: number | null; how: "task" | "plan" }) =>
+  change("/app/data/task", t) as Promise<{ id: number | null }>;
+export const act = (id: number, body: { action: "pause" | "resume" | "reopen" | "pr" | "assign" | "move"; reason?: string; agent?: string; to?: string }) =>
+  change(`/app/data/task/${id}/act`, body) as Promise<{ ok: boolean }>;

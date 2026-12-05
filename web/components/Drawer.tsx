@@ -1,6 +1,7 @@
 "use client";
 
-import { ago, type TaskBrief, type TaskView } from "@/lib/api";
+import { useState } from "react";
+import { act, ago, type TaskBrief, type TaskView } from "@/lib/api";
 
 const done = (t: TaskBrief) => t.status === "done" || t.status === "merged";
 
@@ -24,8 +25,52 @@ function Chip({ t, onPick }: { t: TaskBrief; onPick: (id: number) => void }) {
 }
 
 /** One task: which step it is at, what it waits for, the tasks before and after it, and what happened to it. */
-export default function Drawer({ view, room, onPick, onClose }: {
-  view: TaskView | null; room: string; onPick: (id: number) => void; onClose: () => void;
+const DO: Record<string, string> = { pause: "Pause", resume: "Resume", pr: "Open its pull request", reopen: "Back to To do" };
+
+/** What a person can do with the task as it stands. Pausing asks why; the reason goes on the task's record. */
+function Actions({ view, onDone }: { view: TaskView; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState("");
+  const [why, setWhy] = useState<string | null>(null);        // open while a pause is being explained
+  const [to, setTo] = useState("");
+  const id = view.task.id;
+  if (!view.can.length) return null;
+
+  async function run(action: "pause" | "resume" | "reopen" | "pr" | "assign", extra: { reason?: string; agent?: string } = {}) {
+    setBusy(true); setSaid("");
+    try { await act(id, { action, ...extra }); setWhy(null); setTo(""); onDone(); }
+    catch (e) { setSaid((e as Error).message); } finally { setBusy(false); }
+  }
+  return (
+    <section className="actions" aria-label="What you can do with this task">
+      <div className="row">
+        {view.can.filter((a) => a !== "assign").map((a) => (
+          <button key={a} disabled={busy} className={a === "pr" || a === "resume" ? "yes" : ""}
+            onClick={() => (a === "pause" ? setWhy("") : void run(a as "resume" | "reopen" | "pr"))}>{DO[a]}</button>
+        ))}
+      </div>
+      {why !== null && (
+        <form className="whyform" onSubmit={(e) => { e.preventDefault(); void run("pause", { reason: why }); }}>
+          <label htmlFor={`why-pause-${id}`}>Why pause it?</label>
+          <input id={`why-pause-${id}`} value={why} onChange={(e) => setWhy(e.target.value)} autoFocus placeholder="The agent reads this when it is resumed" />
+          <div className="row"><button className="yes" disabled={busy}>Pause</button><button type="button" onClick={() => setWhy(null)} disabled={busy}>Cancel</button></div>
+        </form>
+      )}
+      {view.can.includes("assign") && view.agents.length > 0 && (
+        <div className="give">
+          <label htmlFor={`give-${id}`}>Give it to</label>
+          <select id={`give-${id}`} value={to} onChange={(e) => setTo(e.target.value)} disabled={busy}>
+            <option value="">Pick an agent</option>{view.agents.filter((a) => a !== view.task.claimed_by).map((a) => <option key={a}>{a}</option>)}</select>
+          <button disabled={busy || !to} onClick={() => void run("assign", { agent: to })}>Give</button>
+        </div>
+      )}
+      {said && <p className="trouble" role="alert">{said}</p>}
+    </section>
+  );
+}
+
+export default function Drawer({ view, room, onPick, onClose, onChanged }: {
+  view: TaskView | null; room: string; onPick: (id: number) => void; onClose: () => void; onChanged: () => void;
 }) {
   if (!view) return <aside className="drawer" aria-busy="true"><p className="quiet">Opening the task…</p></aside>;
   const t = view.task;
@@ -53,6 +98,8 @@ export default function Drawer({ view, room, onPick, onClose }: {
       {view.task.violations.length > 0 && (
         <ul className="findings">{view.task.violations.map((v, i) => <li key={i} className={v.severity}>{v.detail}</li>)}</ul>
       )}
+
+      <Actions view={view} onDone={onChanged} />
 
       <div className="links">
         {t.pr_url && <a href={t.pr_url} target="_blank" rel="noopener">Pull request #{t.pr_number} on GitHub</a>}

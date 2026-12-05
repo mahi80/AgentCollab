@@ -764,10 +764,26 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                                       "ci_status", "review_verdict", "branch", "updated_at", "room", "workspace")}
 
     def brief_ask(a: dict) -> dict:
+        """Something that waits for a person, with what its kind needs to be answered where it is shown: a
+        question's choices, what "always" would cover for a permission, a plan's tasks."""
         lines = (a.get("detail") or "").strip().splitlines()
-        return {"id": a["id"], "kind": a["kind"], "what": a["action"], "who": a["requester"], "room": a["room"],
-                "task": a.get("task_id"), "at": a["created_at"], "why": lines[0][:300] if lines else "",
-                "more": "\n".join(lines[1:])[:1500], "word": a.get("word") or a["kind"]}
+        out = {"id": a["id"], "kind": a["kind"], "what": a["action"], "who": a["requester"], "room": a["room"],
+               "task": a.get("task_id"), "at": a["created_at"], "why": lines[0][:300] if lines else "",
+               "more": "\n".join(lines[1:])[:1500], "word": a.get("word") or a["kind"]}
+        options = [str(o) for o in (a.get("options") or []) if o]
+        if a["kind"] == "question":
+            out["choices"] = options[:12]
+        elif a["kind"] == "permission":
+            out["reach"] = (options[0] if options else a.get("ref") or "")[:300]
+        elif a["kind"] in ("plan", "change", "design") and a.get("task_id"):
+            plan = (store.get_task(a["task_id"]) or {}).get("plan") or {}
+            out["plan"] = {"summary": str(plan.get("summary") or "")[:1200],
+                           "design": sorted((plan.get("design") or {}).keys()),
+                           "tasks": [{"title": str(x.get("title") or "")[:200],
+                                      "who": x.get("assignee") if x.get("assignee") not in (None, "", "any")
+                                      else " ".join(x.get("requires") or []) or "anyone",
+                                      "size": x.get("budget")} for x in (plan.get("tasks") or [])[:80]]}
+        return out
 
     @app.get("/app/data/home", include_in_schema=False)
     async def app_home(request: Request):
@@ -812,7 +828,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
     @app.get("/app/data/task/{tid}", include_in_schema=False)
     async def app_task(request: Request, tid: int):
         """One task for the drawer: where it is, what it waits for, its neighbours, and what happened to it."""
-        app_need(request)
+        me = app_need(request)
         t = store.require_task(tid)
         near = {x["id"]: x for x in store.list_tasks(room=t["room"])}
         h = store.task_history(tid)
@@ -827,7 +843,114 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                 "side": [{**brief_task(x), "result": (x.get("result") or "")[-400:]}
                          for x in near.values() if x.get("parent_id") == tid],
                 "history": {k: h[k] for k in ("runs", "failed", "tokens", "reviews", "fixes", "agents")},
-                "events": h["events"][-60:]}
+                "events": h["events"][-60:], "can": acts(me, t),
+                "agents": sorted(a["name"] for a in store.list_agents() if a["kind"] == "agent"
+                                 and not a.get("disabled")
+                                 and (not t.get("workspace") or t["workspace"] in (a.get("workspaces") or [])))}
+
+    def may_act(me: dict, t: dict) -> bool:
+        """Whether this person may pause, resume, reopen or hand on a task: a lead or an admin, whoever made
+        it, or the owner of the agent that has it (the same rule the classic card shows its buttons by)."""
+        return bool(me.get("decides") or t.get("created_by") == me["name"]
+                    or (t.get("claimed_by") and t["claimed_by"] in (me.get("mine") or [])))
+
+    def acts(me: dict, t: dict) -> list[str]:
+        """What a person can do with a task as it stands, in the order the drawer offers it."""
+        if not may_act(me, t):
+            return []
+        out, status = [], t["status"]
+        if status == "claimed":
+            out.append("pause")
+        if status == "blocked":
+            out.append("resume")
+        if t["kind"] == "work" and t.get("branch") and not t.get("pr_number") and status in ("failed", "blocked"):
+            out.append("pr")
+        if status in ("claimed", "failed", "blocked"):
+            out.append("reopen")
+        if status not in ("done", "merged", "dropped") and t["kind"] != "review":
+            out.append("assign")
+        return out
+
+    @app.get("/app/data/board", include_in_schema=False)
+    async def app_board(request: Request, room: str):
+        """A room's tasks by column, as the classic board has them: To do in the order agents take them, the
+        latest finished first, a review inside the task it reviews. With who can be given a task."""
+        me = app_need(request)
+        store.require_room(room)
+        tasks = store.list_tasks(room=room)
+        by_id = {t["id"]: t for t in tasks}
+        lane, cols = lanes(tasks), []
+        for key, title in BOARD:
+            found = lane[key]
+            if not found and key == "blocked":
+                continue
+            shown = found[:60 if key != "done" else 30]
+            cols.append({"key": key, "title": title, "total": len(found), "tasks": [{
+                **brief_task(t), "requires": t.get("requires") or [],
+                "after": [d for d in t["depends_on"] if t["status"] == "open"
+                          and (by_id.get(d) or store.get_task(d) or {}).get("status") not in ("done", "merged")],
+                "findings": len(t.get("violations") or []), "can_move": may_act(me, t)} for t in shown]})
+        ws = room_ws(room)
+        agents = [a["name"] for a in store.list_agents()
+                  if a["kind"] == "agent" and not a.get("disabled") and (not ws or ws in (a.get("workspaces") or []))]
+        return {"room": room, "columns": cols, "agents": sorted(agents), "any": bool(tasks)}
+
+    @app.post("/app/data/task", include_in_schema=False)
+    async def app_new_task(request: Request):
+        """A task for the room, or (how = plan) something to plan first: tasks a person approves."""
+        app_need(request, mutate=True)
+        body = await request.json()
+        room, title = str(body.get("room") or ""), str(body.get("title") or "").strip()
+        detail, who = str(body.get("detail") or "").strip(), str(body.get("assignee") or "any")
+        store.require_room(room)
+        if not title:
+            raise HTTPException(422, "say what needs doing")
+
+        def split(v) -> list[str]:
+            return [x for x in re.split(r"[ ,]+", str(v or "")) if x]
+        if body.get("how") == "plan":
+            status, got = await api(request, "POST", "/api/requirements", json={
+                "room": room, "title": title[:200], "detail": detail, "planner": who, "workspace": room_ws(room)})
+        else:
+            size = body.get("budget")
+            status, got = await api(request, "POST", f"/api/rooms/{quote(room, safe='')}/tasks", json={
+                "title": title[:200], "detail": detail, "assignee": who, "requires": split(body.get("requires")),
+                "depends_on": [int(d.lstrip("#")) for d in split(body.get("after")) if d.lstrip("#").isdigit()],
+                "paths": split(body.get("paths")),
+                "budget": int(size) if isinstance(size, int) and size > 0 else None})
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "not added")
+        return {"id": got.get("id") if isinstance(got, dict) else None}
+
+    @app.post("/app/data/task/{tid}/act", include_in_schema=False)
+    async def app_task_act(request: Request, tid: int):
+        """Pause, resume, reopen, open its pull request, give it to an agent, or move it to another column of the
+        board (which is one of the first three, or a reason in words why the card stays where it is)."""
+        me = app_need(request, mutate=True)
+        body = await request.json()
+        action, why = str(body.get("action") or ""), str(body.get("reason") or "").strip()
+        t = store.require_task(tid)
+        if action == "move":
+            what = move(t, str(body.get("to") or ""))
+            if isinstance(what, str):
+                raise HTTPException(409, f"#{tid} stays where it is: {what}.")
+            action, why = what[0], why or what[1]
+        if action == "reopen":
+            status, got = await api(request, "POST", f"/api/tasks/{tid}/complete",
+                                    json={"result": f"reopened by {me['name']}", "status": "open"})
+        elif action in ("pause", "resume"):
+            status, got = await api(request, "POST", f"/api/tasks/{tid}/{action}",
+                                    json={"reason": f"{why or action} by {me['name']}"})
+        elif action == "pr":
+            status, got = await api(request, "POST", f"/api/tasks/{tid}/pr", json={})
+        elif action == "assign":
+            status, got = await api(request, "POST", f"/api/tasks/{tid}/reassign", json={
+                "assignee": str(body.get("agent") or ""), "note": why or f"given to it by {me['name']}"})
+        else:
+            raise HTTPException(404, "unknown action")
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "that did not happen")
+        return {"ok": True}
 
     @app.get("/app/data/chat", include_in_schema=False)
     async def app_chat(request: Request, room: str, after: int = 0):
@@ -993,9 +1116,17 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         if not asked:
             raise HTTPException(404, f"nothing numbered {aid} waits")
         yes, why = bool(body.get("approve")), str(body.get("reason") or "")[:1000]
-        if asked["kind"] == "permission":
+        if asked["kind"] == "question":             # one of its choices, or what the person typed
+            said = str(body.get("answer") or "").strip()
+            if not said:
+                raise HTTPException(422, "pick one of the choices or type an answer")
+            status, got = await api(request, "POST", f"/api/questions/{aid}/answer", json={"answer": said[:4000]})
+        elif asked["kind"] == "permission":
+            how = str(body.get("decision") or ("allow_once" if yes else "deny_once"))
+            if how not in ("allow_once", "allow_always", "deny_once", "deny_always"):
+                raise HTTPException(422, "allow or deny, once or always")
             status, got = await api(request, "POST", f"/api/permissions/{aid}/decide",
-                                    json={"decision": "allow_once" if yes else "deny_once", "message": why})
+                                    json={"decision": how, "message": why})
         else:
             status, got = await api(request, "POST", f"/api/approvals/{aid}/decide",
                                     json={"approve": yes, "reason": why})

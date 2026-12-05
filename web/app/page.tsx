@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Chat from "@/components/Chat";
+import Board from "@/components/Board";
 import Docs from "@/components/Docs";
 import NewProject from "@/components/NewProject";
 import Drawer from "@/components/Drawer";
@@ -10,9 +11,9 @@ import TrackMap from "@/components/TrackMap";
 import * as api from "@/lib/api";
 import { STATES, type Home, type Project, type State, type TaskView } from "@/lib/api";
 
-type Tab = "map" | "chat" | "docs";
+type Tab = "map" | "board" | "chat" | "docs";
 type Where = { room: string; task: number | null; tab: Tab; doc: number | null };
-const TABS: { key: Tab; word: string }[] = [{ key: "map", word: "Map" }, { key: "chat", word: "Chat" }, { key: "docs", word: "Documents" }];
+const TABS: { key: Tab; word: string }[] = [{ key: "map", word: "Map" }, { key: "board", word: "Board" }, { key: "chat", word: "Chat" }, { key: "docs", word: "Documents" }];
 
 function read(): Where {
   const q = new URLSearchParams(window.location.search);
@@ -20,7 +21,7 @@ function read(): Where {
   const tab = q.get("tab");
   const d = Number(q.get("doc"));
   return { room: q.get("room") || "", task: Number.isInteger(n) && n > 0 ? n : null,
-    tab: tab === "chat" || tab === "docs" ? tab : "map", doc: Number.isInteger(d) && d > 0 ? d : null };
+    tab: tab === "chat" || tab === "docs" || tab === "board" ? tab : "map", doc: Number.isInteger(d) && d > 0 ? d : null };
 }
 
 function Bar({ count, total }: { count: Partial<Record<State, number>>; total: number }) {
@@ -133,7 +134,7 @@ export default function Page() {
         <h1>{where.room}</h1>
         <nav className="views" aria-label="Views of this project">
           {TABS.map((v) => <button key={v.key} className={where.tab === v.key ? "on" : ""} aria-current={where.tab === v.key ? "page" : undefined}
-            onClick={() => go({ tab: v.key, task: v.key === "map" ? where.task : null })}>{v.word}</button>)}
+            onClick={() => go({ tab: v.key, task: v.key === "map" || v.key === "board" ? where.task : null })}>{v.word}</button>)}
         </nav>
         <nav className="legend" aria-label="Tasks by state">
           {where.tab === "map" && STATES.filter((s) => count[s.key]).map((s) => (
@@ -147,6 +148,7 @@ export default function Page() {
         <a className="classic" href={`/?room=${encodeURIComponent(where.room)}`}>Classic view</a>
       </header>
       {trouble && <p className="trouble" role="alert">{trouble}</p>}
+      {where.tab === "board" && <Board room={where.room} tick={tick} picked={where.task} onPick={(id) => go({ task: id })} />}
       {where.tab === "chat" && <Chat room={where.room} tick={tick} />}
       {where.tab === "docs" && <Docs room={where.room} tick={tick} picked={where.doc} onPick={(id) => go({ doc: id })} />}
       {where.tab === "map" && !proj && !trouble && <p className="quiet pad">Drawing the map…</p>}
@@ -159,8 +161,8 @@ export default function Page() {
           ))}
         </footer>
       )}
-      {panel && proj && <div className="sheet"><Needs asks={proj.needs} onDone={() => void load()} onPick={(id) => { setPanel(false); go({ task: id, tab: "map" }); }} /></div>}
-      {where.task && <Drawer view={view} room={where.room} onPick={(id) => go({ task: id })} onClose={() => go({ task: null })} />}
+      {panel && proj && <div className="sheet"><Needs asks={proj.needs} room={where.room} onDone={() => void load()} onPick={(id) => { setPanel(false); go({ task: id, tab: "map" }); }} /></div>}
+      {where.task && <Drawer view={view} room={where.room} onPick={(id) => go({ task: id })} onClose={() => go({ task: null })} onChanged={() => { setTick((n) => n + 1); void load(); }} />}
     </main>
   );
 }

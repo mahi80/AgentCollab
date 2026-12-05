@@ -158,3 +158,80 @@ def test_a_project_is_created_with_its_documents_and_what_to_build(hub, admin):
     assert len(plans) == 1 and "Loan intake" in plans[0]["title"]
     built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
     assert "New project" in built and "Add document" in built and "/app/data/start" in built
+
+
+def test_the_board_and_what_a_person_does_with_a_task(hub, admin, agent):
+    """The board's columns as the classic board has them, a task added from it, and a task paused, resumed,
+    moved and handed on from its drawer, each said in words when it cannot be."""
+    be, first, second = _seeded(admin, agent)
+    agent("shop-frontend", "claude-code", ["code"], workspaces=["shop"])
+    c, app = signed_in(hub), {"X-AgentCollab": "app"}
+    b = c.get("/app/data/board", params={"room": "shop"}).json()
+    assert [(col["key"], [t["id"] for t in col["tasks"]]) for col in b["columns"]] == [
+        ("todo", [second["id"]]), ("doing", [first["id"]]), ("review", []), ("done", [])]  # nothing blocked: none
+    waiting = b["columns"][0]["tasks"][0]
+    assert waiting["after"] == [first["id"]] and waiting["can_move"] is True
+    assert b["agents"] == ["shop-backend", "shop-frontend"]
+    assert c.get("/app/data/board", params={"room": "nowhere"}).status_code == 404
+
+    new = {"room": "shop", "title": "Export orders", "detail": "as CSV", "requires": "code", "after": f"#{first['id']}",
+           "paths": "src/export/*", "budget": 120, "how": "task"}
+    assert c.post("/app/data/task", json=new).status_code == 403
+    assert c.post("/app/data/task", json={**new, "title": " "}, headers=app).status_code == 422
+    tid = c.post("/app/data/task", json=new, headers=app).json()["id"]
+    made = admin.task(tid)
+    assert made["depends_on"] == [first["id"]] and made["paths"] == ["src/export/*"] and made["budget"] == 120
+    assert c.post("/app/data/task", json={**new, "how": "plan", "title": "Refunds"}, headers=app).status_code == 200
+    assert [t["title"] for t in admin.tasks("shop") if t["kind"] == "plan"] == ["Plan: Refunds"]
+
+    view = c.get(f"/app/data/task/{first['id']}").json()
+    assert view["can"] == ["pause", "reopen", "assign"] and "shop-frontend" in view["agents"]
+    act = f"/app/data/task/{first['id']}/act"
+    assert c.post(act, json={"action": "pause"}).status_code == 403
+    assert c.post(act, json={"action": "explode"}, headers=app).status_code == 404
+    stays = c.post(act, json={"action": "move", "to": "done"}, headers=app)
+    assert stays.status_code == 409 and "stays where it is" in stays.json()["detail"]
+    assert c.post(act, json={"action": "pause", "reason": "wait for the client"}, headers=app).json() == {"ok": True}
+    assert admin.task(first["id"])["status"] == "blocked"
+    b = c.get("/app/data/board", params={"room": "shop"}).json()
+    assert [col["key"] for col in b["columns"]] == ["todo", "doing", "review", "blocked", "done"]
+    assert c.get(f"/app/data/task/{first['id']}").json()["can"][0] == "resume"
+    assert c.post(act, json={"action": "move", "to": "doing"}, headers=app).status_code == 200           # resumes it
+    assert admin.task(first["id"])["status"] == "claimed"
+    assert c.post(act, json={"action": "assign", "agent": "shop-frontend"}, headers=app).status_code == 200
+    assert admin.task(first["id"])["assignee"] == "shop-frontend"
+    nobody = c.post(act, json={"action": "assign", "agent": "ghost"}, headers=app)
+    assert nobody.status_code >= 400 and nobody.json()["detail"]
+    built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
+    assert "/app/data/board" in built and "Add work" in built and "Give it to" in built
+
+
+def test_each_kind_of_request_is_answered_where_it_is_shown(hub, admin, agent):
+    """A question by one of its choices, a permission once or always with what always covers, a plan with its
+    tasks in sight: the new view's list of what waits carries what each needs."""
+    admin.create_workspace("shop", "mahi80/shop")
+    arch = agent("shop-architect", "claude-code", ["plan", "code"], workspaces=["shop"])
+    c, app = signed_in(hub), {"X-AgentCollab": "app"}
+    arch.join("shop")
+    q = arch.ask("shop", "Which database?", options=["PostgreSQL", "SQLite"])
+    needs = {a["kind"]: a for a in c.get("/app/data/project", params={"room": "shop"}).json()["needs"]}
+    assert needs["question"]["choices"] == ["PostgreSQL", "SQLite"]
+    qid = needs["question"]["id"]
+    assert c.post(f"/app/data/decide/{qid}", json={"answer": " "}, headers=app).status_code == 422
+    assert c.post(f"/app/data/decide/{qid}", json={"answer": "PostgreSQL"}, headers=app).status_code == 200
+    left = c.get("/app/data/project", params={"room": "shop"}).json()["needs"]
+    assert q is not None and "question" not in {a["kind"] for a in left}
+
+    plan = admin.new_requirement("shop", "Checkout", "", workspace="shop")
+    arch.claim(task_id=plan["id"])
+    arch.submit_plan(plan["id"], "API first, then the page", [
+        {"key": "api", "title": "Cart API", "requires": ["code"], "budget": 150},
+        {"key": "ui", "title": "Cart page", "requires": ["code"], "depends_on": ["api"]}])
+    ask = next(a for a in c.get("/app/data/project", params={"room": "shop"}).json()["needs"] if a["kind"] == "plan")
+    assert ask["plan"]["summary"] == "API first, then the page"
+    assert ask["plan"]["tasks"] == [{"title": "Cart API", "who": "code", "size": 150},
+                                    {"title": "Cart page", "who": "code", "size": None}]
+    assert c.post(f"/app/data/decide/{ask['id']}", json={"approve": True}, headers=app).status_code == 200
+    assert {"Cart API", "Cart page"} <= {t["title"] for t in admin.tasks("shop")}
+    built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
+    assert "Allow always" in built and "deny_always" in built and "Or type an answer" in built
