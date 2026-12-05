@@ -447,3 +447,13 @@ h1, h2, h3 { font-family: var(--display); margin: 0; letter-spacing: -0.01em; }
 .sure { display: flex; gap: 6px; } .rows .deny, .sure .deny { border-color: var(--stuck); color: #92251e; }
 .rows li.gone b { text-decoration: line-through; color: var(--soft); }
 .may { margin: 12px 0 0; display: grid; gap: 4px; font-size: 13.5px; color: var(--soft); } .may div { display: flex; gap: 8px; } .may dt { font-weight: 700; color: var(--ink); min-width: 78px; } .may dd { margin: 0; }
+
+.blockhead { display: flex; justify-content: space-between; align-items: center; gap: 12px; } .blockhead .plain { padding: 6px 14px; }
+.planedit { list-style: decimal; padding-left: 22px; display: grid; gap: 6px; margin: 8px 0; }
+.planedit li { display: grid; grid-template-columns: minmax(0, 1fr) 76px auto; gap: 6px; align-items: center; }
+.planedit input { font: inherit; padding: 5px 8px; border: 1px solid var(--rail); border-radius: 7px; min-width: 0; background: #fff; }
+.planlook > .textlink { display: inline-block; margin-top: 6px; }
+
+.fold > summary { cursor: pointer; list-style-position: outside; } .fold > summary h2 { display: inline-block; margin: 0; }
+.fold > summary h2 span { font-family: inherit; font-size: 14px; color: var(--soft); font-weight: 600; margin-left: 6px; }
+.fold[open] > summary { margin-bottom: 6px; }

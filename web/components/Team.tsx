@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import * as api from "@/lib/api";
-import type { Member, Settings } from "@/lib/api";
+import type { Library, Member, Settings } from "@/lib/api";
+import Sheet from "@/components/Sheet";
 
 type Rule = { key: keyof Settings["rules"]; title: string; ask: string; choices: { value: string; word: string; means: string }[] };
 const RULES: Rule[] = [
@@ -46,6 +47,66 @@ function Agent({ m, laptops, busy, onRun }: { m: Member; laptops: string[]; busy
   );
 }
 
+function AddAgents({ room, onClose, onAdded }: { room: string; onClose: () => void; onAdded: (said: string) => void }) {
+  const [lib, setLib] = useState<Library | null>(null);
+  const [what, setWhat] = useState<"team" | "one">("team");
+  const [team, setTeam] = useState("");
+  const [role, setRole] = useState("");
+  const [preset, setPreset] = useState("claude");
+  const [name, setName] = useState("");
+  const [laptop, setLaptop] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    api.library().then((l) => { setLib(l); setTeam(l.teams[0]?.key || ""); setRole(l.roles[0]?.role || ""); setPreset(l.roles[0]?.preset || "claude"); setLaptop(l.laptops[0] || ""); })
+      .catch((e) => setNote(e.message));
+  }, []);
+  async function add(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true); setNote("");
+    try {
+      const got = await api.addAgents(what === "team" ? { room, laptop, team } : { room, laptop, role, preset, name });
+      onAdded(`${got.added.join(", ")} added and asked to start on ${got.laptop}.`);
+    } catch (err) { setNote((err as Error).message); } finally { setBusy(false); }
+  }
+  const picked = lib?.teams.find((t) => t.key === team), one = lib?.roles.find((r) => r.role === role);
+  return (
+    <Sheet title={`Add agents to ${room}`} onClose={onClose} busy={busy}>
+      {!lib && !note && <p className="quiet">One moment…</p>}
+      {lib && (
+        <form className="stack" onSubmit={add}>
+          {lib.laptops.length === 0 && <p className="trouble">None of your laptops is reporting now, so there is nowhere to start an agent. On the laptop with the code: <code>agentcollab daemon --repo .</code></p>}
+          <fieldset>
+            <legend>What to add</legend>
+            <label className="pick"><input type="radio" name="what" checked={what === "team"} onChange={() => setWhat("team")} disabled={busy} />
+              <span>A ready-made team{" "}
+                <select value={team} onChange={(e) => setTeam(e.target.value)} disabled={busy || what !== "team"} aria-label="Team">{lib.teams.map((t) => <option key={t.key} value={t.key}>{t.title}</option>)}</select>
+                {what === "team" && picked && <small>{picked.about} It adds: {picked.members.join(", ")}.</small>}</span></label>
+            <label className="pick"><input type="radio" name="what" checked={what === "one"} onChange={() => setWhat("one")} disabled={busy} />
+              <span>One agent, as a{" "}
+                <select value={role} onChange={(e) => { setRole(e.target.value); setPreset(lib.roles.find((r) => r.role === e.target.value)?.preset || preset); }} disabled={busy || what !== "one"} aria-label="Role">{lib.roles.map((r) => <option key={r.role} value={r.role}>{r.title}</option>)}</select>
+                {what === "one" && one && <small>{one.about}</small>}</span></label>
+          </fieldset>
+          {what === "one" && (
+            <div className="two">
+              <label>Its name <span className="opt">optional</span>
+                <input value={name} onChange={(e) => setName(e.target.value.replace(/\s+/g, "-"))} placeholder={`${room}-${role}`} disabled={busy} autoCapitalize="none" spellCheck={false} /></label>
+              <label>The CLI it runs
+                <select className="wide" value={preset} onChange={(e) => setPreset(e.target.value)} disabled={busy}>{lib.presets.map((x) => <option key={x}>{x}</option>)}</select></label>
+            </div>
+          )}
+          <label>Start on
+            <select className="wide" value={laptop} onChange={(e) => setLaptop(e.target.value)} disabled={busy || !lib.laptops.length}>{lib.laptops.map((l) => <option key={l}>{l}</option>)}</select></label>
+          <p className="hint">That laptop needs a clone of the project's repository and the agent's CLI signed in. Its daemon gets each agent its token: none is shown here.</p>
+          {note && <p className="trouble" role="alert">{note}</p>}
+          <div className="row end"><button type="button" className="plain" onClick={onClose} disabled={busy}>Cancel</button>
+            <button className="go" disabled={busy || !laptop}>{busy ? "Adding…" : "Add and start"}</button></div>
+        </form>
+      )}
+      {!lib && note && <p className="trouble" role="alert">{note}</p>}
+    </Sheet>
+  );
+}
+
 /** How the project is run and who is on it: the rules, the agents, the stage. */
 export default function Team({ room, tick }: { room: string; tick: number }) {
   const [s, setS] = useState<Settings | null>(null);
@@ -53,6 +114,7 @@ export default function Team({ room, tick }: { room: string; tick: number }) {
   const [said, setSaid] = useState("");
   const [busy, setBusy] = useState(false);
   const [most, setMost] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
 
   const load = useCallback(() => api.settings(room).then((d) => { setS(d); setNote(""); }).catch((e) => setNote(e.message)), [room]);
   useEffect(() => { void load(); }, [load, tick]);
@@ -72,10 +134,10 @@ export default function Team({ room, tick }: { room: string; tick: number }) {
         {note && <p className="trouble" role="alert">{note}</p>}
 
         <section className="block">
-          <h2>Agents</h2>
+          <div className="blockhead"><h2>Agents</h2><button className="plain" onClick={() => setAdding(true)}>Add agents</button></div>
           <p className="quiet">{s.repo ? `Working on ${s.repo}. ` : ""}{s.running} running now.</p>
           {s.attention.length > 0 && <ul className="attention">{s.attention.map((a, i) => <li key={i}>{a}</li>)}</ul>}
-          {s.members.length === 0 && <p className="quiet">No agents yet. Let the hub run them below, or add a team in the classic view.</p>}
+          {s.members.length === 0 && <p className="quiet">No agents yet. Let the hub run them below, or add a team.</p>}
           <ul className="members">{s.members.map((m) => (
             <Agent key={m.name} m={m} laptops={s.laptops} busy={busy}
               onRun={(mm, a, on) => void doing(() => api.runAgent(mm.name, a, on), a === "start" ? `${mm.name} was asked to start.` : `${mm.name} was asked to stop.`)} />
@@ -120,7 +182,7 @@ export default function Team({ room, tick }: { room: string; tick: number }) {
                 : <p className="quiet">This is the last stage.</p>}
           </>) : <p className="quiet">This project is not run in stages.</p>}
         </section>
-        <p className="quiet"><a href={`/?room=${encodeURIComponent(room)}`}>Add agents from the library, tokens and people are in the classic view</a></p>
+        {adding && <AddAgents room={room} onClose={() => setAdding(false)} onAdded={(t) => { setAdding(false); setSaid(t); void load(); }} />}
       </div>
     </section>
   );

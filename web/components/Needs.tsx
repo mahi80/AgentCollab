@@ -7,10 +7,11 @@ const DOC: Record<string, string> = { architecture: "Architecture", tech_stack: 
 
 /** What waits for this person, each answered where it is: a question by one of its choices or a line, a permission
  *  once or always, a plan after a look at its tasks, anything else with Approve or Reject. */
-export default function Needs({ asks, room, onDone, onPick }: { asks: Ask[]; room: string; onDone: () => void; onPick: (id: number) => void }) {
+export default function Needs({ asks, room, onDone, onPick, onDoc }: { asks: Ask[]; room: string; onDone: () => void; onPick: (id: number) => void; onDoc: (id: number) => void }) {
   const [busy, setBusy] = useState<number | null>(null);
   const [why, setWhy] = useState<Record<number, string>>({});
   const [said, setSaid] = useState<string>("");
+  const [edit, setEdit] = useState<Record<number, Record<string, unknown>[]>>({});   // a plan's tasks as the person changed them
 
   async function answer(a: Ask, body: Answer, done: string) {
     setBusy(a.id); setSaid("");
@@ -41,11 +42,29 @@ export default function Needs({ asks, room, onDone, onPick }: { asks: Ask[]; roo
             {a.more && <details><summary>The whole request</summary><pre>{a.more}</pre></details>}
 
             {a.plan && (a.plan.tasks.length > 0 || a.plan.summary) && (
-              <details className="planlook" open={a.plan.tasks.length <= 8}>
-                <summary>{a.plan.tasks.length ? `The plan: ${a.plan.tasks.length} task${a.plan.tasks.length === 1 ? "" : "s"}` : "What it says"}</summary>
+              <details className="planlook" open={a.plan.tasks.length <= 8 || !!edit[a.id]}>
+                <summary>{a.plan.tasks.length ? `The plan: ${(edit[a.id] || a.plan.tasks).length} task${(edit[a.id] || a.plan.tasks).length === 1 ? "" : "s"}` : "What it says"}</summary>
                 {a.plan.summary && <p>{a.plan.summary}</p>}
-                {a.plan.design.length > 0 && <p className="quiet">Comes with the design: {a.plan.design.map((k) => DOC[k] || k).join(", ")}.</p>}
-                <ol>{a.plan.tasks.map((t, i) => <li key={i}>{t.title} <span className="quiet">{t.who}{t.size ? `, about ${t.size} lines` : ""}</span></li>)}</ol>
+                {a.plan.docs.length > 0 && <p className="quiet">Comes with the design:{" "}
+                  {a.plan.docs.map((d, i) => <span key={d.id}>{i ? ", " : ""}<button className="textlink" onClick={() => onDoc(d.id)}>{DOC[d.key] || d.key}</button></span>)}. Read them under Documents, then come back.</p>}
+                {edit[a.id] ? (
+                  <ol className="planedit">{edit[a.id].map((t, i) => {
+                    const set = (part: Record<string, unknown>) => setEdit({ ...edit, [a.id]: edit[a.id].map((x, j) => (j === i ? { ...x, ...part } : x)) });
+                    return (
+                      <li key={i}>
+                        <label className="sr" htmlFor={`pt-${a.id}-${i}`}>Task {i + 1}</label>
+                        <input id={`pt-${a.id}-${i}`} value={String(t.title || "")} onChange={(e) => set({ title: e.target.value })} />
+                        <label className="sr" htmlFor={`ps-${a.id}-${i}`}>Size of task {i + 1} in changed lines</label>
+                        <input id={`ps-${a.id}-${i}`} className="size" type="number" min={1} placeholder="lines" value={typeof t.budget === "number" ? t.budget : ""}
+                          onChange={(e) => set({ budget: Number(e.target.value) > 0 ? Math.round(Number(e.target.value)) : null })} />
+                        <button type="button" className="textlink" disabled={edit[a.id].length < 2} onClick={() => setEdit({ ...edit, [a.id]: edit[a.id].filter((_, j) => j !== i) })}>Remove</button>
+                      </li>
+                    );
+                  })}</ol>
+                ) : <ol>{a.plan.tasks.map((t, i) => <li key={i}>{t.title} <span className="quiet">{t.who}{t.size ? `, about ${t.size} lines` : ""}</span></li>)}</ol>}
+                {a.plan.raw && a.plan.raw.length > 0 && (edit[a.id]
+                  ? <button type="button" className="textlink" onClick={() => { const rest = { ...edit }; delete rest[a.id]; setEdit(rest); }}>Discard my changes to the tasks</button>
+                  : <button type="button" className="textlink" onClick={() => setEdit({ ...edit, [a.id]: a.plan!.raw!.map((x) => ({ ...x })) })}>Change the tasks before approving</button>)}
               </details>
             )}
 
@@ -69,10 +88,10 @@ export default function Needs({ asks, room, onDone, onPick }: { asks: Ask[]; roo
             </>) : (<>
               {note("A note with your answer", "A note with your answer")}
               <div className="row wrap">
-                <button className="yes" disabled={off} onClick={() => answer(a, { approve: true }, "Approved")}>Approve</button>
+                <button className="yes" disabled={off} onClick={() => answer(a, edit[a.id] ? { approve: true, plan: edit[a.id] } : { approve: true }, edit[a.id] ? "Approved with your changes" : "Approved")}>{edit[a.id] ? "Approve with my changes" : "Approve"}</button>
                 <button className="no" disabled={off} onClick={() => answer(a, { approve: false }, "Rejected")}>Reject</button>
-                {(a.kind === "plan" || a.kind === "change" || a.kind === "design") && (
-                  <a className="textlink" href={`/?room=${encodeURIComponent(room || a.room)}&tab=work`}>Edit or read it whole in the classic view</a>
+                {(a.kind === "change") && (
+                  <a className="textlink" href={`/?room=${encodeURIComponent(room || a.room)}&tab=work`}>Read the change request whole in the classic view</a>
                 )}
               </div>
             </>)}

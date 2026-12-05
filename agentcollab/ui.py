@@ -781,8 +781,13 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             out["reach"] = (options[0] if options else a.get("ref") or "")[:300]
         elif a["kind"] in ("plan", "change", "design") and a.get("task_id"):
             plan = (store.get_task(a["task_id"]) or {}).get("plan") or {}
+            made = plan.get("design") or {}
             out["plan"] = {"summary": str(plan.get("summary") or "")[:1200],
-                           "design": sorted((plan.get("design") or {}).keys()),
+                           "design": sorted(made.keys()),
+                           "docs": [{"key": k, "id": d["artifact"], "version": d.get("version")}
+                                    for k, d in made.items() if isinstance(d, dict) and d.get("artifact")],
+                           # the tasks whole, for a person who changes them before approving (plans only)
+                           "raw": (plan.get("tasks") or [])[:80] if a["kind"] == "plan" else None,
                            "tasks": [{"title": str(x.get("title") or "")[:200],
                                       "who": x.get("assignee") if x.get("assignee") not in (None, "", "any")
                                       else " ".join(x.get("requires") or []) or "anyone",
@@ -1056,6 +1061,49 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         if status >= 400:
             raise HTTPException(status, err(status, got) or "that did not happen")
         return {"ok": True, "machine": machine}
+
+    @app.get("/app/data/library", include_in_schema=False)
+    async def app_library(request: Request):
+        """Who can be added to a project: the ready-made teams and every role as an agent."""
+        me = app_need(request)
+        from .roles import library
+        lib = library()
+        return {"teams": [{"key": t["key"], "title": t["title"], "about": t["about"],
+                           "members": [m["name"] for m in t["members"]]} for t in lib["teams"]],
+                "roles": [{"role": a["role"], "title": a["title"], "about": a["about"], "preset": a["preset"]}
+                          for a in lib["agents"]],
+                "presets": sorted(lib["presets"]), "laptops": [m["name"] for m in my_laptops(me)]}
+
+    @app.post("/app/data/library", include_in_schema=False)
+    async def app_library_add(request: Request):
+        """Add a ready-made team or one agent of a role to a project, started on one of this person's laptops
+        (the laptop's daemon gets each agent its token: none is shown)."""
+        from .roles import PRESET_RUNTIME
+        me = app_need(request, mutate=True)
+        body = await request.json()
+        ws, laptop = room_ws(str(body.get("room") or "")), str(body.get("laptop") or "")
+        if not ws:
+            raise HTTPException(404, "this room is not a project")
+        if laptop not in [m["name"] for m in my_laptops(me)]:
+            raise HTTPException(409, "agents are started on one of your laptops, and none of that name is reporting "
+                                     "now: start its daemon first (agentcollab daemon --repo .)")
+        if body.get("team"):
+            status, got = await api(request, "POST", "/api/library/team", json={
+                "team": str(body["team"]), "workspace": ws, "prefix": f"{ws}-"})
+            made = got.get("agents") if status < 400 and isinstance(got, dict) else []
+        else:
+            preset = str(body.get("preset") or "claude")
+            if preset not in PRESET_RUNTIME:
+                raise HTTPException(422, f"the CLI is one of: {', '.join(sorted(PRESET_RUNTIME))}")
+            name = str(body.get("name") or "").strip() or f"{ws}-{body.get('role')}"
+            status, got = await api(request, "POST", "/api/agents", json={
+                "name": name, "runtime": PRESET_RUNTIME[preset], "roles": [str(body.get("role") or "")],
+                "workspaces": [ws]})
+            made = [{**got, "preset": preset}] if status < 400 and isinstance(got, dict) else []
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "not added")
+        await started(request, made, ws, laptop)
+        return {"added": [m["agent"]["name"] for m in made], "laptop": laptop}
 
     @app.post("/app/data/stage/advance", include_in_schema=False)
     async def app_advance(request: Request):
@@ -1409,8 +1457,14 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             status, got = await api(request, "POST", f"/api/permissions/{aid}/decide",
                                     json={"decision": how, "message": why})
         else:
-            status, got = await api(request, "POST", f"/api/approvals/{aid}/decide",
-                                    json={"approve": yes, "reason": why})
+            payload: dict = {"approve": yes, "reason": why}
+            edited = body.get("plan")
+            if edited is not None:              # a plan approved with its tasks changed by the person
+                if asked["kind"] != "plan" or not yes or not isinstance(edited, list) or not edited \
+                        or not all(isinstance(x, dict) and str(x.get("title") or "").strip() for x in edited):
+                    raise HTTPException(422, "an edited plan is approved with at least one task, each with a title")
+                payload.update(plan=edited, reason=why or "approved with edits")
+            status, got = await api(request, "POST", f"/api/approvals/{aid}/decide", json=payload)
         if status >= 400:
             raise HTTPException(status, err(status, got) or "refused")
         return {"id": aid, "status": got.get("status") if isinstance(got, dict) else None}

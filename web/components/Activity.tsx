@@ -41,8 +41,8 @@ export default function Activity({ room, tick }: { room: string; tick: number })
 
         {part === "asked" && (<>
           {d.rules.length > 0 && (
-            <section className="block">
-              <h2>Standing answers</h2>
+            <details className="block fold" open={d.rules.length <= 6}>
+              <summary><h2>Standing answers <span>{d.rules.length}</span></h2></summary>
               <p className="quiet">Permission requests that are answered without asking, because somebody chose Always.</p>
               <ul className="rows">{d.rules.map((r) => (
                 <li key={r.id}>
@@ -51,7 +51,7 @@ export default function Activity({ room, tick }: { room: string; tick: number })
                   {r.can && <button disabled={busy} onClick={() => void doing(() => api.removeRule(r.id), "Removed: it will be asked again.")}>Remove</button>}
                 </li>
               ))}</ul>
-            </section>
+            </details>
           )}
           <section className="block">
             <h2>Requests and answers</h2>

@@ -350,3 +350,38 @@ def test_tokens_laptops_and_people_from_the_new_view(hub, admin):
     assert gone.status_code == 200
     built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
     assert "shown this once" in built and "/app/data/account" in built
+
+
+def test_a_plan_is_changed_before_it_is_approved_and_agents_are_added(hub, admin, agent):
+    """A plan's tasks whole, so a person can drop or rename one and approve the rest; and the library a team or an
+    agent is added from, which needs a laptop to start them on."""
+    admin.create_workspace("shop", "mahi80/shop")
+    arch = agent("shop-architect", "claude-code", ["plan", "code"], workspaces=["shop"])
+    c, app = signed_in(hub), {"X-AgentCollab": "app"}
+    plan = admin.new_requirement("shop", "Checkout", "", workspace="shop")
+    arch.claim(task_id=plan["id"])
+    arch.submit_plan(plan["id"], "API, page, emails", [
+        {"key": "api", "title": "Cart API", "requires": ["code"], "budget": 150},
+        {"key": "ui", "title": "Cart page", "requires": ["code"], "depends_on": ["api"]},
+        {"key": "mail", "title": "Order emails", "requires": ["code"]}])
+    ask = next(a for a in c.get("/app/data/project", params={"room": "shop"}).json()["needs"] if a["kind"] == "plan")
+    raw = ask["plan"]["raw"]
+    assert [t["key"] for t in raw] == ["api", "ui", "mail"] and ask["plan"]["docs"] == []
+    decide = f"/app/data/decide/{ask['id']}"
+    assert c.post(decide, json={"approve": True, "plan": []}, headers=app).status_code == 422
+    assert c.post(decide, json={"approve": True, "plan": [{"key": "x", "title": " "}]}, headers=app).status_code == 422
+    assert c.post(decide, json={"approve": False, "plan": raw}, headers=app).status_code == 422
+    kept = [{**raw[0], "title": "Cart API v2"}, raw[1]]
+    assert c.post(decide, json={"approve": True, "plan": kept}, headers=app).status_code == 200
+    titles = {t["title"] for t in admin.tasks("shop")}
+    assert {"Cart API v2", "Cart page"} <= titles and "Order emails" not in titles
+
+    lib = c.get("/app/data/library").json()
+    assert lib["teams"] and lib["roles"] and "claude" in lib["presets"] and lib["laptops"] == []
+    add = {"room": "shop", "laptop": "", "team": lib["teams"][0]["key"]}
+    assert c.post("/app/data/library", json=add).status_code == 403
+    nowhere = c.post("/app/data/library", json=add, headers=app)
+    assert nowhere.status_code == 409 and "laptops" in nowhere.json()["detail"]
+    assert [a["name"] for a in admin.agents() if a["kind"] == "agent"] == ["shop-architect"]   # nobody half added
+    built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
+    assert "Approve with my changes" in built and "Add and start" in built

@@ -16,7 +16,8 @@ export type Ask = {
   id: number; kind: string; what: string; who: string; room: string; task: number | null; at: number;
   why: string; more: string; word: string;
   choices?: string[]; reach?: string;
-  plan?: { summary: string; design: string[]; tasks: { title: string; who: string; size: number | null }[] };
+  plan?: { summary: string; design: string[]; tasks: { title: string; who: string; size: number | null }[];
+    docs: { key: string; id: number; version: number | null }[]; raw: Record<string, unknown>[] | null };
 };
 export type TaskBrief = {
   id: number; title: string; kind: string; status: string; claimed_by: string | null; assignee: string | null;
@@ -68,7 +69,8 @@ async function ask<T>(path: string, init?: RequestInit): Promise<T> {
 export const home = () => ask<Home>("/app/data/home");
 export const project = (room: string) => ask<Project>(`/app/data/project?room=${encodeURIComponent(room)}`);
 export const task = (id: number) => ask<TaskView>(`/app/data/task/${id}`);
-export type Answer = { approve?: boolean; reason?: string; decision?: "allow_once" | "allow_always" | "deny_once" | "deny_always"; answer?: string };
+export type Answer = { approve?: boolean; reason?: string; decision?: "allow_once" | "allow_always" | "deny_once" | "deny_always"; answer?: string;
+  plan?: Record<string, unknown>[] };
 export const decide = (id: number, a: Answer) =>
   ask<{ id: number; status: string | null }>(`/app/data/decide/${id}`, {
     method: "POST", headers: { "Content-Type": "application/json", "X-AgentCollab": "app" }, body: JSON.stringify(a),
@@ -206,3 +208,10 @@ export type Account = {
 export const account = () => ask<Account>("/app/data/account");
 export const accountDo = (what: string, body: Record<string, string | number>) =>
   change(`/app/data/account/${what}`, body) as Promise<{ ok: boolean; token: string | null; name: string; email: string | null }>;
+
+/* ---- adding agents to a project ---- */
+export type Library = { teams: { key: string; title: string; about: string; members: string[] }[];
+  roles: { role: string; title: string; about: string; preset: string }[]; presets: string[]; laptops: string[] };
+export const library = () => ask<Library>("/app/data/library");
+export const addAgents = (b: { room: string; laptop: string; team?: string; role?: string; preset?: string; name?: string }) =>
+  change("/app/data/library", b) as Promise<{ added: string[]; laptop: string }>;
