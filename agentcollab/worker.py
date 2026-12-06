@@ -1081,6 +1081,34 @@ class Worker:
             return
         self.client.submit_design(t["id"], written, rest.strip()[:4000])
 
+    def swarm_rehearsal(self, t: dict, head: str, code_at: str | None) -> str:
+        """The rehearsal by a swarm, when this machine has a model set for one (AGENTCOLLAB_SWARM_URL and _MODEL):
+        this agent's CLI sets up the world and the people, then every person is its own short call to that model
+        for four rounds. "" when there is no such model or the setting up did not come out: the caller falls back
+        to one agent playing every part."""
+        from . import swarm
+        cfg = swarm.config()
+        if not cfg:
+            return ""
+        try:
+            ask, _ = self.with_documents(
+                t, lambda docs: head + ("\nProject documents:" + docs if docs else "") + "\n\n" + swarm.PEOPLE)
+            code, out = self.run_cli(ask, cwd=code_at, task_id=t["id"], purpose="consult", edits=False)
+            world, cast = swarm.setup(out) if code == 0 else ("", [])
+            if not world or len(cast) < 6:
+                return ""
+
+            def alive(n: int) -> None:
+                try:
+                    self.client.heartbeat(t["id"], f"simulation: {len(cast)} agents, round {n + 1} of 4")
+                except HubError:
+                    pass
+            rounds = swarm.run(cfg, world, cast, each_round=alive)
+            return swarm.report(t["title"].split(": ", 1)[-1], world, cast, rounds, cfg)
+        except Exception as e:      # a rehearsal that fails must not take the answer with it
+            self.log(f"[{self.name}] task #{t['id']}: the swarm did not run ({e!r}); one agent plays every part")
+            return ""
+
     def do_consult(self, t: dict) -> None:
         """A consulting question: worked out from the project's documents and what the agent knows, answered as
         one document that takes a position. Nothing in the code is changed."""
@@ -1089,6 +1117,8 @@ class Worker:
         sim = ""
         with self.at_base(t) as code_at:
             if consult.SIM_MARK in t["detail"]:         # the rehearsal first; the answer is written from it
+                sim = self.swarm_rehearsal(t, head, code_at)
+            if consult.SIM_MARK in t["detail"] and not sim:     # no swarm here: one agent plays every part
                 ask, _ = self.with_documents(
                     t, lambda docs: head + ("\nProject documents:" + docs if docs else "") + "\n\n" + consult.SIMULATE)
                 code, out = self.run_cli(ask, cwd=code_at, task_id=t["id"], purpose="consult", edits=False)

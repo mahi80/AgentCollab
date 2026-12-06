@@ -86,6 +86,17 @@ def test_a_question_is_asked_answered_and_kept(admin, agent, hub, tmp_path):
     seen = c.get("/app/data/consult", params={"room": "shop"}).json()["asked"]
     assert [(a["status"], a["doc"]) for a in seen if a["id"] == t["id"]] == [("done", doc["id"])]
 
+    # build what it recommends: a requirement with the answer attached, and the question says where it led
+    assert c.post(f"/app/data/consult/{more.json()['id']}/build", json={}, headers=app).status_code == 409   # open
+    built = c.post(f"/app/data/consult/{t['id']}/build", json={}, headers=app)
+    assert built.status_code == 200, built.text
+    plan = admin.task(built.json()["plan"])
+    assert plan["kind"] == "plan" and plan["title"].endswith("Which market should we enter first, India or China?")
+    assert f"consulting answer #{t['id']}" in plan["detail"] and "Recommendation:\nEnter India first" in plan["detail"]
+    seen = c.get("/app/data/consult", params={"room": "shop"}).json()["asked"]
+    assert [a["led_to"] for a in seen if a["id"] == t["id"]] == [plan["id"]]
+    assert c.post(f"/app/data/consult/{t['id']}/build", json={}, headers=app).status_code == 409           # once
+
 
 def test_a_launch_is_rehearsed_first_when_that_is_asked(admin, agent, hub, tmp_path):
     """Simulate first: the worker rehearses the launch in one run, writes the answer from it in a second, and both

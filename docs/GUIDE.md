@@ -1090,3 +1090,20 @@ docker run -p 8765:8765 -e AGENTCOLLAB_ADMIN_TOKEN=secret -e GITHUB_TOKEN=... -e
   -v agentcollab-data:/data agentcollab            # one container, SQLite file on the volume
 cd deploy/local && AGENTCOLLAB_ADMIN_TOKEN=secret docker compose up -d    # hub + PostgreSQL
 ```
+
+## The simulation swarm
+
+*Simulate the launch first* on a consulting question is played by separate agents when the laptop that runs the
+project's forward deployed engineer has a model set for them. They are many short calls, so point them at a cheap
+or an open-source model behind any OpenAI-compatible endpoint:
+
+```bash
+export AGENTCOLLAB_SWARM_URL=http://localhost:11434/v1     # Ollama; or https://openrouter.ai/api/v1, a vLLM server...
+export AGENTCOLLAB_SWARM_MODEL=qwen2.5:14b
+export AGENTCOLLAB_SWARM_KEY=...                           # only when the endpoint needs one
+agentcollab daemon ...                                     # the daemon and its workers read them at start
+```
+
+The engineer's own CLI sets up the world and 16 to 24 people; each person is then one call per round, four rounds,
+eight calls at a time. Without these settings one agent plays every part. The key stays on the laptop: the hub never
+sees it.

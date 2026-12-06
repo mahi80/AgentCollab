@@ -1462,6 +1462,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                 out.append({"id": t["id"], "question": asked[:4000], "by": t["created_by"], "at": t["created_at"],
                             "status": t["status"], "who": t["claimed_by"] or "", "doc": doc.get("artifact"),
                             "sim": doc.get("simulation"), "simulate": consult.SIM_MARK in t["detail"],
+                            "led_to": doc.get("led_to"),
                             "says": (t["result"] or "")[:600] if t["status"] == "done" else ""})
         return {"can": bool(me.get("decides")), "asked": out[::-1]}
 
@@ -1479,6 +1480,40 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         if status >= 400:
             raise HTTPException(status if status in (403, 404, 409) else 422, err(status, got) or "not asked")
         return {"id": got["id"]}
+
+    @app.post("/app/data/consult/{tid}/build", include_in_schema=False)
+    async def app_build_consult(request: Request, tid: int):
+        """Build what a consulting answer recommends: its recommendation and next steps become a requirement, with
+        the answer (and its simulation) attached, for the forward deployed engineer to design and plan; and the
+        question says which plan it led to."""
+        app_need(request, mutate=True)
+        t = store.require_task(tid)
+        doc = (t["plan"] or {}).get("doc") or {}
+        if t["kind"] != "consult" or t["status"] != "done" or not doc.get("artifact"):
+            raise HTTPException(409, "only an answered consulting question can be built")
+        if doc.get("led_to"):
+            raise HTTPException(409, f"this answer already led to plan #{doc['led_to']}")
+        art = store.require_artifact(doc["artifact"])
+        text = store.get_version(art["id"], art["current_version"])["text"]
+
+        def part(head: str) -> str:
+            m = re.search(rf"^## {head}[^\n]*\n(.+?)(?=^## |\Z)", text, re.S | re.M)
+            return m.group(1).strip()[:3000] if m else ""
+        asked = t["title"].split(": ", 1)[-1]
+        detail = (f"Build what consulting answer #{tid} recommends. Its document “{art['name']}” is attached: read "
+                  "it whole before you design, and keep to its recommendation; where the design must depart from "
+                  "it, say so in the plan's summary.\n\n"
+                  + (f"Recommendation:\n{part('Recommendation')}\n\n" if part("Recommendation") else "")
+                  + (f"Next steps:\n{part('Next steps')}\n" if part("Next steps") else ""))
+        status, got = await api(request, "POST", "/api/requirements", json={
+            "room": t["room"], "title": asked[:160], "detail": detail, "workspace": t["workspace"],
+            "artifacts": [a for a in (doc["artifact"], doc.get("simulation")) if a]})
+        if status >= 400 or not isinstance(got, dict) or "id" not in got:
+            raise HTTPException(status if status in (403, 404, 409) else 422, err(status, got) or "not started")
+        store.update_task(tid, plan=json.dumps({**(t["plan"] or {}), "doc": {**doc, "led_to": got["id"]}}))
+        store.note(tid, f"led to plan #{got['id']}")
+        await events.emit("task", store.require_task(tid))
+        return {"plan": got["id"]}
 
     @app.get("/app/data/twin", include_in_schema=False)
     async def app_twin(request: Request, room: str):
