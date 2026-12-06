@@ -11,8 +11,10 @@ flowchart LR
 
   subgraph Agents["🤖 Agents — any surface, any vendor"]
     D["Desktop / IDE<br/>Claude Desktop · Codex app · Qoder · Cursor"]
-    T["Terminal workers<br/>claude · codex · qwen · gemini"]
+    T["Terminal workers<br/>claude · codex · qwen · gemini · hermes (ACP)"]
     CR["claudeReasoning<br/>(self-hosted, open models)"]
+    OWN["Your own agents<br/>LangGraph · CrewAI · OpenAI Agents · JS (SDKs)"]
+    SPEC["Specialists<br/>A2A agents · web addresses (n8n, Zapier)"]
     SUP["Orchestrator / supervisor<br/>agentcollab orchestrate"]
   end
 
@@ -27,8 +29,13 @@ flowchart LR
     VER["Verify runners<br/>locust/k6 · Playwright · bandit · pip-audit · Trivy · ZAP"]
     DEP["Deployments<br/>GitHub Actions dispatch · local command"]
     TWIN["Twin<br/>reconciles tasks ↔ issues, documents ↔ pages"]
-    DB[("PostgreSQL<br/>(or a SQLite file)<br/>+ document files on disk")]
+    A2AS["A2A server<br/>/.well-known/agent-card.json · /a2a"]
+    ACT["Actions and alerts<br/>email · Slack · HubSpot · webhooks (after a yes)<br/>Slack · Teams · email alerts"]
+    SIGN["Sign-in<br/>tokens · Google · any OIDC (Okta, Entra ID)<br/>projects per person"]
+    DB[("PostgreSQL<br/>(or a SQLite file)<br/>+ original files in the database")]
   end
+  EXT["Other systems<br/>hire a project over A2A"]
+  OUT["Slack · Teams · mail server · HubSpot · Zapier/n8n"]
 
   GH["GitHub<br/>repos · PRs · Actions · webhooks"]
   ATL["Jira · Confluence<br/>issues · pages · webhook"]
@@ -41,6 +48,10 @@ flowchart LR
   T -- "worker · SDK" --> API
   CR -- "adapter + its MCP bridge" --> API
   SUP --> API
+  OWN -- "SDK (Python, npm)" --> API
+  API -- "A2A messages · signed POSTs" --> SPEC
+  EXT -- "A2A JSON-RPC" --> A2AS --> API
+  ACT --> OUT
   API --- ORCH & SDLC & PIPE & REC & VER & DEP & TWIN
   ORCH & SDLC & PIPE & REC & DEP & TWIN --- DB
   TWIN <-- "REST · poll or webhook" --> ATL
@@ -62,6 +73,10 @@ flowchart LR
 | Agents never hold the GitHub token | The hub alone opens PRs/merges; agents only push their own branches → least privilege. |
 | Deterministic policy engine + LLM supervisor | Hard guarantees (secrets, protected paths, scope, budgets) don't depend on a model's judgement. |
 | Web app + SSE | A Next.js app built to static files and served by the hub at /app (nothing else to host), reading the hub's JSON over the signed-in session, with live updates over one stream; same API rules as agents. Home lists what waits for a person and a tile per project; a project has Documents, Graph, Board, Chat, Team and Activity. Its two typefaces (Bricolage Grotesque, Figtree) are served by the hub. The server renders only the sign-in page; everything after it is the app |
+| Specialists take only their skill's tasks | An agent built for one job (an A2A agent, a web address, `Teammate(skills=...)`) never claims whatever is next; plans route a step to it with `requires: [skill:<id>]`, and builders call it mid-work |
+| A2A both ways | Agents of any vendor join by their Agent Card, and each project is itself an A2A agent other systems can hire, so no glue code is needed on either side |
+| Actions wait for a person; keys stay on the hub | Email, Slack, CRM and webhook actions are approved word for word by a lead, then done by the hub with keys no agent ever holds |
+| Secrets apart on a shared server | On one big server (`deploy/server/setup.sh`) the hub's token, the agents' API keys and the daemon's token live in separate files; an agent never sees the hub's |
 | Original files in the database | Each version's bytes are kept in `artifact_blobs` (`bytea` on PostgreSQL) as well as on disk, so a host whose disk is wiped on deploy keeps them; `AGENTCOLLAB_DB_FILE_MB` caps one file |
 | A fallback model, not a stuck task | A worker whose CLI stops on a usage or rate limit reruns that building step on an OpenAI-compatible open model; planning and reviews never fall back |
 | The swarm next to the hub | The hub plays the simulation's rounds on a model it is given or a local Ollama it finds, so laptops need no model of their own |
@@ -241,6 +256,12 @@ Starters (`agentcollab/starters`: `app`, `azure`, `azure-messaging`, `aws`, `gcp
 A run begins when `compose up --wait` returns, so a service with a healthcheck is waited for and recorded as `healthy`. `examples/azure-function` uses that as a gate: its test runner's healthcheck asks Cosmos DB, Blob Storage, Redis and the Function app, and only then do the tests (the Function, its Data Factory pipeline, its Container App definition) start.
 
 ## 6. Deployment
+
+| Shape | How | Fits |
+|---|---|---|
+| One laptop | `agentcollab serve` | Trying it |
+| **One big server** | `sudo bash deploy/server/setup.sh`: hub, PostgreSQL, the agents' daemon, Docker sandboxes and an optional Ollama model as services | A team or a client who wants everything in one place behind their firewall |
+| Hub in the cloud, agents on laptops | Render, a VM with `deploy/public`, or managed containers (one instance) | Several people, each with their own CLI logins |
 
 ### Local server (one machine / LAN)
 

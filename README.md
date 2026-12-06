@@ -177,12 +177,13 @@ One agent in one terminal is great for one change. Once you run several, you bec
 ## How it fits together
 
 ```
- DESKTOP          Claude Desktop · Codex app ─────┐
- IDE              Qoder · Cursor · Codex/Claude IDE ┼─ MCP bridge ─┐
- TERMINAL (live)  claude · codex · qwen · gemini ──┘               │
- TERMINAL (hands-off)  agentcollab worker --preset … ──────────────┼──►  AgentCollab hub (orchestrator)  ◄── GitHub PRs, CI webhooks
- SUPERVISOR       agentcollab orchestrate --preset claude ─────────┤     brief · policy · tasks · reviews · docs
- YOU              Web app: documents, graph, board, chat, team, activity, and what waits for you
+ DESKTOP / IDE    Claude Desktop · Codex app · Qoder · Cursor ── MCP ──┐
+ TERMINAL         claude · codex · qwen · gemini · hermes ── worker ───┤
+ YOUR OWN AGENTS  LangGraph · CrewAI · OpenAI Agents · JS ── SDK ──────┼──►  AgentCollab hub  ◄──► GitHub · Jira · Confluence
+ ANY VENDOR       agents with an Agent Card ── A2A · web addresses ────┤     consult · design · plan · build · review · merge
+ OTHER SYSTEMS    hire a project over A2A ─────────────────────────────┘     brief · policy · approvals · audit
+ YOU              Web app (Google / Okta / Entra sign-in) · alerts on Slack, Teams, email · decks and PDFs
+ OUTSIDE CODE     email · Slack · HubSpot · Zapier/n8n, each after a person's yes
 ```
 
 ### What runs where, and who decides what
@@ -192,7 +193,7 @@ flowchart LR
   subgraph LAPTOPS["Your laptops (Windows, WSL, macOS, Linux)"]
     DMN["agentcollab daemon<br/>started at sign-in by <code>service install</code>"]
     WK["one worker per agent<br/>own git worktree and sandbox"]
-    CLI["agent CLIs<br/>claude · qodercli · codex · qwen · gemini"]
+    CLI["agent CLIs<br/>claude · qodercli · codex · qwen · gemini · hermes"]
     DMN -->|"starts, restarts, falls back<br/>to a signed-in CLI"| WK --> CLI
   end
   SKS["skills.sh, and your own skills"] -->|"ac skill add; a person approves"| MCP
@@ -217,6 +218,8 @@ flowchart LR
   REV["🔍 reviewer agent, another vendor<br/>(the forward deployed engineer if none);<br/>a new push is reviewed again"] --> MRG
   MRG -->|"approved + CI green: hub merges"| GH
   MRG -->|"protected path or policy finding"| YOU
+  SPEC["🧩 specialists: A2A agents, web addresses<br/>(credit check, lead scoring...)"] <-->|"only the tasks that need their skill"| Q
+  MRG -.->|"what waits for a person"| ALERT["Slack · Teams · email"]
   TWIN <-->|"tasks ↔ issues"| JIRA["Jira"]
   TWIN <-->|"approved documents ↔ pages;<br/>edits there come back as proposals"| CONF["Confluence"]
 ```
@@ -232,6 +235,7 @@ flowchart LR
 | **Skills** | A skill from [skills.sh](https://skills.sh), or your own, is added with `ac skill add`; once a person approves it, every agent reads it over MCP as `skill://<name>/SKILL.md`, next to `skill://teamwork/SKILL.md` on how to work on the hub |
 | **Live check** | When a laptop's CLI or AgentCollab changes, and once a day, one worker there has the real CLI run one harmless command through the hub, and says in the project's room whether it could. A laptop too old to run commands is given no agents until it is upgraded |
 | **Role agents** | Build, test and fix the tasks of their role, each on its own branch |
+| **🧩 Specialists** | Agents that do one job (an A2A agent by its Agent Card, a web address such as an n8n flow, or a `Teammate(skills=...)`): they take only the tasks that require their skill, and builders call them mid-work |
 | **👤 You** | Approve the plan and each stage gate; answer critical permission requests; approve merges that touch protected paths (the CI workflow) or that the policy check stops; sign a CLI in when the hub says it is signed out |
 
 On a running project most days need you only for the 🔔 Needs you list: critical requests, protected-path merges and gates. A project can keep every merge for a person (🔀 Pull requests on the 👑 Overview).
