@@ -176,6 +176,8 @@ export const setProject = (room: string, part: Record<string, string | number | 
   change("/app/data/settings", { room, ...part }) as Promise<{ ok: boolean }>;
 export const runAgent = (name: string, action: "start" | "stop", on = "") =>
   change(`/app/data/agent/${encodeURIComponent(name)}/${action}`, { on }) as Promise<{ ok: boolean; machine: string }>;
+export const setA2A = (name: string, url: string, token: string) =>
+  change(`/app/data/agent/${encodeURIComponent(name)}/a2a`, { url, token }) as Promise<{ ok: boolean; skills: string[] }>;
 export const setHook = (name: string, url: string) =>
   change(`/app/data/agent/${encodeURIComponent(name)}/hook`, { url }) as Promise<{ ok: boolean; secret: string | null }>;
 export const advance = (room: string) => change("/app/data/stage/advance", { room }) as Promise<{ ok: boolean }>;

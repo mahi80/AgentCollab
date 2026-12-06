@@ -504,6 +504,14 @@ class Client:
         return self._call("POST", "/api/actions", json={"room": room, "kind": kind, "payload": payload,
                                                        "task_id": task_id})
 
+    def set_a2a(self, agent: str, card_url: str, token: str = "") -> dict:
+        """Join an agent that speaks A2A by its Agent Card: its skills become skill:<id> capabilities."""
+        return self._call("PUT", f"/api/agents/{agent}/a2a", json={"card_url": card_url, "token": token})
+
+    def call_agent(self, agent: str, text: str = "", data: dict | None = None, wait: float = 120) -> dict:
+        """Ask an A2A specialist for one job and wait: {'state': 'completed', 'text': ...}."""
+        return self._call("POST", "/api/a2a/call", json={"agent": agent, "text": text, "data": data, "wait": wait})
+
     def set_hook(self, agent: str, url: str) -> dict:
         """Make an agent a web address (n8n, Zapier, a service): the hub hands it work by POST. Returns the
         secret that signs each call, shown this once. url='' takes it away."""

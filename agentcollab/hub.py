@@ -13,6 +13,7 @@ import re
 import secrets
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
-from . import __version__, alerts, connectors, design, gitutil, metrics, permissions, plainly, skills
+from . import __version__, a2a, alerts, connectors, design, gitutil, metrics, permissions, plainly, skills
 from . import sandbox as sandboxes
 from .atlassian import Confluence, Jira
 from .db import DatabaseUnavailable, is_postgres
@@ -152,6 +153,18 @@ class ActionIn(BaseModel):
     kind: str                                            # email | slack | hubspot | webhook
     payload: dict = Field(default_factory=dict)
     task_id: int | None = None
+
+
+class A2AIn(BaseModel):
+    card_url: str = Field(default="", max_length=2000)   # its Agent Card; '' takes it away
+    token: str = Field(default="", max_length=4000)      # what it asks callers for (Bearer), if anything
+
+
+class CallIn(BaseModel):
+    agent: str
+    text: str = Field(default="", max_length=200000)
+    data: dict | None = None
+    wait: float = Field(default=120, ge=1, le=600)
 
 
 class HookIn(BaseModel):
@@ -901,6 +914,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 await hand_to_people()
                 await alert_once()
                 await tend_hooks()
+                await tend_a2a()
                 if loop.time() - last_reconcile > reconcile_interval:
                     last_reconcile = loop.time()
                     await asyncio.to_thread(lambda: None)
@@ -1675,6 +1689,20 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         decs = store.list_decisions(workspace)
         if decs:
             parts.append("## Decisions (binding)\n" + "\n".join(f"- D{d['id']}: {d['text']}" for d in decs[-30:]))
+        a2a_ = {x["agent"]: x for x in store.a2a_agents()}
+        experts = [(x, a2a_.get(x["name"])) for x in store.list_agents()
+                   if x["kind"] == "agent" and not x.get("disabled")
+                   and any(c.startswith("skill:") for c in x.get("capabilities") or [])
+                   and (not x.get("workspaces") or workspace in x["workspaces"])] if workspace else []
+        if experts:
+            parts.append("## Specialists (agents that do one job; they take only the tasks that need it)\n" + "\n".join(
+                f"- {x['name']}: " + ", ".join(
+                    f"`{c}`" + next((f" ({s['description'][:160]})" for s in (peer or {}).get("skills") or []
+                                     if f"skill:{s['id']}" == c and s.get("description")), "")
+                    for c in x["capabilities"] if c.startswith("skill:"))
+                for x, peer in experts[:20])
+                + "\nTo use one in a plan, give the step `requires: [\"skill:<id>\"]` and put its input in the "
+                  "task's detail as a ```json block. Mid-work, call it with call_agent.")
         plans = [x for x in store.list_tasks() if x["kind"] == "plan" and x["workspace"] == workspace
                  and x["status"] == "done" and x["plan"]]
         if plans:
@@ -2030,6 +2058,19 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         t = await complete(tid, CompleteIn(result=body.result, status=body.status), me)
         return {"ok": True, "task": tid, "status": t["status"] if isinstance(t, dict) else body.status}
 
+    async def next_for(me: dict) -> dict | None:
+        """The next task for an agent outside the hub. One with skills (skill:<id>) is a specialist: it gets only
+        the tasks that need one of them, never whatever is next on the board."""
+        mine = {c for c in me.get("capabilities") or [] if c.startswith("skill:")}
+        if not mine:
+            return await claim(ClaimIn(), me)
+        for c in store.list_tasks(status="open"):
+            if mine & set(c.get("requires") or []) and may_enter(me, c["workspace"]):
+                t = await claim(ClaimIn(task_id=c["id"]), me)
+                if t:
+                    return t
+        return None
+
     async def tend_hooks() -> None:
         """Hand each web-address agent its next task, keep what it is on alive while it works, and give up on a
         call nobody answered (AGENTCOLLAB_HOOK_WAIT seconds, an hour by default)."""
@@ -2053,7 +2094,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                     store.renew_lease(t["id"], a["name"], "webhook", None)
             if any(store.get_task(c["task_id"]) for c in store.open_hook_calls(a["name"])):
                 continue                                             # one task at a time
-            t = await claim(ClaimIn(), me)
+            t = await next_for(me)
             if not t:
                 continue
             link = secrets.token_urlsafe(32)
@@ -2079,6 +2120,246 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             else:
                 store.note(t["id"], f"handed to {a['name']} at its web address")
                 await task_changed(store.require_task(t["id"]))
+
+    # ---------- A2A: agents of any vendor, both ways ----------
+    def a2a_http(url: str, body: dict | None, headers: dict, timeout: float = 30) -> tuple[int, object]:
+        with httpx.Client(timeout=timeout, follow_redirects=False) as c:
+            r = c.post(url, json=body, headers=headers) if body is not None else c.get(url, headers=headers)
+        try:
+            return r.status_code, r.json()
+        except ValueError:
+            return r.status_code, r.text[:300]
+
+    def outside(url: str) -> bool:
+        return url.startswith("https://") or bool(re.match(r"^http://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?/", url))
+
+    def a2a_send(peer: dict, method: str, params: dict, timeout: float = 30) -> dict:
+        headers = {"Content-Type": "application/json", "A2A-Version": peer["version"],
+                   "User-Agent": f"AgentCollab/{__version__}"}
+        if peer.get("token"):
+            headers["Authorization"] = f"Bearer {peer['token']}"
+        try:
+            status, got = app.state.a2a_http(peer["endpoint"], a2a.request(method, params, peer["version"]),
+                                             headers, timeout)
+        except httpx.HTTPError as e:
+            raise a2a.A2AError(f"could not be reached ({type(e).__name__})") from e
+        if status >= 400:
+            raise a2a.A2AError(f"answered {status}")
+        return a2a.answer(got)
+
+    @app.put("/api/agents/{name}/a2a")
+    async def set_a2a(name: str, body: A2AIn, me: dict = Depends(human)):
+        """Join an agent that speaks A2A by its Agent Card: its skills become capabilities here (skill:<id>), so
+        the tasks that need one of them go to it, and the hub sends each as an A2A message."""
+        a = its_manager(me, name)
+        url = body.card_url.strip()
+        if not url:
+            store.set_a2a(name, "", "", "", "", [], me["name"], time.time())
+            await log(me["name"], "agent.a2a", name, {"set": False})
+            return {"agent": name, "card_url": "", "skills": []}
+        if not outside(url):
+            raise HTTPException(422, "the Agent Card's address starts with https:// (http:// only for this machine)")
+        if not url.endswith(".json"):
+            url = url.rstrip("/") + "/.well-known/agent-card.json"
+        try:
+            status, card = await asyncio.to_thread(app.state.a2a_http, url, None, {"A2A-Version": a2a.VERSION})
+            if status >= 400 or not isinstance(card, dict):
+                raise a2a.A2AError(f"its Agent Card did not come ({status})")
+            endpoint, version = a2a.endpoint(card)
+        except (a2a.A2AError, httpx.HTTPError) as e:
+            raise HTTPException(422, f"{url}: {e}") from e
+        if not outside(endpoint):
+            raise HTTPException(422, "its A2A address starts with https://")
+        skills = a2a.skills(card)
+        store.set_a2a(name, url, endpoint, version, body.token.strip(), skills, me["name"], time.time())
+        store.update_capabilities(name, [c for c in a["capabilities"] if not c.startswith("skill:")]
+                                  + [f"skill:{s['id']}" for s in skills])
+        await log(me["name"], "agent.a2a", name, {"card": url, "skills": [s["id"] for s in skills]})
+        await events.emit("agent", store.get_agent(name))
+        return {"agent": name, "card_url": url, "name": card.get("name"), "version": version, "skills": skills}
+
+    async def tend_a2a() -> None:
+        """Hand each A2A agent its next task and follow the ones it is on: done, failed, or a question for a
+        person (input required), whose answer goes back to it."""
+        for peer in store.a2a_agents():
+            a = store.get_agent(peer["agent"])
+            if not a or a.get("disabled"):
+                continue
+            me, now = hook_me(a["name"]), time.time()
+            busy = False
+            for call in store.open_a2a_calls(a["name"]):
+                t = store.get_task(call["task_id"])
+                if not t or t["status"] != "claimed" or t["claimed_by"] != a["name"]:
+                    store.update_a2a_call(call["task_id"], a["name"], finished=now)
+                    continue
+                busy = True
+                try:
+                    await follow_a2a(peer, call, t, me)
+                except a2a.A2AError as e:
+                    store.update_a2a_call(t["id"], a["name"], finished=time.time())
+                    await complete(t["id"], CompleteIn(status="open", result=f"{a['name']} (A2A) {e}; offered "
+                                                                             "again."), me)
+            if busy:
+                continue
+            t = await next_for(me)
+            if not t:
+                continue
+            context = f"agentcollab-{t.get('workspace') or t['room']}-{t['id']}"
+            prompt = f"{t['title']}\n\n{t['detail'] or ''}".strip()
+            try:
+                got = await asyncio.to_thread(a2a_send, peer, "SendMessage", {
+                    "message": a2a.message(prompt, a2a.data_in(t["detail"] or ""), context=context,
+                                           version=peer["version"]),
+                    "configuration": {"returnImmediately": True, "blocking": False}})
+            except a2a.A2AError as e:
+                await complete(t["id"], CompleteIn(status="open", result=f"{a['name']} (A2A) {e}; offered again."),
+                               me)
+                continue
+            store.add_a2a_call(t["id"], a["name"], "", context, now)
+            await settle_a2a(peer, t, got, me)
+
+    async def settle_a2a(peer: dict, t: dict, got: dict, me: dict) -> None:
+        """What an A2A agent answered about a task: a message (that is the result), or its task's state."""
+        name = peer["agent"]
+        if "message" in got:
+            store.update_a2a_call(t["id"], name, finished=time.time())
+            await complete(t["id"], CompleteIn(result=a2a.text_of(got["message"]) or "(no words)"), me)
+            return
+        task = got.get("task") or {}
+        store.update_a2a_call(t["id"], name, remote=str(task.get("id") or ""),
+                              context=str(task.get("contextId") or ""))
+        state = a2a.state_of(task)
+        if state in a2a.DONE:
+            store.update_a2a_call(t["id"], name, finished=time.time())
+            await complete(t["id"], CompleteIn(result=a2a.result_of(task) or "(done, no words)"), me)
+        elif state in a2a.OVER:
+            store.update_a2a_call(t["id"], name, finished=time.time())
+            await complete(t["id"], CompleteIn(status="failed", result=f"{name} (A2A): {a2a.OVER[state]}. "
+                                                                       + a2a.result_of(task)), me)
+        elif state in a2a.ASKS:
+            call = next((c for c in store.open_a2a_calls(name) if c["task_id"] == t["id"]), None)
+            if call and not call.get("question"):
+                said = a2a.text_of((task.get("status") or {}).get("message")) or "it needs more to go on"
+                q = store.request_approval(t["room"], name, f"{name} asks: {said}"[:2000], "", kind="question",
+                                           task_id=t["id"])
+                store.update_a2a_call(t["id"], name, question=q["id"])
+                await events.emit("approval", q)
+                await say(t["room"], f"❓ Question #{q['id']} @here: {q['action']}", sender=name)
+            store.renew_lease(t["id"], name, "webhook", None)
+        else:
+            store.renew_lease(t["id"], name, "webhook", None)
+
+    async def follow_a2a(peer: dict, call: dict, t: dict, me: dict) -> None:
+        if call.get("question"):
+            q = store.get_approval(call["question"])
+            if q and q["status"] == "pending":
+                store.renew_lease(t["id"], peer["agent"], "webhook", None)
+                return
+            store.update_a2a_call(t["id"], peer["agent"], question=None)
+            words = (q or {}).get("reason") or "no answer: carry on as you see fit"
+            got = await asyncio.to_thread(a2a_send, peer, "SendMessage", {
+                "message": a2a.message(words, task_id=call["remote"] or None, context=call["context"] or None,
+                                       version=peer["version"]),
+                "configuration": {"returnImmediately": True, "blocking": False}})
+            await settle_a2a(peer, t, got, me)
+            return
+        if not call["remote"]:
+            return
+        task = await asyncio.to_thread(a2a_send, peer, "GetTask", {"id": call["remote"]})
+        await settle_a2a(peer, t, {"task": task.get("task", task)}, me)
+
+    @app.post("/api/a2a/call")
+    async def call_agent(body: CallIn, me: dict = Depends(principal)):
+        """Ask an A2A agent for one job and wait for its answer: a builder calling a specialist mid-work (score
+        this lead, check this file). Logged; the specialist reaches only the projects it is allowed in."""
+        peer = store.a2a_of(body.agent)
+        if not peer:
+            raise HTTPException(404, f"{body.agent} is not an A2A agent here")
+        callee = store.get_agent(body.agent) or {}
+        if me.get("scope") and callee.get("workspaces") and me["scope"] not in callee["workspaces"]:
+            raise HTTPException(403, f"{body.agent} does not work in {me['scope']}")
+        try:
+            got = await asyncio.to_thread(a2a_send, peer, "SendMessage", {
+                "message": a2a.message(body.text or "Do your job on this input.", body.data, version=peer["version"]),
+                "configuration": {"returnImmediately": False, "blocking": True}}, body.wait)
+        except a2a.A2AError as e:
+            raise HTTPException(502, f"{body.agent}: {e}") from e
+        await log(me["name"], "a2a.call", body.agent, {"chars": len(body.text)})
+        if "message" in got:
+            return {"state": "completed", "text": a2a.text_of(got["message"])}
+        task = got.get("task") or {}
+        state = a2a.state_of(task)
+        return {"state": a2a.DONE.get(state) or a2a.OVER.get(state) or state, "text": a2a.result_of(task),
+                "task": task.get("id")}
+
+    # the hub itself as an A2A agent
+    @app.get("/.well-known/agent-card.json", include_in_schema=False)
+    async def agent_card(request: Request):
+        base = hook_base() or f"{request.url.scheme}://{request.headers.get('host') or request.url.netloc}"
+        return JSONResponse(a2a.card(base, __version__), headers={"Cache-Control": "max-age=300"})
+
+    def rpc_error(rid, code: int, words: str) -> JSONResponse:
+        return JSONResponse({"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": words}})
+
+    @app.post("/a2a", include_in_schema=False)
+    async def a2a_server(request: Request, me: dict = Depends(principal)):
+        """A2A over JSON-RPC: SendMessage (a requirement to build, or a question to consult on), GetTask,
+        CancelTask, for the caller's projects only."""
+        try:
+            req = await request.json()
+        except ValueError:
+            return rpc_error(None, -32700, "not JSON")
+        rid, method = req.get("id"), a2a.METHODS.get(str(req.get("method") or ""))
+        params = req.get("params") or {}
+        if not method:
+            return rpc_error(rid, -32601, f"no method {req.get('method')!r}: SendMessage, GetTask, CancelTask")
+        if method == "get":
+            t = store.get_task(int(params["id"])) if str(params.get("id", "")).isdigit() else None
+            inbound = store.a2a_inbound(t["id"]) if t else None
+            if not t or not inbound or not may_enter(me, t["workspace"]):
+                return rpc_error(rid, -32001, "no such task")
+            return {"jsonrpc": "2.0", "id": rid, "result": a2a_task(t, inbound["context"])}
+        if method == "cancel":
+            return rpc_error(rid, -32002, "a task here is stopped by a person on the hub, not by its caller")
+        msg = params.get("message") or {}
+        text, data = a2a.text_of(msg), next((p.get("data") for p in msg.get("parts") or []
+                                             if isinstance(p, dict) and isinstance(p.get("data"), dict)), None)
+        meta = {**(params.get("metadata") or {}), **(msg.get("metadata") or {})}
+        ws = str(meta.get("project") or (me["workspaces"][0] if len(me.get("workspaces") or []) == 1 else ""))
+        if not ws or not store.get_workspace(ws):
+            return rpc_error(rid, -32602, "name the project: metadata {\"project\": \"<name>\"}")
+        if not may_enter(me, ws):
+            return rpc_error(rid, -32001, "no such project")
+        context = str(msg.get("contextId") or f"a2a-{uuid.uuid4().hex[:12]}")
+        skill = str(meta.get("skill") or "build")
+        if data:
+            text += "\n\n```json\n" + json.dumps(data, ensure_ascii=False, indent=2) + "\n```"
+        title = (str(meta.get("title") or "") or text.strip().splitlines()[0] if text.strip() else "")[:160]
+        if not title:
+            return rpc_error(rid, -32602, "say what you want in the message's text")
+        try:
+            if skill == "consult":
+                t = await ask_consult(ws, ConsultIn(question=text, simulate=bool(meta.get("simulate"))), me)
+            else:
+                room = ws if store.get_room(ws) else "general"
+                t = await add_requirement(room, title, f"Handed over by {me['name']} through A2A:\n\n{text}",
+                                          ws, "any", me["name"])
+        except HTTPException as e:
+            return rpc_error(rid, -32004, str(e.detail))
+        except StoreError as e:
+            return rpc_error(rid, -32602, str(e))
+        t = t.get("task", t) if isinstance(t, dict) else t
+        store.add_a2a_inbound(t["id"], me["name"], context, time.time())
+        await log(me["name"], "a2a.received", f"task:{t['id']}", {"skill": skill, "project": ws})
+        return {"jsonrpc": "2.0", "id": rid, "result": {"task": a2a_task(store.require_task(t["id"]), context)}}
+
+    def a2a_task(t: dict, context: str) -> dict:
+        words = ""
+        if t["kind"] == "consult" and t["status"] == "done":
+            doc = (t["plan"] or {}).get("doc") or {}
+            if doc.get("artifact"):
+                words = store.get_version(doc["artifact"])["text"]
+        return a2a.as_task(t, store.list_tasks(parent_id=t["id"]) if t["kind"] == "plan" else [], context, words)
 
     @app.get("/api/sessions")
     async def sessions(me: dict = Depends(principal)):
@@ -4981,6 +5262,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     app.state.alerter, app.state.alert_once = alerts.Alerter.from_env(), alert_once
     app.state.hook_post, app.state.tend_hooks = hook_post, tend_hooks
     app.state.connectors = connectors.Connectors.from_env()
+    app.state.a2a_http, app.state.tend_a2a = a2a_http, tend_a2a
 
     @app.get("/api/permissions/replay")
     async def permission_replay(room: str | None = None, me: dict = Depends(human)):

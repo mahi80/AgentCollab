@@ -75,6 +75,7 @@ function AddAgents({ room, onClose, onAdded }: { room: string; onClose: () => vo
     try { setByHand(await api.registerAgent({ room, role, preset, name })); } catch (err) { setNote((err as Error).message); } finally { setBusy(false); }
   }
   const [hook, setHook] = useState(""), [hookSecret, setHookSecret] = useState("");
+  const [card, setCard] = useState(""), [cardKey, setCardKey] = useState(""), [joined, setJoined] = useState<string[] | null>(null);
   const picked = lib?.teams.find((t) => t.key === team), one = lib?.roles.find((r) => r.role === role);
   return (
     <Sheet title={`Add agents to ${room}`} onClose={onClose} busy={busy}>
@@ -94,6 +95,16 @@ function AddAgents({ room, onClose, onAdded }: { room: string; onClose: () => vo
             <input id="hookurl" type="url" value={hook} onChange={(e) => setHook(e.target.value.trim())} placeholder="https://n8n.example.com/webhook/…" disabled={busy || !!hookSecret} />
             {!hookSecret && <div className="row"><button className="go" disabled={busy || !hook}>Use this address</button></div>}
             {hookSecret && <><p>Every call is signed with this secret (header X-AgentCollab-Signature, HMAC-SHA256). Shown this once.</p><pre tabIndex={0}>{hookSecret}</pre></>}
+          </form>
+          <form className="once" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setNote("");
+              try { const got = await api.setA2A(byHand.name, card, cardKey); setJoined(got.skills); } catch (err) { setNote((err as Error).message); } finally { setBusy(false); } }}>
+            <p><b>Or join an agent that speaks A2A</b> (LangGraph, CrewAI, Google ADK, a vendor's): its Agent Card's address. Its skills become its jobs here, and only the tasks that need them go to it.</p>
+            <label className="sr" htmlFor="cardurl">Its Agent Card</label>
+            <input id="cardurl" type="url" value={card} onChange={(e) => setCard(e.target.value.trim())} placeholder="https://agent.example.com" disabled={busy || joined !== null} />
+            <label className="sr" htmlFor="cardkey">The key it asks callers for, if any</label>
+            <input id="cardkey" type="password" value={cardKey} onChange={(e) => setCardKey(e.target.value)} placeholder="Its key (optional)" disabled={busy || joined !== null} autoComplete="off" />
+            {joined === null ? <div className="row"><button className="go" disabled={busy || !card}>Join it</button></div>
+              : <p>Joined. Its skills: {joined.length ? joined.join(", ") : "none listed"}.</p>}
           </form>
           <div className="row end"><button className="go" onClick={() => onAdded(`${byHand.name} is registered. It works once you start it.`)}>Done</button></div>
         </div>

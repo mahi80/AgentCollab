@@ -50,6 +50,13 @@ def test_a_framework_agent_takes_the_tasks_meant_for_it(hub, admin):
     assert "RuntimeError: model unavailable" in admin.task(third["id"])["result"]
     assert admin.task(second["id"])["status"] == "done"
     assert mate.once(bring.function(lambda p: p)) is None                      # nothing left for it
+    # a specialist takes only the tasks that need its skill
+    loan = admin.create_task("acme", "Score loan A-1", requires=["skill:credit-check"])
+    admin.create_task("acme", "Anything at all")
+    token = admin.register("scorer", "custom", ["skill:credit-check"], workspaces=["acme"])["token"]
+    scorer = bring.Teammate(hub, token, workspace="acme", skills=["credit-check"])
+    assert scorer.once(bring.function(lambda p: "712"))["id"] == loan["id"]
+    assert scorer.once(bring.function(lambda p: "x")) is None
     assert [f.__name__ for f in bring.Job(mate.client, admin.task(first["id"])).tools()] == [
         "say_in_room", "ask_a_person", "ask_for_approval", "read_document"]
 

@@ -97,13 +97,24 @@ class Teammate:
     """An agent of any framework, working a project's tasks through the hub."""
 
     def __init__(self, url: str, token: str, workspace: str | None = None, room: str | None = None,
-                 client: Client | None = None):
+                 client: Client | None = None, skills: list[str] | None = None):
+        """skills: a specialist's jobs ("credit-check"): it takes only the tasks that need one of them
+        (requires skill:credit-check), never whatever is next on the board."""
         self.client = client or Client(url, token, workspace=workspace, client="bring")
         self.workspace, self.room = workspace, room
+        self.skills = {s if s.startswith("skill:") else f"skill:{s}" for s in skills or []}
 
     def once(self, work: Callable[[Job], object]) -> dict | None:
         """Take the next task there is for this agent, do it, report it. None when there was none."""
-        t = self.client.claim(room=self.room, workspace=self.workspace)
+        t = None
+        if self.skills:
+            for c in self.client.tasks(self.room, status="open"):
+                if self.skills & set(c.get("requires") or []):
+                    t = self.client.claim(task_id=c["id"], workspace=self.workspace)
+                    if t:
+                        break
+        else:
+            t = self.client.claim(room=self.room, workspace=self.workspace)
         if not t:
             return None
         try:

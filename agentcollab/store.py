@@ -337,6 +337,15 @@ create table if not exists agent_hooks(           -- an agent that is a web addr
 create table if not exists hook_calls(            -- one task handed to such an agent, and the link it answers on
     secret text not null,                         -- the hash of the answer link's secret, never the secret
     task_id integer not null, agent text not null, at real not null, answered real, unique(secret));
+create table if not exists agent_a2a(             -- an agent elsewhere that speaks A2A, joined by its Agent Card
+    agent text not null, card_url text not null, endpoint text not null, version text not null,
+    token text not null default '',               -- what it asks callers for (Bearer), if anything
+    skills text not null default '[]', created_by text not null, created_at real not null, unique(agent));
+create table if not exists a2a_calls(             -- a task handed to such an agent, and its task there
+    task_id integer not null, agent text not null, remote text not null default '',
+    context text not null default '', question integer, at real not null, finished real);
+create table if not exists a2a_inbound(           -- work another system handed this hub over A2A
+    task_id integer not null, caller text not null, context text not null, at real not null, unique(task_id));
 create table if not exists alerts_sent(           -- what was already told outside the hub (Slack, Teams, email)
     ref text not null, at real not null, unique(ref));
 create table if not exists artifact_blobs(        -- each version's original file, in the database itself: a host
@@ -1117,6 +1126,43 @@ class Store:
     def answer_hook_call(self, secret_hash: str, at: float) -> None:
         with self._lock:
             self._x("update hook_calls set answered=? where secret=?", (at, secret_hash))
+
+    def set_a2a(self, agent: str, card_url: str, endpoint: str, version: str, token: str, skills: list,
+                by: str, at: float) -> None:
+        with self._lock:
+            self._x("delete from agent_a2a where agent=?", (agent,))
+            if card_url:
+                self._x("insert into agent_a2a(agent, card_url, endpoint, version, token, skills, created_by,"
+                        " created_at) values(?,?,?,?,?,?,?,?)",
+                        (agent, card_url, endpoint, version, token, json.dumps(skills), by, at))
+
+    def a2a_agents(self) -> list[dict]:
+        return [{**dict(r), "skills": json.loads(r["skills"] or "[]")}
+                for r in self._q("select * from agent_a2a order by agent")]
+
+    def a2a_of(self, agent: str) -> dict | None:
+        return next((a for a in self.a2a_agents() if a["agent"] == agent), None)
+
+    def add_a2a_call(self, task_id: int, agent: str, remote: str, context: str, at: float) -> None:
+        self._x("insert into a2a_calls(task_id, agent, remote, context, at) values(?,?,?,?,?)",
+                (task_id, agent, remote, context, at))
+
+    def open_a2a_calls(self, agent: str) -> list[dict]:
+        return [dict(r) for r in self._q("select * from a2a_calls where agent=? and finished is null",
+                                         (agent,))]
+
+    def update_a2a_call(self, task_id: int, agent: str, **kw) -> None:
+        for k, v in kw.items():
+            if k in ("remote", "question", "finished", "context"):
+                self._x(f"update a2a_calls set {k}=? where task_id=? and agent=? and finished is null",  # noqa: S608 # nosec B608
+                        (v, task_id, agent))
+
+    def add_a2a_inbound(self, task_id: int, caller: str, context: str, at: float) -> None:
+        self._x("insert into a2a_inbound(task_id, caller, context, at) values(?,?,?,?)", (task_id, caller, context, at))
+
+    def a2a_inbound(self, task_id: int) -> dict | None:
+        r = self._q("select * from a2a_inbound where task_id=?", (task_id,))
+        return dict(r[0]) if r else None
 
     def alerted(self, refs: list[str]) -> set[str]:
         """Which of these were already sent out."""

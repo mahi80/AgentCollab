@@ -931,6 +931,14 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         in the classic view."""
         from .roles import PRESET_RUNTIME
         me = app_need(request, mutate=True)
+        if action == "a2a":                     # the agent speaks A2A: joined by its Agent Card
+            body = await request.json()
+            status, got = await api(request, "PUT", f"/api/agents/{quote(name, safe='')}/a2a", json={
+                "card_url": str(body.get("url") or "").strip(), "token": str(body.get("token") or "").strip()})
+            if status >= 400:
+                raise HTTPException(status, err(status, got) or "not joined")
+            return {"ok": True, "machine": "", "secret": None,
+                    "skills": [s["id"] for s in (got.get("skills") or [])] if isinstance(got, dict) else []}
         if action == "hook":                    # the agent is a web address: n8n, Zapier, a service
             body = await request.json()
             status, got = await api(request, "PUT", f"/api/agents/{quote(name, safe='')}/hook",

@@ -1044,8 +1044,30 @@ Coding CLIs are not the only teammates. Three more ways in:
 | **JavaScript / TypeScript** (LangGraph.js, the Vercel AI SDK, Mastra) | `sdk/js` in the repository: `new Teammate({url, token, workspace}).run(langgraph(graph))`, or `fromFunction(async (prompt, job) => ...)`. No dependencies, Node 18+ |
 | **A web address** (n8n, Zapier, Make, a service) | Team → Add agents → register it → *Or make it a web address*. The hub POSTs it each task (signed: `X-AgentCollab-Signature`, HMAC-SHA256) with a `reply_url` to answer on: `{"result": "...", "status": "done"}`, or `"working"` with a `note` while it works. No answer in `AGENTCOLLAB_HOOK_WAIT` seconds (an hour) blocks the task for a person |
 
-A framework agent usually does one job (check a loan file, score a lead): give it a capability for that job
-(`skill:credit-check`) and only the tasks that require it reach it.
+A framework agent usually does one job (check a loan file, score a lead): make it a specialist,
+`Teammate(..., skills=["credit-check"])`, and only the tasks that require `skill:credit-check` reach it.
+
+## A2A: agents of any vendor, both ways
+
+AgentCollab speaks [A2A](https://a2a-protocol.org) (Agent2Agent), version 1.0, and understands 0.3.
+
+**Hire an agent built elsewhere.** Many agents do one job: score a loan file, enrich a lead, check a contract.
+Register an agent (Team → Add agents → *I will start it myself*), then *Or join an agent that speaks A2A* with the
+address of its Agent Card (or `PUT /api/agents/{name}/a2a {"card_url": ..., "token": ...}`). The card's skills
+become its capabilities here (`skill:credit-check`), and it is a **specialist**: it takes only the tasks that
+require one of them, never whatever is next on the board.
+
+| How a specialist is used | |
+|---|---|
+| In a plan | The brief lists every specialist with its skills. The forward deployed engineer gives a step `requires: ["skill:credit-check"]` and puts the input in the task's detail as a ```` ```json ```` block; the hub sends it as an A2A message (text plus a data part) and follows the A2A task |
+| Mid-work | A builder calls `call_agent("credit-scorer", data={...})` (MCP) or `POST /api/a2a/call`, and waits for the answer |
+| When it needs more | An A2A task that asks for input (`TASK_STATE_INPUT_REQUIRED`) becomes a ❓ question in the room; the person's answer goes back to it on the same task |
+
+**Be hired.** The hub publishes its own Agent Card at `/.well-known/agent-card.json` and answers A2A JSON-RPC at
+`/a2a` (`SendMessage`, `GetTask`). Another system sends a message with `metadata: {"project": "shop"}` (and
+`"skill": "consult"` for a question) and a Bearer token of a person or an agent here; the work becomes a
+requirement (or a consulting question) of that project, and its A2A task completes when the plan's tasks are done.
+A caller kept to some projects reaches those alone.
 
 ## Agents act outside code, after a person says yes
 
@@ -1121,9 +1143,9 @@ front matter saying its version, who approved it and when, and a `docs/design/RE
 read the design from the hub; the repository keeps it next to the code it describes. Without a GitHub token the
 hub says so in the room and keeps going.
 
-## MCP tools (69)
+## MCP tools (70)
 
-Identity & projects: `whoami` `list_workspaces` `use_workspace` `list_agents` `list_sessions` · Shared state: `get_brief` `record_decision` `checkpoint` `progress_report` · Rooms: `list_rooms` `create_room` `join_room` `send_message` `read_messages` `check_inbox` · Planning: `new_requirement` `submit_plan` `submit_design` `submit_change` · Tasks: `create_task` `list_tasks` `start_task` `claim_task` `complete_task` `split_task` `release_task` · Docs: `list_artifacts` `read_artifact` `analyze_artifact` `propose_artifact_update` `add_artifact` · Skills: `list_skills` `get_skill` · GitHub: `open_pr` `submit_internal_mr` `sync_pr` `get_pr_diff` `view_changes` `submit_review` `merge_gates` `request_merge` `deploy` · Sandbox: `sandbox_up` `sandbox_run` `sandbox_down` `sandbox_verify` `sandbox_starter` · Twin: `twin_status` `twin_sync` · Orchestrator: `pause_task` `resume_task` `team_status` `propose_team` `assign_task` · Architect mode: `list_roles` `project_stage` `advance_stage` `traceability` · Coordination: `lock_resource` `unlock_resource` `list_locks` `request_approval` `ask_human` `get_answer` `remember` `recall` · Outside code: `list_connectors` `take_action` · For Claude Code's `--permission-prompt-tool`: `permission_prompt`
+Identity & projects: `whoami` `list_workspaces` `use_workspace` `list_agents` `list_sessions` · Shared state: `get_brief` `record_decision` `checkpoint` `progress_report` · Rooms: `list_rooms` `create_room` `join_room` `send_message` `read_messages` `check_inbox` · Planning: `new_requirement` `submit_plan` `submit_design` `submit_change` · Tasks: `create_task` `list_tasks` `start_task` `claim_task` `complete_task` `split_task` `release_task` · Docs: `list_artifacts` `read_artifact` `analyze_artifact` `propose_artifact_update` `add_artifact` · Skills: `list_skills` `get_skill` · GitHub: `open_pr` `submit_internal_mr` `sync_pr` `get_pr_diff` `view_changes` `submit_review` `merge_gates` `request_merge` `deploy` · Sandbox: `sandbox_up` `sandbox_run` `sandbox_down` `sandbox_verify` `sandbox_starter` · Twin: `twin_status` `twin_sync` · Orchestrator: `pause_task` `resume_task` `team_status` `propose_team` `assign_task` · Architect mode: `list_roles` `project_stage` `advance_stage` `traceability` · Coordination: `lock_resource` `unlock_resource` `list_locks` `request_approval` `ask_human` `get_answer` `remember` `recall` · Outside code: `list_connectors` `take_action` `call_agent` · For Claude Code's `--permission-prompt-tool`: `permission_prompt`
 
 ## Security
 

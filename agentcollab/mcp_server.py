@@ -582,6 +582,12 @@ def build(client: Client | None = None, local: Local | None = None) -> _Server:
         a = c().take_action(room, kind, payload, task_id)
         return out(c().wait_for_approval(a["id"], wait_seconds))
 
+    @tool
+    def call_agent(agent: str, text: str = "", data: dict | None = None, wait_seconds: float = 120) -> str:
+        """Ask a specialist agent (one that speaks A2A: a credit scorer, a lead enricher; the brief lists them
+        under Specialists) for one job and wait for its answer. Put structured input in `data`."""
+        return out(c().call_agent(agent, text, data, wait_seconds))
+
     def asked(a: dict) -> str:
         if a["kind"] != "question":
             raise HubError(f"#{a['id']} is not a question")
