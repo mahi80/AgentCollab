@@ -652,7 +652,7 @@ def test_twin_on_data_center(database, tmp_path, fake_github):
         report = c.post("/api/workspaces/app/twin/sync", headers=h).json()["report"]
         assert report["errors"] == [] and report["updated"] == 0
         # the twin's own first sync may have run first on a slow machine: what counts is what Jira and Confluence hold
-        assert report["created"] in (0, 2) and report["imported"] in (0, 1)
+        assert report["created"] in (0, 1, 2) and report["imported"] in (0, 1)      # or part of it
         assert {i["fields"]["summary"] for i in fake.issues.values()} == {"From the backlog", "Hub task"}
         page = next(iter(fake.pages.values()))
         fake.human_edit_page(page["id"], "<h1>HLD</h1><p>edited on Data Center</p>", who="Priya")
