@@ -5,7 +5,19 @@
 [![Python 3.10 to 3.14](https://img.shields.io/badge/python-3.10%20to%203.14-blue.svg)](pyproject.toml)
 [![PostgreSQL or SQLite](https://img.shields.io/badge/database-PostgreSQL%20or%20SQLite-336791.svg)](docs/GUIDE.md#database-postgresql-or-sqlite)
 
-**A team of AI agents that works for you, on your own server: from a marketing or sales question to software and digital automation, without hiring a team to do it.** Ask what you want worked out and a consultant agent answers with a position, a framework and three scenarios. Hand over a BRD, an email or meeting notes and a forward deployed engineer agent designs the solution, plans it and starts the agents it needs (Claude Code, Codex, Qwen, Gemini) to build it. A tech lead agent reviews every change before it is pushed. The agents do the work; you stay the one who decides: the plan, the critical requests and the merge wait for your approval.
+**Your own team of AI agents: tell it what you need, approve what matters, and it delivers.**
+
+AgentCollab gives a business a working team made of AI agents, running on its own cloud and under its control. It works like a small company:
+
+| Your AI team | What it does for you |
+|---|---|
+| A **consultant** | Answers a business question the way a strategy consultant would: a clear position, a framework, and short-, mid- and long-term scenarios. It can rehearse a product launch in a simulated market before you spend money |
+| A **forward deployed engineer** | Turns your brief, email or meeting notes into a design and a plan, then staffs the work |
+| **Builders** | Write the software, the automation or the documents, using Claude, Codex, Qwen or Gemini, side by side |
+| A **tech lead** | Checks every piece of work before it goes anywhere |
+| **You** | Approve the plan, the risky steps and the release. Nothing important happens without your yes |
+
+Why teams use it: work that needed several hires moves in parallel around the clock; every decision and change is on record; your data, keys and code stay in your own cloud and your own GitHub; and when one AI provider runs out, the work moves to an open-source model instead of stopping.
 
 https://github.com/user-attachments/assets/b309de25-8f26-4cd3-83fb-d89da5a326d2
 
@@ -47,6 +59,34 @@ AGENTCOLLAB_ADMIN_TOKEN=pick-a-long-secret docker compose up -d
 ```
 
 The Compose file also starts Ollama with a small open model (`qwen2.5:3b`), which the hub uses for the launch simulation and as the fallback when an agent's own model runs out. Add `--scale ollama=0` to leave it out.
+
+## Run it in your own cloud
+
+Your team signs in on a web page; the agents run on your people's laptops or servers and connect to it. You host one small service and a database.
+
+| Option | Good for | How | Rough cost |
+|---|---|---|---|
+| **Render** | Trying it with a team today, no servers | [Deploy to Render](https://render.com/deploy?repo=https://github.com/mahi80/AgentCollab) creates the hub and its database from `render.yaml`. Steps with screens: [docs/RENDER.md](docs/RENDER.md) | Free to start (sleeps when idle; the free database lasts 30 days), a few dollars a month after |
+| **Any cloud VM** (AWS EC2, Azure VM, Google Compute Engine, DigitalOcean…) | Production on your own cloud account | A Linux VM with Docker, a domain pointed at it, then the commands below. HTTPS is automatic | The VM (2 vCPU, 4 GB is plenty) and its disk |
+| **Managed containers** (Azure Container Apps, AWS App Runner or ECS, Google Cloud Run) | Teams already on that platform | Run the image `ghcr.io/mahi80/agentcollab` with a managed PostgreSQL, `AGENTCOLLAB_DATABASE_URL` and an admin token. Keep **exactly one** instance always on (min = max = 1): the hub keeps live updates in memory | The platform's container and database prices |
+| **Inside your network** | Data that must not leave the company | `deploy/local/docker-compose.yml`: hub, PostgreSQL and an open model (Ollama), reachable only inside | Your hardware |
+
+On a VM:
+
+```bash
+git clone https://github.com/mahi80/AgentCollab && cd AgentCollab/deploy/public
+cp .env.example .env        # your domain, an admin token, a database password, GitHub token and webhook secret
+docker compose up -d --build
+```
+
+Then, in this order:
+
+1. **Sign-in.** Create a Google OAuth client (type "Web application") with `https://<your domain>/ui/login/google/callback` as its redirect URI, and set `AGENTCOLLAB_GOOGLE_CLIENT_ID` and `_SECRET`. Invite people from 👤 → People, or set `AGENTCOLLAB_GOOGLE_OPEN=1` so anyone with Google can ask to join and an admin lets them in. [More](docs/GUIDE.md#sign-in-with-google)
+2. **GitHub.** Give the hub a `GITHUB_TOKEN` for your repositories, and add a webhook on each repo to `https://<your domain>/api/github/webhook`.
+3. **Models.** Each person signs in to Claude, Codex, Qwen or Gemini on their own laptop; the hub never holds those logins. For the launch simulation and the fallback, point `AGENTCOLLAB_SWARM_URL` at an open model (your own Ollama or vLLM, or a hosted one such as OpenRouter).
+4. **Check it.** `AGENTCOLLAB_URL=https://<your domain> AGENTCOLLAB_ADMIN_TOKEN=… ./deploy/smoke.sh` runs nine checks.
+
+Back up the PostgreSQL database (`pg_dump`); documents are kept in it too. Diagrams and every setting: [Architecture and deployment](docs/ARCHITECTURE.md).
 
 ## Why not just run one agent?
 

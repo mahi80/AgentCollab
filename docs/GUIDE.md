@@ -724,7 +724,7 @@ What to do about it is for whoever owns the host. On your own cloud (Azure Front
 
 - The hub creates its tables on first start. The database must be UTF-8, and the user must be allowed to create tables in it.
 - A new database starts empty; nothing is copied from an existing SQLite file.
-- Uploaded documents keep their original files on disk (`AGENTCOLLAB_FILES`). Their text, versions and everything else are in the database, so back up both: `pg_dump` and that folder.
+- Uploaded documents keep their original files on disk (`AGENTCOLLAB_FILES`) and in the database (up to `AGENTCOLLAB_DB_FILE_MB`, default 25). Back up the database with `pg_dump`; the folder too if you keep files bigger than that.
 - It is still **one hub process**. Live updates and waiting requests are held in memory, so a second hub on the same database would miss events. A task claim itself is decided by the database, so two claimers can never both win.
 - Keep PostgreSQL next to the hub (same host or network): each request runs several statements one after another. On one machine a write took about 4 ms on PostgreSQL and 2 ms on SQLite, so choose PostgreSQL for durability and operations, not speed.
 - If PostgreSQL restarts or is unreachable, requests get `503 database unavailable` and `/healthz` fails; the hub reconnects by itself when it is back. Reads are retried; a write that was in flight is not repeated blindly.
