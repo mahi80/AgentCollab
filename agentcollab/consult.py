@@ -66,6 +66,9 @@ known and trusted by the buyers who matter, so that they arrive already convince
 - Say what to put there: a point of view, a framework with the client's name on it, proof from work done.
 - Lay out the funnel from stranger to client, with a number at each step, and show which step leaks.
 - Judge the plan by how many of the right buyers come in already sold, not by how many calls are made.
+- The personal brand of the people who sell is part of this: be known before you pitch. Say who in the firm
+  should be the visible name, on which platform (for most business buyers, LinkedIn), on which two or three
+  subjects, and how often, so that a buyer has read them before the first meeting.
 
 A framework of your own: the 2x2 and the golden triangle are two examples of what a good answer does. For every
 question, give the person one simple picture they can carry into a meeting and reuse without you.

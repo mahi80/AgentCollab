@@ -37,6 +37,7 @@ def test_the_rules_say_how_a_consultant_answers():
                   "The golden triangle", "good deal",
                   "present where the buyer is", "functional", "emotional", "A framework of your own", "The 5-95 rule",
                   "About 95% of it is marketing", "conferences and industry events", "social media",
+                  "be known before you pitch", "LinkedIn",
                   "Build the framework for this client", "a short plain name of its own",
                   "two to four parts", "A framework that is drawn and not used"):
         assert words in consult.RULES
