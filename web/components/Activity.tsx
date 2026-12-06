@@ -122,13 +122,21 @@ export default function Activity({ room, tick }: { room: string; tick: number })
             <details className="block fold" open={d.rules.length <= 6}>
               <summary><h2>Standing answers <span>{d.rules.length}</span></h2></summary>
               <p className="quiet">Permission requests that are answered without asking, because somebody chose Always.</p>
-              <ul className="rows">{d.rules.map((r) => (
-                <li key={r.id}>
-                  <span className={`state ${r.behavior === "allow" ? "idle" : "failing"}`}>{r.behavior === "allow" ? "Allowed" : "Denied"}</span>
-                  <span className="grow"><code>{r.tool}{r.pattern ? ` ${r.pattern}` : ""}</code> <span className="because">for <Who name={r.agent} />, set by <Who name={r.by} tag /> {ago(r.at)}</span></span>
-                  {r.can && <button disabled={busy} onClick={() => void doing(() => api.removeRule(r.id), "Removed: it will be asked again.")}>Remove</button>}
-                </li>
-              ))}</ul>
+              {[...new Set(d.rules.map((r) => r.agent))].map((agent) => {
+                const own = d.rules.filter((r) => r.agent === agent);
+                return (
+                  <details key={agent} className="ruleset" open={d.rules.length <= 6}>
+                    <summary><Who name={agent} tag /> <span className="quiet">{own.length} standing answer{own.length === 1 ? "" : "s"}: {[...new Set(own.map((r) => (r.says || "").replace(/^May (always|never) /, "")))].slice(0, 4).join(", ")}{own.length > 4 ? "…" : ""}</span></summary>
+                    <ul className="rows">{own.map((r) => (
+                      <li key={r.id}>
+                        <span className={`state ${r.behavior === "allow" ? "idle" : "failing"}`}>{r.behavior === "allow" ? "Allowed" : "Denied"}</span>
+                        <span className="grow">{r.says || r.tool} <span className="because"><code>{r.tool}{r.pattern ? ` ${r.pattern}` : ""}</code>, set by <Who name={r.by} tag /> {ago(r.at)}</span></span>
+                        {r.can && <button disabled={busy} onClick={() => void doing(() => api.removeRule(r.id), "Removed: it will be asked again.")}>Remove</button>}
+                      </li>
+                    ))}</ul>
+                  </details>
+                );
+              })}
             </details>
           )}
           <section className="block">
@@ -138,7 +146,8 @@ export default function Activity({ room, tick }: { room: string; tick: number })
             <ul className="rows tall">{asked.map((a) => (
               <li key={a.id}>
                 <span className={`state ${a.status === "approved" || a.status === "answered" ? "idle" : a.status === "rejected" ? "failing" : a.status === "pending" ? "working" : ""}`}>{STATUS[a.status] || a.status}</span>
-                <span className="grow"><b>{a.what}</b>
+                <span className="grow"><b>{a.says && a.says !== a.what ? a.says : a.what}</b>
+                  {a.says && a.says !== a.what && <span className="because"><code>{a.what}</code></span>}
                   <span className="because">{a.word} #{a.id}, asked by <Who name={a.who} /> {ago(a.at)}</span>
                   {a.by && <span className="because">Answered by <Who name={a.by} tag /></span>}
                   {a.waits_for && <span className="because">Waits for {a.waits_for}</span>}
@@ -191,7 +200,7 @@ export default function Activity({ room, tick }: { room: string; tick: number })
             <p className="quiet">The last 100 things on record that you may see.</p>
             {d.record.length === 0 && <p className="quiet">Nothing yet.</p>}
             <ol className="happened">{d.record.map((r, i) => (
-              <li key={i}><span className="when">{ago(r.at)}</span> <Who name={r.who} /> {r.what.replace(/[._]/g, " ")} {r.of && <span className="quiet">{r.of}</span>}</li>
+              <li key={i}><span className="when">{ago(r.at)}</span> <Who name={r.who} /> {r.says || r.what.replace(/[._]/g, " ")} {r.of && <span className="quiet">{r.of.replace(/^task:/, "#").replace(/^(approval|permission):/, "request #")}</span>}</li>
             ))}</ol>
           </section>
         )}

@@ -39,7 +39,8 @@ export default function Needs({ asks, room, onDone, onPick, onDoc, everywhere }:
         return (
           <article key={a.id} className={`ask ${a.kind}`}>
             <p className="quiet"><span className="askkind">{a.word}</span> <Who name={a.who} tag /> asks{everywhere ? ` in ${a.room}` : ""}, {ago(a.at)}{a.task ? <> · <button className="textlink" onClick={() => onPick(a.task!, a.room)}>task #{a.task}</button></> : null}</p>
-            <p className="what">{a.what}</p>
+            <p className="what">{a.says && a.says !== a.what ? a.says : a.what}</p>
+            {a.says && a.says !== a.what && <details className="exact"><summary>The exact command</summary><pre>{a.what}</pre></details>}
             {a.why && <p className="why">{a.why}</p>}
             {a.more && <details><summary>The whole request</summary><pre>{a.more}</pre></details>}
 

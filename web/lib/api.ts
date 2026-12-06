@@ -13,7 +13,7 @@ export type Flow = {
   w: number; h: number; width: number; height: number;
 };
 export type Ask = {
-  id: number; kind: string; what: string; who: string; room: string; task: number | null; at: number;
+  id: number; kind: string; what: string; says?: string; who: string; room: string; task: number | null; at: number;
   why: string; more: string; word: string;
   choices?: string[]; reach?: string;
   plan?: { summary: string; design: string[]; tasks: { title: string; who: string; size: number | null }[];
@@ -189,13 +189,13 @@ export const editDoc = (id: number, text: string, summary: string) =>
 /* ---- what has happened: requests and answers, rules, laptops, locks, the record ---- */
 export type Activity = {
   room: string;
-  asked: { id: number; kind: string; word: string; what: string; who: string; status: string; at: number; by: string; reason: string; waits_for: string }[];
-  rules: { id: number; behavior: string; tool: string; pattern: string; agent: string; room: string; by: string; at: number; can: boolean }[];
+  asked: { id: number; kind: string; word: string; what: string; says?: string; who: string; status: string; at: number; by: string; reason: string; waits_for: string }[];
+  rules: { id: number; behavior: string; tool: string; pattern: string; agent: string; room: string; by: string; at: number; can: boolean; says?: string }[];
   laptops: { name: string; owner: string; online: boolean; seen: number | null; accept: number; accept_in: string[]; repos: Record<string, string>;
     workers: { agent: string; project: string; state: string; restarts: number; error: string }[] }[];
   sessions: { agent: string; project: string; client: string; host: string; seen: number; cwd: string }[];
   locks: { resource: string; holder: string; can: boolean }[];
-  record: { who: string; what: string; of: string; at: number }[];
+  record: { who: string; what: string; says?: string; of: string; at: number }[];
 };
 export const activity = (room: string) => ask<Activity>(`/app/data/activity?room=${encodeURIComponent(room)}`);
 export const removeRule = (id: number) => change(`/app/data/rule/${id}/remove`, {}) as Promise<{ ok: boolean }>;

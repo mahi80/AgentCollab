@@ -27,7 +27,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from jinja2 import Environment, FileSystemLoader, pass_context
 from markupsafe import Markup, escape
 
-from . import __version__, agentq, flowmap
+from . import __version__, agentq, flowmap, plainly
 from . import tree as treeview
 from .people import ACCESS, TRUSTED, decides, is_admin, may_run, who_decides
 from .policy import merged_policy, over_budget, parse_diff
@@ -786,6 +786,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         lines = (a.get("detail") or "").strip().splitlines()
         out = {"id": a["id"], "kind": a["kind"], "what": a["action"], "who": a["requester"], "room": a["room"],
                "task": a.get("task_id"), "at": a["created_at"], "why": lines[0][:300] if lines else "",
+               "says": plainly.request(a["action"], a["kind"]),
                "more": "\n".join(lines[1:])[:1500], "word": plain_word(a["kind"])}
         options = [str(o) for o in (a.get("options") or []) if o]
         if a["kind"] == "question":
@@ -1290,12 +1291,14 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         return {
             "room": room,
             "asked": [{"id": a["id"], "kind": a["kind"], "word": plain_word(a["kind"]),
-                       "what": a["action"], "who": a["requester"], "status": a["status"], "at": a["created_at"],
+                       "what": a["action"], "says": plainly.request(a["action"], a["kind"]),
+                       "who": a["requester"], "status": a["status"], "at": a["created_at"],
                        "by": a.get("decided_by") or "", "reason": (a.get("reason") or "")[:400],
                        "waits_for": who_decides(a) if a["status"] == "pending" else ""}
                       for a in reversed(asked)],
             "rules": [{"id": r["id"], "behavior": r["behavior"], "tool": r["tool"], "pattern": r.get("pattern") or "",
                        "agent": r["agent"], "room": r["room"], "by": r["created_by"], "at": r["created_at"],
+                       "says": plainly.rule(r["behavior"], r["tool"], r.get("pattern") or ""),
                        "can": bool(me.get("decides") or r["created_by"] == me["name"])}
                       for r in store.list_rules() if r["room"] == room],
             "laptops": [{"name": m["name"], "owner": m.get("owner") or "", "online": bool(m["online"]),
@@ -1309,7 +1312,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                          for x in store.list_sessions()],
             "locks": [{"resource": k["resource"], "holder": k["holder"],
                        "can": bool(me.get("decides") or k["holder"] in mine)} for k in store.list_locks()],
-            "record": [{"who": a["actor"], "what": a["action"], "of": a.get("target") or "", "at": a["created_at"]}
+            "record": [{"who": a["actor"], "what": a["action"], "says": plainly.record(a["action"]),
+                        "of": a.get("target") or "", "at": a["created_at"]}
                        for a in app.state.audit_for(me, store.list_audit(limit=100))]}
 
     @app.post("/app/data/rule/{rid}/remove", include_in_schema=False)
