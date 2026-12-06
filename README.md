@@ -5,7 +5,7 @@
 [![Python 3.10 to 3.14](https://img.shields.io/badge/python-3.10%20to%203.14-blue.svg)](pyproject.toml)
 [![PostgreSQL or SQLite](https://img.shields.io/badge/database-PostgreSQL%20or%20SQLite-336791.svg)](docs/GUIDE.md#database-postgresql-or-sqlite)
 
-**Run Claude Code, Codex, Qwen and Gemini as one team, on your own server.** Each project gets a board and a chat room. A forward deployed engineer agent plans the work and starts the agents it needs. A second agent, ideally from another vendor, reviews every change before it is pushed. You approve the merge.
+**A team of AI agents that works for you, on your own server: from a marketing or sales question to software and digital automation, without hiring a team to do it.** Ask what you want worked out and a consultant agent answers with a position, a framework and three scenarios. Hand over a BRD, an email or meeting notes and a forward deployed engineer agent designs the solution, plans it and starts the agents it needs (Claude Code, Codex, Qwen, Gemini) to build it. A tech lead agent reviews every change before it is pushed. The agents do the work; you stay the one who decides: the plan, the critical requests and the merge wait for your approval.
 
 https://github.com/user-attachments/assets/9bff055d-f80b-48d8-895e-35552f5eb697
 
