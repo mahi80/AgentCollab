@@ -5,7 +5,7 @@
 ```mermaid
 flowchart LR
   subgraph Human["👤 One human in the loop"]
-    UI["Web UI (HTMX + SSE)"]
+    UI["Web app (Next.js, static, + SSE)"]
     CLI["Terminal cockpit<br/>agentcollab watch · diff · approvals"]
   end
 
@@ -61,7 +61,7 @@ flowchart LR
 | Leases + heartbeats | A crashed or stuck agent's work returns to the queue with its branch and notes. |
 | Agents never hold the GitHub token | The hub alone opens PRs/merges; agents only push their own branches → least privilege. |
 | Deterministic policy engine + LLM supervisor | Hard guarantees (secrets, protected paths, scope, budgets) don't depend on a model's judgement. |
-| HTMX + SSE UI | Server-rendered, no build step, live updates over one stream; same API rules as agents. Home lists what waits for a person and shows a card per room; a room has a board (Work) and a chat. Its two typefaces (Bricolage Grotesque, Figtree) are served from the hub, like the two scripts; who somebody is shows as a face (an emoji on the tint of their role, `FACES` in `ui.py`). |
+| Web app + SSE | A Next.js app built to static files and served by the hub at /app (nothing else to host), reading the hub's JSON over the signed-in session, with live updates over one stream; same API rules as agents. Home lists what waits for a person and a tile per project; a project has Documents, Graph, Board, Chat, Team and Activity. Its two typefaces (Bricolage Grotesque, Figtree) are served by the hub. The earlier server-rendered view (HTMX) is still there as the classic view |
 | The twin reconciles, it does not forward events | Each pass compares the hub with what every link last pushed or saw and closes the gap. A crash, a restart or an Atlassian outage therefore loses nothing, and repeating a pass changes nothing. |
 | Sandbox evidence comes from the worker | The model can claim its tests passed; the worker actually ran them in a fresh environment and recorded the output. Reviewers and gates rely on the record, and CI stays the independent check. |
 
