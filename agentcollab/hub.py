@@ -3013,6 +3013,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             data, kind, name = deck.export(as_, art["name"], v["text"], art.get("workspace") or "", v["created_at"])
         except ValueError as e:
             raise HTTPException(422, str(e)) from e
+        except ImportError as e:
+            raise HTTPException(501, "decks and PDFs need the hub on Python 3.11 or newer") from e
         return Response(data, media_type=kind,
                         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{_q(name)}"})
 

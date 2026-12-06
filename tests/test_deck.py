@@ -2,12 +2,14 @@
 import io
 
 import httpx
-from pptx import Presentation
+import pytest
 from pypdf import PdfReader
 
 from agentcollab import deck
 
 from .conftest import ADMIN
+
+Presentation = pytest.importorskip("pptx", reason="decks need Python 3.11 or newer").Presentation
 
 ANSWER = """# Launch plan
 

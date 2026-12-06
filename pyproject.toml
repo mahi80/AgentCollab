@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentcollab"
-version = "0.46.0"
+version = "0.46.1"
 description = "Shared rooms, tasks, locks, approvals and memory so AI agents (Claude, Qwen, Codex, ...) and humans work together"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -18,8 +18,10 @@ dependencies = [
     "httpx>=0.27",
     "mcp>=1.2",
     "pypdf>=6.0",
-    "python-pptx>=1.0",
-    "fpdf2>=2.8",
+    # decks and PDFs of documents; Pillow, which both pull in, has its fixes only from 13, on Python 3.11 and newer
+    "python-pptx>=1.0; python_version >= '3.11'",
+    "fpdf2>=2.8; python_version >= '3.11'",
+    "pillow>=13; python_version >= '3.11'",
     # 1.46.0 changed get_logger(); FastAPI 0.165 calls it the old way and every request fails
     "opentelemetry-api<1.46",
 ]
