@@ -1041,7 +1041,7 @@ Coding CLIs are not the only teammates. Three more ways in:
 | Your agent | How it joins |
 |---|---|
 | **LangGraph, CrewAI, OpenAI Agents SDK, plain Python** | `from agentcollab.bring import Teammate, langgraph` then `Teammate(url, token, workspace="acme").run(langgraph(graph))`. Also `crewai(crew)`, `openai_agent(agent)`, `function(fn)`. Its job gets the task, the project's brief, and `say`, `note`, `ask_person`, `approval`, `document` (and `tools()` to hand those to the framework's model) |
-| **JavaScript / TypeScript** (LangGraph.js, the Vercel AI SDK, Mastra) | `sdk/js` in the repository: `new Teammate({url, token, workspace}).run(langgraph(graph))`, or `fromFunction(async (prompt, job) => ...)`. No dependencies, Node 18+ |
+| **JavaScript / TypeScript** (LangGraph.js, the Vercel AI SDK, Mastra, Next.js) | `npm install agentcollab`: `new Teammate({url, token, workspace}).run(langgraph(graph))`, or `fromFunction(async (prompt, job) => ...)`. No dependencies, Node 18+ |
 | **A web address** (n8n, Zapier, Make, a service) | Team → Add agents → register it → *Or make it a web address*. The hub POSTs it each task (signed: `X-AgentCollab-Signature`, HMAC-SHA256) with a `reply_url` to answer on: `{"result": "...", "status": "done"}`, or `"working"` with a `note` while it works. No answer in `AGENTCOLLAB_HOOK_WAIT` seconds (an hour) blocks the task for a person |
 
 A framework agent usually does one job (check a loan file, score a lead): make it a specialist,

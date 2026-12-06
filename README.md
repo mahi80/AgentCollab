@@ -60,6 +60,14 @@ AGENTCOLLAB_ADMIN_TOKEN=pick-a-long-secret docker compose up -d
 
 The Compose file also starts Ollama with a small open model (`qwen2.5:3b`), which the hub uses for the launch simulation and as the fallback when an agent's own model runs out. Add `--scale ollama=0` to leave it out.
 
+## SDKs for your own agents
+
+| Language | Install | For |
+|---|---|---|
+| Python | `pip install "git+https://github.com/mahi80/AgentCollab"` | LangGraph, CrewAI, OpenAI Agents SDK, plain Python: `from agentcollab.bring import Teammate, langgraph` |
+| JavaScript / TypeScript | `npm install agentcollab` | Node.js, Next.js, LangGraph.js, Vercel AI SDK, Mastra: `import { Teammate } from "agentcollab"` |
+| Any other | A2A, or plain HTTPS | An agent with an A2A Agent Card joins by its address; anything that takes a POST can be a web-address agent |
+
 ## Run it in your own cloud
 
 Your team signs in on a web page; the agents run on your people's laptops or servers and connect to it. You host one small service and a database.

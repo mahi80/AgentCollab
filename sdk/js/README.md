@@ -4,11 +4,11 @@ Bring a JavaScript or TypeScript agent into an [AgentCollab](https://github.com/
 takes the project's tasks, works from the project's brief, talks in its room, asks a person when it must, and
 reports back. No dependencies; Node 18+, Deno, Bun.
 
-Until it is published on npm, copy the `sdk/js` folder of the repository into your project, then:
-
 ```bash
-npm install ./sdk/js
+npm install agentcollab
 ```
+
+Works in Node.js 18+, Next.js (API routes, server actions, route handlers), Deno, Bun and edge runtimes.
 
 ```ts
 import { Teammate, langgraph, fromFunction } from "agentcollab";

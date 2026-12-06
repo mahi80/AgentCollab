@@ -1,0 +1,40 @@
+# Publishes the JavaScript/TypeScript SDK (sdk/js) to npm as `agentcollab` when its version changes on main.
+# Needs one repository secret: NPM_TOKEN, an npm "Automation" (or granular, publish) token of the package's owner.
+# Without it this workflow says so and does nothing.
+name: npm
+
+on:
+  push:
+    branches: [main]
+    paths: ["sdk/js/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write          # npm provenance: the package says which commit and workflow built it
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/js
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Load the SDK
+        run: node -e "import('./index.js').then(m => { for (const k of ['Client','Teammate','Job','langgraph','fromFunction']) if (!m[k]) throw new Error(k) })"
+      - name: Publish if this version is new
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then echo "No NPM_TOKEN secret: nothing published."; exit 0; fi
+          version=$(node -p "require('./package.json').version")
+          if npm view "agentcollab@$version" version >/dev/null 2>&1; then
+            echo "agentcollab@$version is on npm already."
+          else
+            npm publish --provenance --access public
+          fi
