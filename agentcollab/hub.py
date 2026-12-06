@@ -18,7 +18,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
-from . import __version__, design, gitutil, metrics, permissions, skills
+from . import __version__, alerts, design, gitutil, metrics, permissions, plainly, skills
 from . import sandbox as sandboxes
 from .atlassian import Confluence, Jira
 from .db import DatabaseUnavailable, is_postgres
@@ -829,6 +829,44 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 print(f"catching up on task #{t['id']}: {e}", flush=True)
         return n
 
+    def alert_items(now: float | None = None) -> list:
+        """What waits for a person and has waited long enough to be told outside the hub, and the stuck work."""
+        now = now or time.time()
+        al = app.state.alerter
+        base = (os.environ.get("AGENTCOLLAB_PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+        link = (lambda room: f"{base}/app/?room={room}") if base else (lambda room: "")
+        busy = with_an_agent()
+        people = [p for p in store.people() if not p.get("disabled")]
+        items = []
+        for a in store.list_approvals("pending"):
+            if a["id"] in busy or now - a["created_at"] < al.after:
+                continue
+            emails = sorted({e for p in people if can_decide(p, a) for e in store.emails_of(p["name"])})
+            items.append(alerts.Item(f"approval:{a['id']}", a["room"], plainly.request(a["action"], a["kind"])[:200],
+                                     who_decides(a), link(a["room"]), emails))
+        for t in store.list_tasks():
+            why = stalled(t, now) if t.get("pr_number") else None
+            if why:
+                items.append(alerts.Item(f"stuck:{t['id']}", t["room"], f"#{t['id']} {t['title'][:120]} is stuck: "
+                                         f"{why}", "a lead or an admin", link(t["room"])))
+        return items
+
+    async def alert_once(now: float | None = None) -> dict:
+        """Send, once each, what waits for a person; forget the stuck work that is not stuck any more."""
+        al = app.state.alerter
+        if not al.on:
+            return {}
+        items = alert_items(now)
+        store.unmark_alerted("stuck:", {i.ref for i in items})
+        told = store.alerted([i.ref for i in items])
+        new = [i for i in items if i.ref not in told]
+        if not new:
+            return {}
+        out = await asyncio.to_thread(al.send, new)
+        if any(v == "sent" for v in out.values()):
+            store.mark_alerted([i.ref for i in new], time.time())
+        return out
+
     async def reaper() -> None:
         last_reconcile = 0.0
         loop = asyncio.get_running_loop()
@@ -837,6 +875,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 await recover_once()
                 await tend_projects()
                 await hand_to_people()
+                await alert_once()
                 if loop.time() - last_reconcile > reconcile_interval:
                     last_reconcile = loop.time()
                     await asyncio.to_thread(lambda: None)
@@ -1944,6 +1983,30 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             out["emails"] = store.emails_of(p["name"])
         return out
 
+    @app.get("/api/alerts")
+    async def alerts_(me: dict = Depends(human)):
+        """Which channels tell people outside the hub (never their addresses), and how the last sending went."""
+        if not is_admin(me):
+            raise HTTPException(403, "only an admin sees how alerts are sent")
+        al = app.state.alerter
+        return {"channels": al.channels, "after": al.after, "last": al.last}
+
+    @app.post("/api/alerts/test")
+    async def alerts_test(me: dict = Depends(human)):
+        """Send one test alert on every channel that is set, and say how each went."""
+        if not is_admin(me):
+            raise HTTPException(403, "only an admin sends a test alert")
+        al = app.state.alerter
+        if not al.on:
+            raise HTTPException(409, "no channel is set: AGENTCOLLAB_ALERT_SLACK, AGENTCOLLAB_ALERT_TEAMS, or "
+                                     "AGENTCOLLAB_ALERT_EMAIL with AGENTCOLLAB_SMTP_HOST")
+        base = (os.environ.get("AGENTCOLLAB_PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+        item = alerts.Item("test", "general", f"a test alert sent by {me['name']}: alerts reach you here",
+                           "nobody needs to answer", f"{base}/app/" if base else "", store.emails_of(me["name"]))
+        out = await asyncio.to_thread(al.send, [item])
+        store.audit(me["name"], "alerts.test", "hub", out)
+        return out
+
     @app.get("/api/people")
     async def people_(me: dict = Depends(human)):
         return [person_view(p, me) for p in store.people()]
@@ -2936,6 +2999,30 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         v = store.get_version(aid, version)
         return {"artifact": aid, "version": v["version"], "status": v["status"], "filename": v["filename"],
                 "total_chars": len(v["text"]), "offset": offset, "text": v["text"][offset:offset + limit]}
+
+    def exported(aid: int, as_: str, version: int | None) -> Response:
+        """A document as a deck or a PDF for a client: made from its text when asked, never kept."""
+        from urllib.parse import quote as _q
+
+        from . import deck
+        art = store.require_artifact(aid)
+        v = store.get_version(aid, version)
+        if not (v["text"] or "").strip():
+            raise HTTPException(409, "this document has no text to put in a deck")
+        try:
+            data, kind, name = deck.export(as_, art["name"], v["text"], art.get("workspace") or "", v["created_at"])
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+        return Response(data, media_type=kind,
+                        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{_q(name)}"})
+
+    app.state.exported = exported
+
+    @app.get("/api/artifacts/{aid}/export")
+    async def artifact_export(aid: int, as_: str = Query("pptx", alias="as"), version: int | None = None,
+                              _: dict = Depends(principal)):
+        """The document as a PowerPoint deck (`as=pptx`) or a PDF (`as=pdf`), ready to hand to a client."""
+        return await asyncio.to_thread(exported, aid, as_, version)
 
     @app.get("/api/artifacts/{aid}/diff")
     async def artifact_diff(aid: int, version: int | None = None, against: int | None = None,
@@ -4726,6 +4813,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         return out
     app.state.permissions_again = permissions_again
     app.state.merge_wait, app.state.stalled = merge_wait, stalled
+    app.state.alerter, app.state.alert_once = alerts.Alerter.from_env(), alert_once
 
     @app.get("/api/permissions/replay")
     async def permission_replay(room: str | None = None, me: dict = Depends(human)):

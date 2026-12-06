@@ -116,6 +116,8 @@ One agent in one terminal is great for one change. Once you run several, you bec
 | Several people, one hub | Each person is a **developer** (takes part, runs their own agents on their own laptop), a **lead** (also decides for a project) or an **admin** (also decides who is here). An agent belongs to whoever registered it; a laptop runs only what its owner starts, and as many hub-run agents as its owner allows |
 | Quality by default | **Ponytail** (less code, fewer tokens), a **size budget per task** (well over it waits for a person), SonarQube-style rules, pre-push checks, cross-vendor review, required CI checks (pylint, bandit, SonarQube…) |
 | Visibility | A web app with live updates (Next.js, served by the hub itself; nothing else to host). Per project: **Documents** (what was asked and the design, with diagrams drawn in the page), a **Graph** of the tasks with a lamp per station (Requirements, Design, Plan, Build, Review, Merged: green done, blue under way, amber waits for you, red stuck; click one for who is on what), a **Board** you rearrange, **Chat** where every speaker wears its role (forward deployed engineer, tech lead, builder, reviewer, hub, person), **Team** and **Activity** (progress, changes, requests, laptops, the record). An **assistant** in the corner watches every event and tells you first when something is stuck or waits for you. A GitHub-style **diff viewer** shows each change while it is written |
+| Client-ready output | Any answer or document downloads as a **PowerPoint deck** or a **PDF**: a cover, a slide per section, real tables |
+| Nobody misses a decision | What waits for a person is sent to **Slack**, **Microsoft Teams** or **email**, once, with a link straight to it |
 | Never stuck on a limit | A worker whose CLI hits a usage or rate limit runs the same step again on an **open model** (Ollama, OpenRouter, vLLM: anything OpenAI-compatible). Planning and reviews keep their own model |
 | Your files, kept | Every document's original bytes are kept in the **database**, so a hub whose disk is wiped on deploy loses nothing; approved design goes to the repository as a **pull request** under `docs/design/` |
 | Sign in with Google | A sign-in page with Google; any Google account can be let in, held until an admin says yes, or straight in. Tokens still work for terminals and scripts |
@@ -205,7 +207,7 @@ The full flow, from a requirement to a deploy, with every step a person decides:
 
 ## Status
 
-Version 0.45.1. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
+Version 0.46.0. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
 
 ## Paid support from the author
 

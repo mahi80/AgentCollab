@@ -131,6 +131,10 @@ export default function Docs({ room, tick, picked, onPick }: Props) {
                     onClick={() => { setTold(""); api.askChange(shown.id).then(() => setTold("The forward deployed engineer was asked what this changes. Its answer comes under what waits for you.")).catch((e) => setTold(e.message)); }}>What does it change?</button>
                 )}
                 {shown.can_edit && draft === null && <button className="edit" onClick={() => { setDraft(shown.text); setLook(false); }}>Edit</button>}
+                {shown.text.trim() && draft === null && <>
+                  <button className="edit" title="This version as a PowerPoint deck" onClick={() => { location.href = `/app/data/doc/${shown.id}/export?as=pptx${version ? `&version=${version}` : ""}`; }}>Deck</button>
+                  <button className="edit" title="This version as a PDF" onClick={() => { location.href = `/app/data/doc/${shown.id}/export?as=pdf${version ? `&version=${version}` : ""}`; }}>PDF</button>
+                </>}
               </div>
               {told && <p className="older" role="status">{told} <button onClick={() => setTold("")}>Dismiss</button></p>}
               {reading && reading.status !== "current" && (

@@ -207,11 +207,12 @@ export type Account = {
   tokens: { id: number; name: string; made: number; used: number | null }[];
   laptops: { name: string; online: boolean; seen: number | null }[];
   people: { name: string; access: string; emails: string[]; agents: number; laptops: string[]; operator: boolean; gone: boolean; waiting?: boolean }[];
+  alerts?: null | { slack: boolean; teams: boolean; email: boolean };
   invites: null | { google: boolean; list: { id: number; email: string; access: string; by: string; at: number; as: string; open: boolean }[] };
 };
 export const account = () => ask<Account>("/app/data/account");
 export const accountDo = (what: string, body: Record<string, string | number>) =>
-  change(`/app/data/account/${what}`, body) as Promise<{ ok: boolean; token: string | null; name: string; email: string | null }>;
+  change(`/app/data/account/${what}`, body) as Promise<{ ok: boolean; token: string | null; name: string; email: string | null; sent?: Record<string, string> }>;
 
 /* ---- adding agents to a project ---- */
 export type Library = { teams: { key: string; title: string; about: string; members: string[] }[];

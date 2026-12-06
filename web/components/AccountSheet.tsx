@@ -111,6 +111,19 @@ export default function AccountSheet({ onClose }: { onClose: () => void }) {
             ))}</ul>
             <dl className="may">{a.access.map((x) => <div key={x}><dt>{x}</dt><dd>{MAY[x] || ""}</dd></div>)}</dl>
           </section>
+          {a.alerts && (
+            <section>
+              <h3>Alerts outside the hub</h3>
+              <p className="quiet">What waits for a person, and stuck work, is sent once to: {(["slack", "teams", "email"] as const).filter((k) => a.alerts?.[k]).map((k) => ({ slack: "Slack", teams: "Microsoft Teams", email: "email" })[k]).join(", ") || "nowhere yet"}.</p>
+              {!a.alerts.slack && !a.alerts.teams && !a.alerts.email
+                ? <p className="quiet">Set AGENTCOLLAB_ALERT_SLACK, AGENTCOLLAB_ALERT_TEAMS or AGENTCOLLAB_ALERT_EMAIL (with AGENTCOLLAB_SMTP_HOST) where the hub runs.</p>
+                : <button disabled={busy} onClick={async () => {
+                    setBusy(true); setSaid("");
+                    try { const got = await api.accountDo("alert-test", {}); setSaid("Test alert: " + Object.entries(got.sent || {}).map(([k, v]) => `${k} ${v}`).join(", ")); }
+                    catch (e) { setSaid((e as Error).message); } finally { setBusy(false); }
+                  }}>Send a test alert</button>}
+            </section>
+          )}
           {a.invites && (
             <section>
               <h3>Invite</h3>

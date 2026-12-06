@@ -61,6 +61,8 @@ export default function Consult({ room, tick, onDoc }: { room: string; tick: num
             {a.doc && d?.can && !a.led_to && <button className="go" disabled={busy} onClick={() => void build(a.id)}>Build this</button>}
             {a.sim && <button onClick={() => onDoc(a.sim as number)}>The simulation</button>}
             {a.doc && <button onClick={() => onDoc(a.doc as number)}>Read the answer</button>}
+            {a.doc && <button onClick={() => { location.href = `/app/data/doc/${a.doc}/export?as=pptx`; }} title="The answer as a PowerPoint deck for your client">Deck</button>}
+            {a.doc && <button onClick={() => { location.href = `/app/data/doc/${a.doc}/export?as=pdf`; }} title="The answer as a PDF">PDF</button>}
           </li>
         ))}</ul>
       </section>

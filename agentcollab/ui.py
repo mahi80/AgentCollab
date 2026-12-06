@@ -1046,6 +1046,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         machines = (await api(request, "GET", "/api/machines"))[1] if person else []
         status, people = await api(request, "GET", "/api/people")
         invites = (await api(request, "GET", "/api/invites"))[1] if me.get("admin") else None
+        told = (await api(request, "GET", "/api/alerts"))[1] if me.get("admin") else None
         return {
             "me": {"name": me["name"], "access": me.get("access") or "", "admin": bool(me.get("admin"))},
             "url": public_url(request), "access": list(ACCESS),
@@ -1058,6 +1059,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                         "operator": bool(x.get("operator")), "gone": bool(x.get("disabled")),
                         "waiting": bool(x.get("waiting"))}
                        for x in (people if status < 400 and isinstance(people, list) else [])],
+            "alerts": told.get("channels") if isinstance(told, dict) else None,
             "invites": None if not isinstance(invites, dict) else {
                 "google": bool(invites.get("google")),
                 "list": [{"id": i["id"], "email": i["email"], "access": i["access"], "by": i.get("invited_by") or "",
@@ -1083,6 +1085,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             "invite-remove": ("DELETE", f"/api/invites/{int(body.get('id') or 0)}", None),
             "access": ("PUT", f"/api/people/{quote(name, safe='')}", {"access": str(body.get("access") or "")}),
             "remove": ("DELETE", f"/api/people/{quote(name, safe='')}", None),
+            "alert-test": ("POST", "/api/alerts/test", {}),
         }
         if what not in calls:
             raise HTTPException(404, "unknown change")
@@ -1095,6 +1098,9 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             raise HTTPException(status, err(status, got) or "that did not happen")
         made = got if isinstance(got, dict) else {}
         # the one time a secret is shown: to the person who just made it, on their own screen
+        if what == "alert-test":        # how each channel took it, in words
+            return {"ok": True, "token": None, "name": "", "email": None,
+                    "sent": {k: str(v) for k, v in made.items()}}
         return {"ok": True, "token": made.get("token") if what in ("token", "laptop") else None,
                 "name": made.get("name") or name, "email": made.get("email")}
 
@@ -1533,6 +1539,12 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                 "versions": [{"version": v["version"], "status": v["status"], "by": v["author"],
                               "at": v["created_at"], "summary": (v.get("summary") or "")[:200]}
                              for v in a.get("versions") or []]}
+
+    @app.get("/app/data/doc/{aid}/export", include_in_schema=False)
+    async def app_doc_export(request: Request, aid: int, version: int | None = None):
+        """The document as a deck or a PDF to download: `?as=pptx` or `?as=pdf`."""
+        app_need(request)
+        return await asyncio.to_thread(app.state.exported, aid, request.query_params.get("as", "pptx"), version)
 
     @app.post("/app/data/doc/{aid}/edit", include_in_schema=False)
     async def app_edit_doc(request: Request, aid: int):

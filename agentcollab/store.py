@@ -330,6 +330,8 @@ create table if not exists artifact_versions(
     created_at real not null,
     unique(artifact_id, version)
 );
+create table if not exists alerts_sent(           -- what was already told outside the hub (Slack, Teams, email)
+    ref text not null, at real not null, unique(ref));
 create table if not exists artifact_blobs(        -- each version's original file, in the database itself: a host
     version_id integer not null,                  -- with no disk (Render's free plan) keeps it across restarts
     data blob not null,
@@ -1078,6 +1080,27 @@ class Store:
             self._x("delete from artifact_blobs where version_id=?", (version_id,))
             self._x("insert into artifact_blobs(version_id, data) values(?,?)", (version_id, bytes(data)))
         return True
+
+    def alerted(self, refs: list[str]) -> set[str]:
+        """Which of these were already sent out."""
+        if not refs:
+            return set()
+        marks = ",".join("?" * len(refs))
+        return {r["ref"] for r in self._q(f"select ref from alerts_sent where ref in ({marks})", tuple(refs))}  # noqa: S608 # nosec B608
+
+    def mark_alerted(self, refs: list[str], at: float) -> None:
+        with self._lock:
+            for ref in refs:
+                self._x("delete from alerts_sent where ref=?", (ref,))
+                self._x("insert into alerts_sent(ref, at) values(?,?)", (ref, at))
+
+    def unmark_alerted(self, prefix: str, keep: set[str]) -> None:
+        """Forget the alerts under a prefix that no longer hold (a task that is not stuck now), so the next
+        time it is stuck it is told again."""
+        with self._lock:
+            for r in self._q("select ref from alerts_sent where ref like ?", (prefix + "%",)):
+                if r["ref"] not in keep:
+                    self._x("delete from alerts_sent where ref=?", (r["ref"],))
 
     def get_blob(self, version_id: int) -> bytes | None:
         r = self._q("select data from artifact_blobs where version_id=?", (version_id,))

@@ -4,6 +4,7 @@
 |---|---|---|---|
 | `mermaid.tiny.js`, with `mermaid.LICENSE.txt` | @mermaid-js/tiny 12.4.1, `dist/mermaid.tiny.js` (Mermaid without mind maps, architecture diagrams and KaTeX); its `LICENSE` and `THIRD_PARTY_NOTICES` | MIT | https://mermaid.js.org |
 | `bricolage-grotesque-latin.woff2`, `bricolage-grotesque-latin-ext.woff2` | @fontsource-variable/bricolage-grotesque 5.3.0, `files/bricolage-grotesque-latin-opsz-normal.woff2` and `files/bricolage-grotesque-latin-ext-opsz-normal.woff2` | SIL Open Font License 1.1 | https://github.com/ateliertriay/bricolage |
+| `fonts/Figtree-Regular.ttf`, `fonts/Figtree-Bold.ttf` | static instances (weights 400 and 700) of `figtree-latin.woff2` below, made with fontTools, for PDFs | SIL Open Font License 1.1 | https://github.com/erikdkennedy/figtree |
 | `figtree-latin.woff2`, `figtree-latin-ext.woff2` | @fontsource-variable/figtree 5.3.0, `files/figtree-latin-wght-normal.woff2` and `files/figtree-latin-ext-wght-normal.woff2` | SIL Open Font License 1.1 | https://github.com/erikdkennedy/figtree |
 
 `mermaid.tiny.js` draws the diagrams in project documents. It is an unmodified copy from the npm tarball

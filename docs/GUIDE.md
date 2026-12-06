@@ -1012,6 +1012,32 @@ It is written to version 1 of the protocol and tested against a stand-in agent t
 
 Give headless CLIs the narrowest permissions that work, and avoid skip-all/yolo modes outside a sandbox. `examples/run_team.sh` starts a hub plus two workers in tmux.
 
+## Alerts: Slack, Teams and email
+
+Whoever has to answer is often not looking at the app. What waits for a person (an approval, an agent's question,
+a permission request the forward deployed engineer could not answer) and approved work that is stuck are sent out,
+once each, after waiting a minute (so what somebody answers on screen is never sent):
+
+| Set where the hub runs | Sends to |
+|---|---|
+| `AGENTCOLLAB_ALERT_SLACK` | A Slack channel: an incoming webhook URL (Slack → Apps → Incoming Webhooks) |
+| `AGENTCOLLAB_ALERT_TEAMS` | A Microsoft Teams channel: in the channel, Workflows → "Send webhook alerts to a channel", and its URL |
+| `AGENTCOLLAB_ALERT_EMAIL` | Addresses, comma-separated. `deciders` sends each item to the people who may answer it (their Google addresses) |
+| `AGENTCOLLAB_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_FROM` | The mail server for email (587 with STARTTLS, or 465) |
+| `AGENTCOLLAB_ALERT_AFTER` | Seconds an item waits before it is sent (60) |
+
+Each alert says the project, what is asked in plain words, who may answer it, and a link to the project
+(`AGENTCOLLAB_PUBLIC_URL`, or Render's own address). A channel that fails is tried again on the next pass. An admin
+sees which channels are set under 👤 and can **Send a test alert**; the webhook addresses are never shown or logged.
+
+## A document as a deck or a PDF
+
+Every document with text has **Deck** and **PDF** beside it, in Documents and on each answered question in Consult.
+The deck is 16:9 PowerPoint: a cover, then a slide for each section (long ones go on to the next slide), tables as
+tables, numbered and bulleted lists, bold kept. The PDF is A4 in the hub's typeface. A diagram is shown in the
+app, and the deck says so where it was. Agents and scripts get the same from
+`GET /api/artifacts/{id}/export?as=pptx` (or `as=pdf`, and `&version=`). Nothing is kept: the file is made when asked.
+
 ## When an agent's model runs out: the fallback
 
 A CLI that stops on a usage limit, a rate limit, an empty credit balance or an overloaded model does not leave its
