@@ -59,7 +59,9 @@ export default function Page() {
   // this is the view to open next time the person comes to the hub's front door
   useEffect(() => { try { document.cookie = `ac_view=app; path=/; max-age=${365 * 86400}; samesite=lax${window.location.protocol === "https:" ? "; secure" : ""}`; } catch { /* no cookies here */ } }, []);
   const [cast, setCast] = useState<Actors | null>(null);
-  useEffect(() => { api.actors().then(setCast).catch(() => undefined); }, [where.room]);
+  // agents an approved plan adds are in the project before they are in the cast: read it again when the team changes
+  const team = (proj?.agents || []).map((x) => x.name).join(",");
+  useEffect(() => { api.actors().then(setCast).catch(() => undefined); }, [where.room, team]);
   const [trouble, setTrouble] = useState("");
   const live = useRef(where);
   live.current = where;
