@@ -259,6 +259,6 @@ export type Watch = { mood: string; line: string; items: { id: string; level: "r
 export const watch = (room: string) => ask<Watch>(`/app/data/watch?room=${encodeURIComponent(room)}`);
 
 /* ---- consulting: a question worked out before or beside the building ---- */
-export type Consult = { can: boolean; asked: { id: number; question: string; by: string; at: number; status: string; who: string; doc: number | null; says: string }[] };
+export type Consult = { can: boolean; asked: { id: number; question: string; by: string; at: number; status: string; who: string; doc: number | null; sim?: number | null; simulate?: boolean; says: string }[] };
 export const consults = (room: string) => ask<Consult>(`/app/data/consult?room=${encodeURIComponent(room)}`);
-export const askConsult = (room: string, question: string) => change("/app/data/consult", { room, question }) as Promise<{ id: number }>;
+export const askConsult = (room: string, question: string, simulate = false) => change("/app/data/consult", { room, question, simulate }) as Promise<{ id: number }>;

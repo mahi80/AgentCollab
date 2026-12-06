@@ -386,13 +386,16 @@ class Client:
         the code as it stands and from `inputs`, what the person wants looked at or changed."""
         return self._call("POST", f"/api/workspaces/{workspace}/design", json={"inputs": inputs, "planner": planner})
 
-    def ask_consult(self, workspace: str, question: str) -> dict:
-        """A lead or an admin asks a question to be worked out as an independent consultant would."""
-        return self._call("POST", f"/api/workspaces/{workspace}/consult", json={"question": question})
+    def ask_consult(self, workspace: str, question: str, simulate: bool = False) -> dict:
+        """A lead or an admin asks a question to be worked out as an independent consultant would. `simulate`:
+        rehearse it in a simulated market first."""
+        return self._call("POST", f"/api/workspaces/{workspace}/consult",
+                          json={"question": question, "simulate": simulate})
 
-    def submit_consult(self, task_id: int, text: str, summary: str = "") -> dict:
-        """The answer to a consulting question: one Markdown document."""
-        return self._call("POST", f"/api/tasks/{task_id}/consult", json={"text": text, "summary": summary})
+    def submit_consult(self, task_id: int, text: str, summary: str = "", simulation: str = "") -> dict:
+        """The answer to a consulting question: one Markdown document, and the rehearsal when there was one."""
+        return self._call("POST", f"/api/tasks/{task_id}/consult",
+                          json={"text": text, "summary": summary, "simulation": simulation})
 
     def submit_design(self, task_id: int, design: dict[str, str], summary: str = "") -> dict:
         """The architect's answer to a design task: the documents by key (architecture, stack, detail)."""

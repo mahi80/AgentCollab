@@ -282,11 +282,13 @@ class DesignIn(BaseModel):
 
 class ConsultIn(BaseModel):
     question: str                         # what the person wants worked out
+    simulate: bool = False                # rehearse it in a simulated market first
 
 
 class ConsultOut(BaseModel):
     text: str                             # the answer, in Markdown
     summary: str = ""
+    simulation: str = ""                  # what the rehearsal showed, when one was asked for
 
 
 class AskDesignIn(BaseModel):
@@ -3274,7 +3276,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             raise StoreError("say what you want worked out, in a sentence or more")
         room = name if store.get_room(name) else "general"
         t = store.create_task(room, "Consult: " + consult.title(asked),
-                              f"What {me['name']} asks:\n{asked[:8000]}\n\n{consult.ANSWER_IS}", me["name"], "any",
+                              f"What {me['name']} asks:\n{asked[:8000]}\n\n"
+                              + (consult.SIM_MARK + "\n\n" if body.simulate else "") + consult.ANSWER_IS,
+                              me["name"], "any",
                               requires=["plan"], workspace=name, kind=consult.KIND)
         await task_changed(t)
         await log(me["name"], "consult.asked", f"task:{t['id']}", {"workspace": name})
@@ -3300,10 +3304,17 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         art = store.create_artifact(t["workspace"], consult.doc_name(asked, tid), "doc", me["name"])
         keep_version(art, f"consulting-{tid}.md", text.encode(), f"the answer to #{tid}", me["name"], "current", tid)
         await events.emit("artifact", store.get_artifact(art["id"]))
+        doc = {"artifact": art["id"], "name": art["name"]}
+        if len(body.simulation.strip()) >= 200:        # the rehearsal, kept beside the answer it led to
+            sim = store.create_artifact(t["workspace"], consult.doc_name(asked, tid, "Simulation"), "doc", me["name"])
+            keep_version(sim, f"simulation-{tid}.md", body.simulation.strip().encode(), f"the rehearsal for #{tid}",
+                         me["name"], "current", tid)
+            await events.emit("artifact", store.get_artifact(sim["id"]))
+            doc["simulation"] = sim["id"]
         says = " ".join((body.summary or "").split())[:600]
         t = await task_changed(store.update_task(
             tid, status="done", lease_expires=None, result=says or f"answered in “{art['name']}”",
-            plan=json.dumps({"doc": {"artifact": art["id"], "name": art["name"]}})))
+            plan=json.dumps({"doc": doc})))
         await log(me["name"], "consult.answered", f"task:{tid}", {"artifact": art["id"]})
         await say(t["room"], f"🧭 #{tid} is answered @{t['created_by']}: “{art['name']}” is in Documents."
                              + (f" {says}" if says else ""), sender=me["name"])

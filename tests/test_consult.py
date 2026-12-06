@@ -85,3 +85,35 @@ def test_a_question_is_asked_answered_and_kept(admin, agent, hub, tmp_path):
     assert said and "@mahi" in said[0] and "Enter India first" in said[0]
     seen = c.get("/app/data/consult", params={"room": "shop"}).json()["asked"]
     assert [(a["status"], a["doc"]) for a in seen if a["id"] == t["id"]] == [("done", doc["id"])]
+
+
+def test_a_launch_is_rehearsed_first_when_that_is_asked(admin, agent, hub, tmp_path):
+    """Simulate first: the worker rehearses the launch in one run, writes the answer from it in a second, and both
+    are kept as documents."""
+    for words in ("12 to 20", "Four rounds", "Round 4, a year in", "not market data", "## The count"):
+        assert words in consult.SIMULATE
+    admin.create_workspace("shop", "mahi80/shop")
+    fde = agent("shop-architect", "claude-code", ["plan", "orchestrate"], workspaces=["shop"])
+    t = admin.ask_consult("shop", "We launch an invoicing app for small traders: tier-2 cities or metros first?", True)
+    assert consult.SIM_MARK in t["detail"]
+    c = signed_in(hub)
+    seen = c.get("/app/data/consult", params={"room": "shop"}).json()["asked"][0]
+    assert seen["simulate"] and seen["question"].endswith("metros first?") and consult.SIM_MARK not in seen["question"]
+
+    said = tmp_path / "prompts.txt"
+    code = ("import sys; p = sys.argv[1]; open(sys.argv[2], 'a', encoding='utf-8').write(p[-9000:] + '\\n=====\\n');"
+            "print(('# Simulation: the launch\\n\\n## The world\\n' + 'a trader reacts. ' * 30) if 'rehearse the launch' in p"  # noqa: E501
+            " else ('# Tier-2 first\\n\\n## Recommendation\\nGo to tier-2 cities first, through accountants.\\n\\n' + 'x ' * 150))")  # noqa: E501
+    w = Worker(client=fde, command=[sys.executable, "-c", code, "{prompt}", str(said)], workspace="shop", poll_wait=0,
+               log=lambda *_: None)
+    w.handle_task(fde.claim(task_id=t["id"]))
+    first, second = said.read_text(encoding="utf-8").split("=====")[:2]
+    assert "Before any advice, rehearse the launch" in first and "## Recommendation" not in first
+    assert "The simulation:\n# Simulation: the launch" in second and "Do not hedge" in second
+    done = admin.task(t["id"])
+    assert done["status"] == "done" and done["result"].startswith("Go to tier-2 cities first")
+    names = sorted(a["name"][:14] for a in admin.artifacts("shop"))
+    assert names == ["Consulting #1 ", "Simulation #1 "]
+    seen = c.get("/app/data/consult", params={"room": "shop"}).json()["asked"][0]
+    assert seen["doc"] and seen["sim"] and seen["doc"] != seen["sim"]
+    assert admin.artifact_text(seen["sim"])["text"].startswith("# Simulation: the launch")

@@ -109,13 +109,49 @@ Write for a person who reads the opening paragraph and the scenario table and de
 sentences, no filler, no praise for the question. Reply with the document only."""
 
 
+SIM_MARK = "Rehearse it first: simulate how the market reacts, then answer from what the simulation showed."
+SIMULATE = """Before any advice, rehearse the launch (or the decision) in a small simulated market, and write down what
+happened. You play every part; keep each one true to its own interests, not to what the person asking would like.
+
+1. The world. From the question and the project's documents, state in five lines what is being launched or
+   decided: the offer, the price, where it is sold, to whom, against which alternatives.
+2. The people in it: 12 to 20, each one line: who they are, what they want, what they use today, what would make
+   them say no. Cover every buyer segment that matters (several people each, who do not all think alike), two or
+   three competitors, a distributor or partner, and where they matter a regulator, a journalist, an employee.
+3. Four rounds. In each, every person reacts in one line to what has happened so far, including to each other:
+   - Round 1, the announcement: first reaction to the offer.
+   - Round 2, a month in: competitors answer; early buyers report.
+   - Round 3, a quarter in: word of mouth, the first complaints, the channel's view.
+   - Round 4, a year in: who renewed or reordered, who left, and why.
+   One table per round: person, what they do, what they say.
+4. The count, per segment and per round: how many buy, wait, or refuse; and the three objections heard most.
+5. What it showed: what worked, what failed, which corner of price, distribution and value was weakest, how
+   competitors responded, and the one change to the offer that would have moved the most people.
+
+This is a rehearsal by a model, not market data: say so in one line at the top, and never give its counts as a
+forecast of sales. Its use is to find the objections and to rank the options.
+
+The document:
+# Simulation: <what was rehearsed>
+## The world
+## The people
+## Round 1 to Round 4      (a table each)
+## The count
+## What it showed
+Reply with the document only."""
+USE_SIM = ("\n\nYou have rehearsed this in a simulated market; what happened is below. Use it: take the objections, "
+           "the competitors' responses and the weakest corner from it, let the three scenarios follow from its rounds, "
+           "and say in the answer where you rely on it. It is a rehearsal, not data: do not quote its counts as a "
+           "forecast.\n\nThe simulation:\n")
+
+
 def title(question: str) -> str:
     """What the task and its document are called: the question's opening words."""
     words = " ".join(question.split())
     return words[:90] + ("…" if len(words) > 90 else "")
 
 
-def doc_name(question: str, tid: int) -> str:
+def doc_name(question: str, tid: int, what: str = "Consulting") -> str:
     """A document name the store accepts: no slashes, and its task's number so that two questions never clash."""
     clean = "".join(c if c not in "/\\" else " " for c in title(question)).strip(" .")
-    return f"Consulting #{tid} - {clean[:120]}"
+    return f"{what} #{tid} - {clean[:120]}"

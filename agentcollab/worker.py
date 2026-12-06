@@ -1086,9 +1086,20 @@ class Worker:
         one document that takes a position. Nothing in the code is changed."""
         from . import consult
         head = self.preamble(t["room"], t) + f"\nConsulting question (task #{t['id']}):\n\n{t['detail']}\n"
-        prompt, _ = self.with_documents(
-            t, lambda docs: head + ("\nProject documents:" + docs if docs else "") + "\n\n" + consult.RULES)
+        sim = ""
         with self.at_base(t) as code_at:
+            if consult.SIM_MARK in t["detail"]:         # the rehearsal first; the answer is written from it
+                ask, _ = self.with_documents(
+                    t, lambda docs: head + ("\nProject documents:" + docs if docs else "") + "\n\n" + consult.SIMULATE)
+                code, out = self.run_cli(ask, cwd=code_at, task_id=t["id"], purpose="consult", edits=False)
+                if code == PAUSED:
+                    return
+                if code == 0 and len(out.strip()) >= 200:
+                    sim = out.strip()
+                    sim = sim[sim.find("# "):] if 0 <= sim.find("# ") < 600 else sim
+            prompt, _ = self.with_documents(
+                t, lambda docs: head + ("\nProject documents:" + docs if docs else "") + "\n\n" + consult.RULES
+                + (consult.USE_SIM + sim[:60000] if sim else ""))
             code, out = self.run_cli(prompt, cwd=code_at, task_id=t["id"], purpose="consult", edits=False)
         if code == PAUSED:
             return
@@ -1099,7 +1110,7 @@ class Worker:
         start = text.find("# ")                # the document starts at its title, whatever the CLI said before it
         text = text[start:] if 0 <= start < 600 else text
         said = re.search(r"## Recommendation\s+(.+?)(?:\n\s*\n|\n## )", text + "\n\n", re.S)
-        self.client.submit_consult(t["id"], text[:200000], said.group(1).strip()[:600] if said else "")
+        self.client.submit_consult(t["id"], text[:200000], said.group(1).strip()[:600] if said else "", sim[:200000])
 
     def do_change(self, t: dict) -> None:
         """Change request: a new version of a project document. Propose what it changes in the planned work; a

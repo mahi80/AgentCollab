@@ -20,12 +20,13 @@ export default function Consult({ room, tick, onDoc }: { room: string; tick: num
   const [d, setD] = useState<Data | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sim, setSim] = useState(false);
   const [note, setNote] = useState("");
   const load = useCallback(() => { api.consults(room).then(setD).catch((e) => setNote(String(e.message || e))); }, [room]);
   useEffect(() => { load(); }, [load, tick]);
   const send = async () => {
     setBusy(true); setNote("");
-    try { await api.askConsult(room, text); setText(""); load(); } catch (e) { setNote(String((e as Error).message || e)); } finally { setBusy(false); }
+    try { await api.askConsult(room, text, sim); setText(""); setSim(false); load(); } catch (e) { setNote(String((e as Error).message || e)); } finally { setBusy(false); }
   };
   return (
     <section className="team"><div className="teamcol">
@@ -36,6 +37,7 @@ export default function Consult({ room, tick, onDoc }: { room: string; tick: num
           <label className="sr" htmlFor="consult-q">Your question</label>
           <textarea id="consult-q" rows={4} value={text} disabled={busy} onChange={(e) => setText(e.target.value)} placeholder="What do you want worked out? Say what you already know and what you must decide." />
           <div className="chips starters">{STARTERS.map((s) => <button key={s} type="button" className="chip" disabled={busy} onClick={() => setText(s)}>{s}</button>)}</div>
+          <label className="pick"><input type="checkbox" checked={sim} disabled={busy} onChange={(e) => setSim(e.target.checked)} /><span>Simulate the launch first: 12 to 20 buyers, competitors and partners react over four rounds (the announcement, a month, a quarter, a year), and the answer is written from what happened. A rehearsal by a model, not market data.</span></label>
           <div className="row end"><button className="go" disabled={busy || text.trim().length < 12} onClick={() => void send()}>{busy ? "Asking…" : "Ask"}</button></div>
         </>)}
         {note && <p className="trouble" role="alert">{note}</p>}
@@ -48,8 +50,9 @@ export default function Consult({ room, tick, onDoc }: { room: string; tick: num
           <li key={a.id}>
             <span className={`state ${(STATE[a.status] || ["", ""])[0]}`}>{(STATE[a.status] || ["", a.status])[1]}</span>
             <span className="grow"><b>{a.question.length > 220 ? a.question.slice(0, 218) + "…" : a.question}</b>
-              <span className="because">#{a.id}, asked by <Who name={a.by} tag /> {ago(a.at)}{a.who && a.status !== "done" ? <> · with <Who name={a.who} /></> : null}</span>
+              <span className="because">#{a.id}{a.simulate ? ", with a simulation" : ""}, asked by <Who name={a.by} tag /> {ago(a.at)}{a.who && a.status !== "done" ? <> · with <Who name={a.who} /></> : null}</span>
               {a.says && <span className="because">{a.says}</span>}</span>
+            {a.sim && <button onClick={() => onDoc(a.sim as number)}>The simulation</button>}
             {a.doc && <button onClick={() => onDoc(a.doc as number)}>Read the answer</button>}
           </li>
         ))}</ul>

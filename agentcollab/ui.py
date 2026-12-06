@@ -1457,9 +1457,11 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         for t in store.list_tasks(room=room):
             if t["kind"] == "consult":
                 doc = (t["plan"] or {}).get("doc") or {}
-                asked = t["detail"].split("\n\n" + consult.ANSWER_IS)[0].split(":\n", 1)[-1]
+                asked = t["detail"].split("\n\n" + consult.ANSWER_IS)[0].split("\n\n" + consult.SIM_MARK)[0]
+                asked = asked.split(":\n", 1)[-1]
                 out.append({"id": t["id"], "question": asked[:4000], "by": t["created_by"], "at": t["created_at"],
                             "status": t["status"], "who": t["claimed_by"] or "", "doc": doc.get("artifact"),
+                            "sim": doc.get("simulation"), "simulate": consult.SIM_MARK in t["detail"],
                             "says": (t["result"] or "")[:600] if t["status"] == "done" else ""})
         return {"can": bool(me.get("decides")), "asked": out[::-1]}
 
@@ -1472,7 +1474,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         if not ws:
             raise HTTPException(404, "no such project")
         status, got = await api(request, "POST", f"/api/workspaces/{quote(ws, safe='')}/consult",
-                                json={"question": str(body.get("question") or "")})
+                                json={"question": str(body.get("question") or ""),
+                                      "simulate": bool(body.get("simulate"))})
         if status >= 400:
             raise HTTPException(status if status in (403, 404, 409) else 422, err(status, got) or "not asked")
         return {"id": got["id"]}
