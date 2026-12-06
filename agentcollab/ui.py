@@ -1689,9 +1689,13 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         if not text:
             raise HTTPException(422, "say what it should build")
         ids = [int(i) for i in (body.get("artifacts") or []) if isinstance(i, int)]
-        status, got = await api(request, "POST", "/api/requirements", json={
-            "room": room, "title": text.splitlines()[0][:80], "detail": text[:20000], "workspace": ws,
-            "artifacts": ids})
+        if body.get("staged"):      # in stages, a gate between each: discovery, design, build, verify, release
+            status, got = await api(request, "POST", f"/api/workspaces/{quote(ws, safe='')}/start",
+                                    json={"requirement": text[:20000], "artifacts": ids})
+        else:
+            status, got = await api(request, "POST", "/api/requirements", json={
+                "room": room, "title": text.splitlines()[0][:80], "detail": text[:20000], "workspace": ws,
+                "artifacts": ids})
         if status >= 400:
             raise HTTPException(status, err(status, got) or "not asked")
         return {"ok": True}

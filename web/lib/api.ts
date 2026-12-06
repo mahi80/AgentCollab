@@ -122,8 +122,8 @@ const change = (path: string, body: unknown) =>
 export const options = () => ask<Options>("/app/data/options");
 export const newProject = (p: { name: string; repo: string; team: string; laptop: string; max_agents: number; ci: boolean }) =>
   change("/app/data/project", p) as Promise<{ room: string; done: string[]; notes: string[] }>;
-export const start = (room: string, text: string, artifacts: number[]) =>
-  change("/app/data/start", { room, text, artifacts }) as Promise<{ ok: boolean }>;
+export const start = (room: string, text: string, artifacts: number[], staged = false) =>
+  change("/app/data/start", { room, text, artifacts, staged }) as Promise<{ ok: boolean }>;
 
 function base64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {

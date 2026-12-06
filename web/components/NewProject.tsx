@@ -20,6 +20,7 @@ export default function NewProject({ onClose, onOpen }: { onClose: () => void; o
   const [team, setTeam] = useState("");
   const [laptop, setLaptop] = useState("");
   const [ci, setCi] = useState(true);
+  const [staged, setStaged] = useState(true);
   const [busy, setBusy] = useState(false);
   const [lines, setLines] = useState<Line[]>([]);
   const [note, setNote] = useState("");
@@ -52,7 +53,10 @@ export default function NewProject({ onClose, onOpen }: { onClose: () => void; o
       }
       if (text.trim()) {
         say("Asking for the design and a plan…");
-        try { await api.start(got.room, text.trim(), ids); end(true, "The architect was asked for the design and a plan. Nothing starts until you approve them."); }
+        try {
+          await api.start(got.room, text.trim(), ids, staged);
+          end(true, staged ? "Started in stages: discovery first. Each stage ends at a gate you approve." : "The architect was asked for the design and a plan. Nothing starts until you approve them.");
+        }
         catch (err) { end(false, `The plan was not asked for: ${(err as Error).message}`); }
       }
       if (log.every((l) => l.state === "done")) onOpen(got.room);
@@ -108,6 +112,8 @@ export default function NewProject({ onClose, onOpen }: { onClose: () => void; o
             <label className="pick"><input type="radio" name="who" checked={who === "later"} onChange={() => setWho("later")} disabled={busy} />
               <span>Decide later</span></label>
           </fieldset>
+          <label className="pick"><input type="checkbox" checked={staged} onChange={(e) => setStaged(e.target.checked)} disabled={busy} />
+            <span>Run it in stages, with a gate you approve between each <small>Discovery, design, build, verify, release: each stage has its own tasks and what it must hand over. Without this, the architect writes one design and plan and the work starts when you approve them.</small></span></label>
           <label className="pick"><input type="checkbox" checked={ci} onChange={(e) => setCi(e.target.checked)} disabled={busy} /><span>A merge waits for CI to pass</span></label>
           {lines.length > 0 && <ul className="steps-done" role="status">{lines.map((l, i) => <li key={i} className={l.state}>{l.text}</li>)}</ul>}
           {note && <p className="trouble" role="alert">{note}</p>}

@@ -3356,9 +3356,19 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         t = await task_changed(store.update_task(t["id"], plan=json.dumps({"doc": {
             "artifact": art["id"], "name": art["name"], "kind": art["kind"], "from": version - 1, "to": version}})))
         await log(by, "change.opened", f"task:{t['id']}", {"artifact": art["id"], "version": version})
+        lead = tech_leads(ws_name)
         await say(room, f"✏️ “{art['name']}” v{version} is current: #{t['id']} asks the architect what it changes in "
-                        "the planned work. You approve what it proposes.", sender=HUB)
+                        "the planned work. You approve what it proposes."
+                        + (f" {' '.join('@' + n for n in lead)}: read the new version too (get_artifact "
+                           f"{art['id']}) and tell the architect here what it does to the work in progress and "
+                           "in review." if lead else ""), sender=HUB)
         return t
+
+    def tech_leads(ws_name: str | None) -> list[str]:
+        """The project's tech leads, who read what changes beside the architect."""
+        return [a["name"] for a in store.list_agents()
+                if a["kind"] == "agent" and not a["disabled"] and "role:techlead" in (a.get("capabilities") or [])
+                and ws_name and ws_name in (a.get("workspaces") or [])]
 
     @app.post("/api/artifacts/{aid}/change-request")
     async def request_change(aid: int, me: dict = Depends(human)):
@@ -3409,8 +3419,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         a = store.request_approval(t["room"], me["name"], f"Approve change request: {t['title'].split(': ', 1)[-1]}",
                                    f"{body.summary}\n\n{words}".strip(), kind="change", task_id=tid)
         await events.emit("approval", a)
-        await say(t["room"], f"✏️ Change request #{tid}: {words}. Review it before it goes to the agents @here",
-                  sender=me["name"])
+        lead = [n for n in tech_leads(t["workspace"]) if n != me["name"]]
+        await say(t["room"], f"✏️ Change request #{tid}: {words}. Review it before it goes to the agents @here"
+                             + (f". {' '.join('@' + n for n in lead)}: before a person approves, say here in a few "
+                                "lines whether the work in progress and in review can take this, and what must "
+                                "stop or be redone." if lead else ""), sender=me["name"])
         return t
 
     async def apply_change(ct: dict, changes: list[dict], by: str) -> dict:
@@ -4342,15 +4355,27 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
 
     def answers_for(asker: dict, ws: dict) -> tuple[str, str] | None:
         """Which agent of the project answers this agent's requests: (the capability its task asks for, what to
-        call it). The architect; for what the architect asks itself, a reviewer of the project, since nobody
-        answers their own request. None when the project has no such agent: a person answers then."""
+        call it). The architect, and beside it the project's tech lead when it has one: whichever of the two is
+        free takes it. For what the architect asks itself, a reviewer of the project (its tech lead is one), since
+        nobody answers their own request. None when the project has no such agent: a person answers then."""
         caps = (store.get_agent(asker["name"]) or {}).get("capabilities") or []
-        need, word = ("review", "reviewer") if "plan" in caps else ("plan", "architect")
-        for other in store.list_agents():
-            if other["name"] != asker["name"] and need in (other.get("capabilities") or []) \
-                    and other.get("kind") != "human" \
-                    and (not other.get("workspaces") or ws["name"] in other["workspaces"]):
-                return need, word
+        others = [o.get("capabilities") or [] for o in store.list_agents()
+                  if o["name"] != asker["name"] and o.get("kind") != "human"
+                  and (not o.get("workspaces") or ws["name"] in o["workspaces"])]
+
+        def any_with(cap: str) -> bool:
+            return any(cap in c for c in others)
+        if "plan" in caps:
+            return ("review", "reviewer") if any_with("review") else None
+        if "role:techlead" in caps:                 # the tech lead's own requests go to the architect
+            return ("plan", "architect") if any_with("plan") else None
+        leads, plans = [c for c in others if "role:techlead" in c], [c for c in others if "plan" in c]
+        if leads and plans and all("orchestrate" in c for c in leads + plans):
+            return "orchestrate", "architect or tech lead"
+        if plans:
+            return "plan", "architect"
+        if leads:
+            return "role:techlead", "tech lead"
         return None
 
     def with_an_agent() -> set[int]:
@@ -4448,7 +4473,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             await task_changed(store.create_task(
                 room, f"Permission #{a['id']}: {line[:90]}", architect_brief(a, task, why, crit), "hub",
                 kind="permission", requires=[approver[0]], workspace=ws["name"],
-                parent_id=task["id"] if task else None))
+                parent_id=task["id"] if task else None, exclude_agent=me["name"]))
         else:
             none = (" No other agent of the project can answer what its architect asks, so a person does."
                     if by_agents else "")
@@ -4539,10 +4564,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         asked_by = a["requester"] if a["kind"] == "permission" else (
             (store.get_task(a["task_id"]) or {}).get("claimed_by") or "")
         theirs = (store.get_agent(asked_by) or {}).get("capabilities") or []
-        # the architect answers; what the architect itself asks, a reviewer of the project does
-        may = "plan" in caps or ("plan" in theirs and "review" in caps)
+        # the architect answers, and the project's tech lead beside it; what the architect itself asks, a
+        # reviewer of the project does
+        may = "plan" in caps or "role:techlead" in caps or ("plan" in theirs and "review" in caps)
         if not may or (ws and ws not in (mine.get("workspaces") or [ws])):
-            raise HTTPException(403, "only the project's architect answers its routine requests")
+            raise HTTPException(403, "only the project's architect or tech lead answers its routine requests")
         if not (a["detail"] or "").startswith(("routine: ", "guarded: ", "for the architect: ")):
             raise HTTPException(403, "this request is not routine: a person answers it")
         if asked_by == me["name"]:

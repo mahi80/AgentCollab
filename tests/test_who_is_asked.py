@@ -176,3 +176,50 @@ def test_a_request_nobody_answered_does_not_wait_for_you_for_good(admin, agent, 
     admin.run_recovery()
     gone = [x for x in admin.approvals() if x["id"] == a["id"]][0]
     assert gone["status"] == "rejected" and "stopped waiting" in gone["reason"] and _mine(hub) == 0
+
+
+def test_a_tech_lead_answers_routine_requests_beside_the_architect(admin, agent, hub):
+    """A project with a tech lead: a routine request is for the architect or the tech lead, whichever is free;
+    the tech lead may answer it, not its own, and the tech lead's own goes to the architect."""
+    arch, be, _, t, folder = _project(admin, agent)
+    lead = agent("shop-techlead", "claude-code", ["review", "orchestrate", "role:techlead"], workspaces=["shop"])
+    ask = {"command": f"sed -i 's/a/b/' {MAIN}/src/x.py"}
+    a = be.request_permission("Bash", ask, task_id=t["id"], cwd=folder, own=True, resets=True)
+    job = _tasks(admin)
+    assert len(job) == 1 and job[0]["requires"] == ["orchestrate"]
+    said = [m["text"] for m in admin.messages("shop") if f"Permission #{a['id']}" in m["text"]]
+    assert "The project's architect or tech lead answers it" in said[0] and "@here" not in said[0]
+    assert _mine(hub) == 0
+    lead.claim(task_id=job[0]["id"])
+    got = lead.architect_permission(a["id"], True, "the export needs that constant")
+    assert got["status"] == "approved" and got["decided_by"] == "shop-techlead"
+
+    ask = {"command": f"sed -i 's/c/d/' {MAIN}/src/y.py"}                            # what the tech lead asks itself
+    own = lead.request_permission("Bash", ask, task_id=t["id"], cwd=folder, own=True, resets=True)
+    theirs = [x for x in _tasks(admin) if f"Permission #{own['id']}" in x["title"]]
+    assert theirs and theirs[0]["requires"] == ["plan"]
+    with pytest.raises(Exception, match="403"):
+        lead.architect_permission(own["id"], True, "mine")
+    assert arch.architect_permission(own["id"], True, "fine")["decided_by"] == "shop-architect"
+
+
+def test_a_tech_lead_is_asked_to_read_a_change_to_the_documents(admin, agent, hub):
+    """A new version of a document mid-project: the architect is asked what it changes, and the tech lead is
+    named beside it, at the start and again before a person approves the proposal."""
+    arch, be, _, t, folder = _project(admin, agent)
+    agent("shop-techlead", "claude-code", ["review", "orchestrate", "role:techlead"], workspaces=["shop"])
+    plan = admin.new_requirement("shop", "Checkout", "", workspace="shop")
+    arch.claim(task_id=plan["id"])
+    arch.submit_plan(plan["id"], "one task", [{"key": "api", "title": "Cart API", "requires": ["code"]}])
+    admin.decide(next(a for a in admin.approvals("pending") if a["kind"] == "plan")["id"], True)
+    brd = admin.add_artifact("Shop BRD", "brd", workspace="shop", text="# Shop\n\nOrders.\n")
+    admin.propose_version(brd["id"], text="# Shop\n\nOrders and refunds.\n", summary="refunds")
+    change = next(x for x in admin.tasks("shop") if x["kind"] == "change")
+    opened = [m["text"] for m in admin.messages("shop") if f"#{change['id']} asks the architect" in m["text"]]
+    assert opened and "@shop-techlead: read the new version too" in opened[-1]
+    arch.claim(task_id=change["id"])
+    arch.submit_change(change["id"], "refunds need a task",
+                       [{"op": "add", "title": "Refunds API", "requires": ["code"]}])
+    proposed = [m["text"] for m in admin.messages("shop")
+                if m["text"].startswith(f"✏️ Change request #{change['id']}")]
+    assert proposed and "@shop-techlead: before a person approves" in proposed[-1] and "@here" in proposed[-1]

@@ -544,3 +544,25 @@ def test_where_the_project_is_and_what_the_assistant_watches(hub, admin, agent):
     built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
     for words in ("Needs you now", "Where the project is", "Also notify me on this device", "/app/data/watch"):
         assert words in built
+
+
+def test_a_new_project_is_started_in_stages_when_asked(hub, admin):
+    """New project with "run it in stages": architect mode starts at discovery, with its own tasks and a gate;
+    without it, one design and plan as before."""
+    c, app = signed_in(hub), {"X-AgentCollab": "app"}
+    for name in ("staged", "plain"):
+        made = c.post("/app/data/project", json={"name": name, "repo": f"mahi80/{name}", "max_agents": 2}, headers=app)
+        assert made.status_code == 200
+    asked = c.post("/app/data/start", json={"room": "staged", "text": "Loan intake\nwith scoring", "staged": True},
+                   headers=app)
+    assert asked.status_code == 200
+    s = c.get("/app/data/settings", params={"room": "staged"}).json()["stage"]
+    assert s["name"] == "discovery" and s["next"]
+    assert {t["stage"] for t in admin.tasks("staged")} == {"discovery"} and len(admin.tasks("staged")) >= 1
+    again = c.post("/app/data/start", json={"room": "staged", "text": "again", "staged": True}, headers=app)
+    assert again.status_code == 409 and "already" in again.json()["detail"]
+    assert c.post("/app/data/start", json={"room": "plain", "text": "Loan intake"}, headers=app).status_code == 200
+    assert [t["kind"] for t in admin.tasks("plain")] == ["plan"]
+    assert c.get("/app/data/settings", params={"room": "plain"}).json()["stage"]["name"] is None
+    built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
+    assert "Run it in stages" in built
