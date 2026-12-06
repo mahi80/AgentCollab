@@ -234,7 +234,7 @@ def test_a_task_body_cannot_name_another_project(hub, admin, agent):
 
 def test_a_permission_request_cannot_name_another_projects_task_or_room(hub, admin, agent):
     """It named them in its body, where the fence did not look: an agent kept to alpha could put a request, a
-    line in the room and a task for the architect into beta."""
+    line in the room and a task for the forward deployed engineer into beta."""
     alpha_only = two_projects(admin, agent)
     theirs = admin.create_task("beta", "Rotate the beta signing key")
     look = {"command": "git rm -q keys.txt"}

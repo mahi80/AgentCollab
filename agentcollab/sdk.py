@@ -368,7 +368,7 @@ class Client:
         return self._call("POST", f"/api/tasks/{task_id}/change", json={"summary": summary, "changes": changes})
 
     def request_change(self, artifact_id: int) -> dict:
-        """Ask the architect what the current version of a project document changes in the planned work."""
+        """Ask the FDE what the current version of a project document changes in the planned work."""
         return self._call("POST", f"/api/artifacts/{artifact_id}/change-request")
 
     def submit_plan(self, task_id: int, summary: str, tasks: list[dict], team: list[dict] | None = None,
@@ -382,7 +382,7 @@ class Client:
         return self._call("POST", f"/api/tasks/{task_id}/plan", json=body)
 
     def ask_design(self, workspace: str, inputs: str = "", planner: str = "any") -> dict:
-        """A lead or an admin asks the architect for the project's design (again): its three documents, from
+        """A lead or an admin asks the FDE for the project's design (again): its three documents, from
         the code as it stands and from `inputs`, what the person wants looked at or changed."""
         return self._call("POST", f"/api/workspaces/{workspace}/design", json={"inputs": inputs, "planner": planner})
 
@@ -629,7 +629,7 @@ class Client:
         return self._result(self._request("POST", "/api/permissions/log", json=body, timeout=5))
 
     def architect_permission(self, request_id: int, allow: bool, reason: str) -> dict:
-        """A project's architect answers one of its routine permission requests (never a critical one)."""
+        """A project's FDE answers one of its routine permission requests (never a critical one)."""
         return self._call("POST", f"/api/permissions/{request_id}/architect", json={"allow": allow, "reason": reason})
 
     def decide_permission(self, request_id: int, decision: str, message: str = "") -> dict:

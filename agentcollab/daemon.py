@@ -6,7 +6,7 @@ doing and which CLIs this machine has.
 It reports with the laptop's own token (which can do nothing else) or with its owner's. How many agents the hub
 may start here by itself is the owner's to say: `--accept N`, none unless said.
 
-It starts nothing but `agentcollab worker` (and, for an architect that supervises, `agentcollab orchestrate`)
+It starts nothing but `agentcollab worker` (and, for a FDE that supervises, `agentcollab orchestrate`)
 with a preset from a fixed list, in a clone it was pointed at when it was started. The hub names an agent and a
 preset; it cannot hand this machine a command or a path.
 
@@ -176,7 +176,7 @@ class Daemon:
                 continue
             for ws in projects:
                 shapes = {(name, ws): (want["preset"], want["parallel"], want["ask_permission"])}
-                if want.get("supervise"):       # an architect that also watches the others' work as it is written
+                if want.get("supervise"):       # a FDE that also watches the others' work as it is written
                     shapes[(name, ws, "orchestrate")] = (want["preset"],)
                 for key, shape in shapes.items():
                     keep.add(key)

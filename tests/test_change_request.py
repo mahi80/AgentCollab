@@ -16,7 +16,7 @@ BRD2 = "# Shop\n\n- Export orders as CSV and PDF\n- Minimum order 250\n- Audit e
 
 
 def planned(admin, agent, tasks):
-    """A project with an approved plan: its tasks by key, the BRD, and the architect who planned it."""
+    """A project with an approved plan: its tasks by key, the BRD, and the forward deployed engineer who planned it."""
     admin.create_workspace("shop", "mahi80/shop", ci_required=False)
     arch = agent("arch", "claude-code", ["plan"], workspaces=["shop"])
     arch.join("shop")

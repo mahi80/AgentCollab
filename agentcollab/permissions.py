@@ -86,7 +86,7 @@ def fingerprint() -> str:
 
 
 # ---- what a command does, so most requests need nobody: safe ones are allowed at once, critical ones go to a
-# person, routine ones to whoever answers routine requests for the project (its architect, or its people) ----
+# person, routine ones to whoever answers routine requests for the project (its FDE, or its people) ----
 SAFE, ROUTINE, CRITICAL = "safe", "routine", "critical"
 RANK = {SAFE: 0, ROUTINE: 1, CRITICAL: 2}
 
@@ -812,7 +812,7 @@ def _move(line: _Line, prog: str, target: str | None) -> tuple[str, str]:
     return SAFE, "reading only"
 
 
-# Critical requests a project's architect may answer, where the project lets it answer routine ones: the change
+# Critical requests a project's FDE may answer, where the project lets it answer routine ones: the change
 # stays inside the project (its main folder, another task's folder, its scratch files), or it is a package the plan
 # did not name. Every other critical request is a person's: a secret, a protected path, the network, GitHub, the
 # machine, a deletion or a change outside the project. A reason not listed here is a person's.
@@ -824,7 +824,7 @@ GUARDED = re.compile(r"it changes files in the project's main folder or another 
 
 
 def for_a_person(level: str, why: str) -> bool:
-    """Whether a request is one only a person answers: a critical one the architect may not."""
+    """Whether a request is one only a person answers: a critical one the forward deployed engineer may not."""
     return level == CRITICAL and not GUARDED.fullmatch(why)
 
 
@@ -1231,7 +1231,7 @@ def part_tier(part: str, protected: tuple[str, ...] = (), inside: tuple[str, ...
 def tier(tool: str, data: dict, protected: tuple[str, ...] = (), inside: tuple[str, ...] = (),
          ground: Ground | None = None) -> tuple[str, str]:
     """How a permission request is answered: safe (nobody is asked, and the record says so), routine (the
-    project's architect, or its people), critical (a person, every time). A line is as risky as its riskiest
+    project's FDE, or its people), critical (a person, every time). A line is as risky as its riskiest
     part."""
     g = ground or Ground(protected, inside)
     command = command_of(data)

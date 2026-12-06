@@ -118,7 +118,7 @@ def test_the_architect_answers_routine_requests(admin, agent):
     assert decide[0]["requires"] == ["plan"] and f"permission: {a['id']}" in decide[0]["detail"]
     assert "Skeleton" in decide[0]["detail"] and decide[0]["parent_id"] == t["id"]
     with pytest.raises(Exception, match="403"):
-        be.architect_permission(a["id"], True, "me myself")                # only the architect
+        be.architect_permission(a["id"], True, "me myself")                # only the forward deployed engineer
     got = arch.architect_permission(a["id"], True, "removing the unused config module is part of the skeleton")
     assert (got["status"], got["decided_by"]) == ("approved", "cardflow-architect")
     assert be.wait_for_approval(a["id"], 5)["status"] == "approved"
@@ -132,7 +132,7 @@ def test_the_architect_answers_routine_requests(admin, agent):
 
 
 def test_the_architects_own_routine_request_goes_to_a_person_at_once(admin, agent):
-    """CardFlow's architect waited on its own `gh pr view`: nobody else could answer it, and while it waited it
+    """CardFlow's FDE waited on its own `gh pr view`: nobody else could answer it, and while it waited it
     answered nobody's, so every routine request of the project fell to people after the grace."""
     arch, _, t = _project(admin, agent)
     plan = admin.create_task("cardflow", "Review #6", requires=["plan"])
@@ -142,7 +142,7 @@ def test_the_architects_own_routine_request_goes_to_a_person_at_once(admin, agen
     assert not [x for x in admin.tasks(room="cardflow") if x["kind"] == "permission"]   # no task for itself
     with pytest.raises(Exception, match="403"):
         arch.architect_permission(a["id"], True, "fine by me")
-    assert any("No other agent of the project can answer what its architect asks, so a person does" in m["text"]
+    assert any("No other agent of the project can answer what its forward deployed engineer asks, so a person does" in m["text"]  # noqa: E501
                for m in admin.messages("cardflow"))
     admin.decide_permission(a["id"], "allow_once")
     assert arch.wait_for_approval(a["id"], 5)["status"] == "approved"
@@ -221,7 +221,7 @@ def test_people_see_routine_requests_only_if_the_architect_does_not_answer(hub, 
     ui = signed_in(hub)
     home = ui.get("/ui/home").text
     assert f"Approval #{crit['id']}" in home or f"#{crit['id']}" in home
-    assert "create folder src/cardflow/db" not in home                       # the architect has it
+    assert "create folder src/cardflow/db" not in home                       # the forward deployed engineer has it
     assert "Critical" in home and "push main to origin" in home and "The exact command" in home
     arch.architect_permission(a["id"], True, "a folder for the database layer")
     task = [x for x in admin.tasks(room="cardflow") if x["kind"] == "permission"][0]
@@ -229,7 +229,7 @@ def test_people_see_routine_requests_only_if_the_architect_does_not_answer(hub, 
 
 
 def test_a_routine_request_the_busy_architect_does_not_take_up_goes_to_people(fast_hub, monkeypatch):
-    """CardFlow's #70: the architect was on a long review, the request waited, and Claude Code gave up on it."""
+    """CardFlow's #70: the FDE was on a long review, the request waited, and Claude Code gave up on it."""
     import time
 
     from agentcollab import hub as hubmod
@@ -251,7 +251,7 @@ def test_a_routine_request_the_busy_architect_does_not_take_up_goes_to_people(fa
         time.sleep(0.2)
     assert task["status"] == "dropped" and "handed to people" in task["result"]
     assert admin.approvals("pending")[0]["id"] == a["id"]          # still waiting, now for a person
-    assert any("the architect is busy" in m["text"] for m in admin.messages("cardflow"))
+    assert any("the forward deployed engineer is busy" in m["text"] for m in admin.messages("cardflow"))
 
 
 def test_the_worker_keeps_a_waiting_permission_in_the_foreground(tmp_path, monkeypatch):
@@ -264,7 +264,7 @@ def test_the_worker_keeps_a_waiting_permission_in_the_foreground(tmp_path, monke
 
 
 @pytest.mark.parametrize("command,level", [
-    ("ls /home/mahi/code/cardflow -a", "routine"),            # looking at the main clone: the architect decides
+    ("ls /home/mahi/code/cardflow -a", "routine"),            # looking at the main clone: the FDE decides
     ("ls .venv/bin ../../cardflow/.venv/bin", "routine"),
     ("grep -rn MIN_INCOME ../cardflow/src", "routine"),
     ("cat ../../cardflow/.env", "critical"),                   # secrets, wherever they are
@@ -284,7 +284,7 @@ def test_reading_outside_the_worktree_is_routine_writing_is_not(command, level):
 ])
 def test_reading_the_projects_own_pull_requests_and_runs_needs_nobody(command):
     """The hub hands an agent its pull request's diff and its CI result anyway. 22 of CardFlow's requests were
-    these, each answered by the architect or a person."""
+    these, each answered by the forward deployed engineer or a person."""
     assert tier("Bash", {"command": command})[0] == "safe"
 
 

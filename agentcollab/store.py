@@ -827,12 +827,12 @@ class Store:
                 and "plan" in x["capabilities"] and "review" not in x["capabilities"]
                 and not x["disabled"] and (not workspace or workspace in (x["workspaces"] or [workspace]))]
         arch.sort(key=lambda x: ("role:architect" not in x["capabilities"], x["name"]))
-        if not cands:   # no reviewer in the project: its architect reviews, never a person by default
+        if not cands:   # no reviewer in the project: its forward deployed engineer reviews, never a person by default
             return arch[0]["name"] if arch else "any"
         rank = {"online": 0, "idle": 0, "busy": 1, "offline": 2}
         from .people import HUB
         own = a["owner"] if a["owner"] not in ("", HUB) else None       # the hub's own agents are nobody's pair
-        if long:        # the project's architect can stand in for a reviewer whose CLI has no room for it
+        if long:        # the project's FDE can stand in for a reviewer whose CLI has no room for it
             cands += arch[:1]
         # a project's tech lead reviews its pull requests; the rest of the order is among equals
         cands.sort(key=lambda x: (long and not x["runtime"].startswith("claude"),
@@ -1494,7 +1494,7 @@ class Store:
                    "required_checks", "rules", "twin", "sandbox", "staffing", "routine_by", "merge_by", "safe_by",
                    "run_by"}
         if fields.get("routine_by") not in (None, "architect", "people"):
-            raise StoreError("routine_by is architect or people")
+            raise StoreError("routine_by is forward deployed engineer or people")
         if fields.get("safe_by") not in (None, "laptop", "hub"):
             raise StoreError("safe_by is laptop or hub")
         if fields.get("run_by") not in (None, "ask", "agents"):

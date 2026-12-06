@@ -1,7 +1,7 @@
 """What a person should see before approving a plan: each task's checks, the order work runs in, the risks.
 
 Everything flagged here is a fact the hub can check (a path the policy protects, a task with no scope, a large
-budget), or what the architect itself wrote under its risks. Nothing is guessed from the wording of a task.
+budget), or what the FDE itself wrote under its risks. Nothing is guessed from the wording of a task.
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ def checks(t: dict, policy: dict) -> list[tuple[str, str]]:
 
 
 def architect_risks(summary: str) -> tuple[str, list[str]]:
-    """The summary without its risk list, and the risks the architect numbered: '(1) …', '1. …' or '- …'."""
+    """The summary without its risk list, and the risks the FDE numbered: '(1) …', '1. …' or '- …'."""
     head, _, tail = (summary or "").partition("Risks and open questions:")
     if not tail:
         return summary or "", []

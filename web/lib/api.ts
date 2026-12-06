@@ -113,7 +113,7 @@ export function ago(at: number, now = Date.now() / 1000): string {
 /* ---- creating: a project, its documents, what it should build ---- */
 export type Options = {
   teams: { key: string; title: string; about: string; agents: number }[];
-  laptops: string[]; kinds: string[]; upload_mb: number; decides: boolean;
+  laptops: string[]; kinds: string[]; add_kinds?: string[]; upload_mb: number; decides: boolean;
 };
 export type Picked = { file: File; name: string; kind: string };
 const change = (path: string, body: unknown) =>
@@ -139,7 +139,7 @@ export async function addDoc(room: string, p: Picked) {
 }
 
 export const KIND_WORD: Record<string, string> = {
-  brd: "BRD", email: "Email", notes: "Notes", spec: "Spec", review: "Review", slides: "Slides", doc: "Other document",
+  brd: "BRD", email: "Email", notes: "Notes", spec: "Spec", review: "Review", slides: "Slides", doc: "Other document", skill: "Skill (a SKILL.md the agents work by)",
 };
 /** What a file probably is, from its name: the person can change it. */
 export function guess(filename: string): string {
@@ -226,6 +226,8 @@ export const orderTodo = (ids: number[]) => change("/app/data/board/order", { id
 export const askDesign = (room: string, inputs: string) => change("/app/data/design", { room, inputs }) as Promise<{ ok: boolean }>;
 export const askChange = (doc: number) => change(`/app/data/doc/${doc}/change-request`, {}) as Promise<{ ok: boolean }>;
 export type Progress = { percent: number; by: Record<string, number>; repo: string; webhook_at: number | null;
+  week: number; cycle: { median?: number | null; p90?: number | null }; quality: { ci_failures?: number; review_rework?: number; first_time_right?: number };
+  tokens: { total: number; waste: number; estimated: boolean; agents: { name: string; tokens: number; waste: number; cost: number }[] };
   sandbox: { runs: number; passed: number; failed: number; error: number; by_reviewers: number };
   deploys: { env: string; status: string; at: number | null; url: string }[] };
 export const progress = (room: string) => ask<Progress>(`/app/data/progress?room=${encodeURIComponent(room)}`);

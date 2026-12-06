@@ -4,7 +4,7 @@
 {% for n in d.notes %}<p class="flag amber">{{ n }}</p>{% endfor %}
 {% for x in d.docs %}<details class="design-doc" {{ 'open' if loop.first }}>
   <summary><b>{{ x.name }}</b> <span class="sub">{{ x.holds }} · {% if x.newer %}your v{{ x.newer }}{% elif x.was %}v{{ x.was }} → v{{ x.version }}{% else %}new{% endif %}</span></summary>
-  {% if x.newer %}<p class="flag amber">This is v{{ x.newer }}, which {{ x.by }} wrote after the architect proposed v{{ x.version }}. It stays when you approve; the architect's version is set aside.</p>{% endif %}
+  {% if x.newer %}<p class="flag amber">This is v{{ x.newer }}, which {{ x.by }} wrote after the forward deployed engineer proposed v{{ x.version }}. It stays when you approve; the architect's version is set aside.</p>{% endif %}
   <div class="row doc-acts">
     <button hx-get="/ui/doc/{{ x.id }}/edit?version={{ x.shows }}&room={{ room|urlencode }}&back={{ a.id }}" hx-target="#modal-body">✏️ Change it yourself</button>
     {% if x.newer %}<button hx-get="/ui/diff/artifact/{{ x.id }}?version={{ x.newer }}&against={{ x.version }}" hx-target="#modal-body">What you changed in the architect's</button>

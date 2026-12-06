@@ -36,8 +36,8 @@ export default function AddDoc({ room, onClose, onAdded }: { room: string; onClo
   return (
     <Sheet title={`Add documents to ${room}`} onClose={onClose} busy={!!busy}>
       <form onSubmit={send} className="stack">
-        {opt ? <Files picked={picked} onChange={setPicked} kinds={opt.kinds} maxMb={opt.upload_mb} disabled={!!busy} /> : !note && <p className="quiet">One moment…</p>}
-        <p className="hint">Every agent can read what you add. When the project already has a plan, a BRD, spec, email or notes makes the hub ask the architect what it changes.
+        {opt ? <Files picked={picked} onChange={setPicked} kinds={opt.add_kinds || opt.kinds} maxMb={opt.upload_mb} disabled={!!busy} /> : !note && <p className="quiet">One moment…</p>}
+        <p className="hint">Every agent can read what you add. When the project already has a plan, a BRD, spec, email or notes makes the hub ask the forward deployed engineer what it changes.
           {opt && !opt.decides ? " What you add waits for a lead or an admin to approve it." : ""}</p>
         {note && <p className="trouble" role="alert">{note}</p>}
         {busy && <p className="quiet" role="status">{busy}</p>}

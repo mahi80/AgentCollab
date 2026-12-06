@@ -540,7 +540,7 @@ def test_the_pages_show_each_person_what_is_theirs(hub, admin, laptops):
     # the library: an agent that can decide for a project is a lead's to add
     lib = r.get("/ui/modal/library").text
     assert "🔒 It can decide for a project: a lead or an admin adds it." in lib
-    assert "🔒 It has architect, which can decide for a project" in lib and "Add backend</button>" in lib
+    assert "🔒 It has architect, which can decide for a project" in lib and "Add backend</button>" in lib  # noqa: E501
     assert "🔒" not in lead_page.get("/ui/modal/library").text
     assert "⏳ What you add waits for a lead or an admin" in r.get("/ui/modal/upload-doc?room=shop").text
     assert "⏳ What you add waits" not in lead_page.get("/ui/modal/upload-doc?room=shop").text

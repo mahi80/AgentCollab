@@ -284,7 +284,7 @@ def test_worker_parallel_slots(admin, agent, tmp_path):
 
 
 def test_agents_review_and_merge_without_a_person(admin, agent, fake_github):
-    """A project with no reviewer: its architect reviews, and a reviewed, green PR is merged by the hub."""
+    """A project with no reviewer: its FDE reviews, and a reviewed, green PR is merged by the hub."""
     admin.create_workspace("app", "mahi80/app", ci_required=False, merge_by="agents")
     arch = agent("app-architect", "claude-code", ["plan", "role:architect"], workspaces=["app"])
     dev = agent("app-backend", "claude-code", ["code"], workspaces=["app"])

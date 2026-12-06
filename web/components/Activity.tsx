@@ -58,6 +58,21 @@ export default function Activity({ room, tick }: { room: string; tick: number })
           </section>
           {prog && (<>
             <section className="block">
+              <h2>Pace</h2>
+              <p className="quiet">{prog.week} finished in the last 7 days.{prog.cycle.median != null ? ` A task takes ${prog.cycle.median} h from created to done (median), ${prog.cycle.p90} h for the slowest tenth.` : " No task is finished yet, so there is no cycle time."}</p>
+              <p className="quiet">{prog.quality.first_time_right || 0} right the first time, {prog.quality.review_rework || 0} sent back by a review, {prog.quality.ci_failures || 0} failed CI.</p>
+            </section>
+            <section className="block">
+              <h2>Spend</h2>
+              {prog.tokens.total === 0 ? <p className="quiet">No agent run is recorded yet.</p> : (<>
+                <p className="quiet"><b>{prog.tokens.total.toLocaleString()}</b> tokens{prog.tokens.estimated ? " (some estimated)" : ""}. {prog.tokens.waste}% went to failed runs, rework and fix loops.</p>
+                <ul className="rows">{prog.tokens.agents.map((a) => (
+                  <li key={a.name}><span className="grow"><Who name={a.name} /></span>
+                    <span className="quiet">{a.tokens.toLocaleString()} tokens, {a.waste}% wasted{a.cost ? `, $${a.cost}` : ""}</span></li>
+                ))}</ul>
+              </>)}
+            </section>
+            <section className="block">
               <h2>Sandbox runs</h2>
               <p className="quiet">{prog.sandbox.runs ? `${prog.sandbox.runs} runs: ${prog.sandbox.passed} passed, ${prog.sandbox.failed} failed${prog.sandbox.error ? `, ${prog.sandbox.error} did not start` : ""}. ${prog.sandbox.by_reviewers} were a reviewer's own.` : "None yet."}</p>
             </section>

@@ -14,7 +14,7 @@
 <ul class="rv-flags">
   {% for c in r.rows %}{% for lvl, what in c.checks if lvl == 'red' %}<li class="flag red"><b>{{ c.label }}</b> {{ what }}</li>{% endfor %}{% endfor %}
   {% for c in r.rows %}{% for lvl, what in c.checks if lvl == 'amber' %}<li class="flag amber"><b>{{ c.key or ('#' ~ c.task) }}</b> {{ what }}</li>{% endfor %}{% endfor %}
-  {% for x in r.set_aside %}<li class="flag amber">Set aside from what the architect proposed: {{ x }}</li>{% endfor %}
+  {% for x in r.set_aside %}<li class="flag amber">Set aside from what the forward deployed engineer proposed: {{ x }}</li>{% endfor %}
   {% if r.risks %}<li class="rv-risks"><p class="rv-who">The architect's own risks and notes ({{ r.risks|length }})</p><ol>{% for x in r.risks %}<li>{{ x }}</li>{% endfor %}</ol></li>{% endif %}
   {% if not r.red and not r.amber and not r.risks %}<li class="flag green">Nothing here interrupts work in progress</li>{% endif %}
 </ul>
@@ -41,6 +41,6 @@
 
 <div class="rv-acts">
   <button class="primary" hx-post="/ui/approval/{{ a.id }}/decide?approve=1&{{ q }}" hx-target="{{ tgt }}" hx-swap="outerHTML" hx-on::after-request="document.getElementById('modal').close()">Approve changes</button>
-  <button class="bad" hx-post="/ui/approval/{{ a.id }}/decide?approve=0&{{ q }}" hx-prompt="What should the architect change?" hx-target="{{ tgt }}" hx-swap="outerHTML" hx-on::after-request="document.getElementById('modal').close()">Send back</button>
+  <button class="bad" hx-post="/ui/approval/{{ a.id }}/decide?approve=0&{{ q }}" hx-prompt="What should the forward deployed engineer change?" hx-target="{{ tgt }}" hx-swap="outerHTML" hx-on::after-request="document.getElementById('modal').close()">Send back</button>
 </div>
 </div>

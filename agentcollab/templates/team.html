@@ -3,8 +3,8 @@
 <article class="card team">
   <header><b>{% if team.limit %}🤖 The hub runs up to {{ team.limit }} at once{% else %}You start the agents here{% endif %}</b>{% if team.limit %}<span class="sub">{{ team.running }} running now{% if team.machine %}, on {{ team.machine }}{% endif %}</span>{% endif %}</header>
   {% if team.asked_for %}<p>{% for e in team.asked_for %}{{ e.count }} {{ e.role }}{{ ', ' if not loop.last else '' }}{% endfor %} <span class="sub">{{ 'worked out from the plan' if team.team_by == 'agentcollab' else 'asked for by ' ~ team.team_by }}{% if team.team_why and team.team_by != 'agentcollab' %}: {{ team.team_why }}{% endif %}</span></p>
-  {% elif team.limit %}<p class="sub">The architect says which team a plan needs; the hub adds and starts it.</p>
-  {% elif not team.members %}<p class="sub">Nobody is on this project yet. Add agents with + beside Agents, or let the hub run them: an architect then plans the work and says which team it needs.</p>{% endif %}
+  {% elif team.limit %}<p class="sub">The forward deployed engineer says which team a plan needs; the hub adds and starts it.</p>
+  {% elif not team.members %}<p class="sub">Nobody is on this project yet. Add agents with + beside Agents, or let the hub run them: a forward deployed engineer then plans the work and says which team it needs.</p>{% endif %}
   {% if team.ask %}<p class="wait">🔔 The team needs more agents than may run: your answer is asked for above.</p>{% endif %}
   {% if team.members %}<ul class="roster">{% for m in team.members %}<li class="{{ m.state|replace(' ', '-') }}" data-agent="{{ m.name }}"><span class="avwrap">{{ m|face('sm') }}<span class="dot {{ dots.get(m.state, '') }}"></span></span>
     <span class="who"><b>{{ m.name }}</b> <span class="sub">{{ m.roles|join(', ') or 'no role' }}, {{ m.preset or m.runtime }}{% if m.machine %} on {{ m.machine }}{% endif %}</span></span>
@@ -25,7 +25,7 @@
   <form class="stack" hx-post="/ui/workspace/{{ ws|urlencode }}/staffing?room={{ room|urlencode }}&back=work" hx-target="#panel" hx-swap="outerHTML">
     <label class="check">Agents the hub may run at once <input type="number" name="max_agents" min="0" max="16" value="{{ team.limit }}" aria-label="Agents the hub may run at once"></label>
     <input type="hidden" name="supervised" value="1">
-    <label class="check"><input type="checkbox" name="supervise" value="1"{% if team.supervise %} checked{% endif %}> 🧭 The architect supervises: it reads each change while it is written and decides when work is stuck</label>
+    <label class="check"><input type="checkbox" name="supervise" value="1"{% if team.supervise %} checked{% endif %}> 🧭 The forward deployed engineer supervises: it reads each change while it is written and decides when work is stuck</label>
     <button class="primary">Save</button>
     <p class="sub">0: the hub starts nobody. Each running agent uses its own model; supervising uses the architect's once per change it reads. Agents start on a laptop that has this project's clone and whose owner said how many it takes: <code>agentcollab daemon --accept N</code>.</p></form></details>
   {% elif me.kind == 'human' and not team.limit %}<p class="sub">A lead or an admin can let the hub run agents here.</p>{% endif %}

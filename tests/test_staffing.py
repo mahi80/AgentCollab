@@ -1,6 +1,6 @@
-"""The architect sizes the team; the hub runs it within the limit a person set: it registers the agents the team
+"""The FDE sizes the team; the hub runs it within the limit a person set: it registers the agents the team
 lacks, has a machine's daemon start a worker when there is work for it and stop one that has had none for a
-while, and tells a person (and the architect) what waits and why."""
+while, and tells a person (and the forward deployed engineer) what waits and why."""
 
 import asyncio
 import json
@@ -83,14 +83,14 @@ def test_a_team_is_checked_and_can_be_worked_out_from_a_plan():
     assert staffing.team_for([{"key": str(i), "requires": ["role:qa"]} for i in range(9)], False) == [
         {"role": "qa", "count": 3, "preset": ""}]                       # never more than three by itself
     assert staffing.team_for([{"key": "a", "requires": ["role:architect"]}]) == [
-        {"role": "architect", "count": 1, "preset": ""}]                # an architect can review
+        {"role": "architect", "count": 1, "preset": ""}]                # a forward deployed engineer can review
 
 
 def test_the_hub_staffs_a_project_within_the_limit(machine, admin, hub_app):
     with pytest.raises(HubError, match="less than or equal to 16"):
         admin.set_staffing("shop", max_agents=40)
     view = admin.set_staffing("shop", max_agents=2)
-    # nobody can plan yet, so the team is led by an architect; it is not started while there is nothing to do
+    # nobody can plan yet, so the team is led by a FDE; it is not started while there is nothing to do
     assert view["limit"] == 2 and view["team"] == [{"role": "architect", "count": 1, "preset": ""}]
     assert states(view) == {"shop-architect": "stopped"} and view["members"][0]["managed"]
     machine.step()
@@ -108,7 +108,7 @@ def test_the_hub_staffs_a_project_within_the_limit(machine, admin, hub_app):
     assert "👥 Team: 2 backend, 1 reviewer" in ask["detail"] and "no role 'wizard'" in ask["detail"]
     admin.decide(ask["id"], True)
 
-    # the team is registered; two may run: the architect (it leads while work is open) and one backend
+    # the team is registered; two may run: the forward deployed engineer (it leads while work is open) and one backend
     view = admin.team("shop")
     assert states(view) == {"shop-architect": "starting", "shop-backend": "starting", "shop-backend-2": "stopped",
                             "shop-reviewer": "stopped"}          # "starting" until its machine says it runs
@@ -121,7 +121,7 @@ def test_the_hub_staffs_a_project_within_the_limit(machine, admin, hub_app):
     more = next(a for a in admin.approvals("pending") if a["kind"] == "team")
     assert more["id"] == view["ask"] and more["requester"] == "shop-architect"
     assert more["action"] == "Let the hub run up to 4 agents for shop (now 2)"
-    assert "Team: 1 architect, 2 backend, 1 reviewer." in more["detail"] and "For plan #" in more["detail"]
+    assert "Team: 1 architect, 2 backend, 1 reviewer." in more["detail"] and "For plan #" in more["detail"]  # noqa: E501
     assert f"1 task waits (#{t2['id']}): 2 may run at once and all are busy." in more["detail"]
     assert "Approve: up to 4 of the team run at once." in more["detail"]
     machine.step()
@@ -187,7 +187,7 @@ def test_a_team_beyond_the_limit_is_put_to_a_person_once(admin, agent, hub):
         lead.set_staffing("shop", max_agents=9)                      # the limit is a person's to set
 
     view = lead.propose_team("shop", team, "Two APIs in parallel, then tests.")
-    # the hub runs nobody here (limit 0): the team is kept as what the architect asks for, nothing is registered
+    # the hub runs nobody here (limit 0): the team is kept as what the FDE asks for, nothing is registered
     assert view["limit"] == 0 and view["asked_for"] == [{"role": "backend", "count": 2, "preset": ""},
                                                          {"role": "qa", "count": 1, "preset": ""}]
     assert states(view) == {"lead": "online", "coder": "online"} and view["size"] == 3   # sessions, not workers
@@ -298,7 +298,7 @@ def test_a_person_runs_some_and_the_hub_the_rest(machine, admin, hub):
     admin.register("lead", "claude-code", roles=["architect"], workspaces=["shop"])
     admin.set_staffing("shop", max_agents=2, supervise=True)
     view = admin.propose_team("shop", [{"role": "backend", "count": 2}])
-    # one backend is there already, so one is added; a person's architect leads, so the hub adds none
+    # one backend is there already, so one is added; a person's forward deployed engineer leads, so the hub adds none
     assert set(states(view)) == {"be", "lead", "shop-backend"} and view["size"] == 1
     assert view["team"] == [{"role": "backend", "count": 2, "preset": ""}]
     a, b = admin.create_task("shop", "A", requires=["role:backend"]), admin.create_task(
@@ -402,7 +402,7 @@ def test_a_plan_without_a_team_gets_one_worked_out_where_the_hub_staffs(admin, h
     admin.create_workspace("blog", "mahi80/blog")
     leads = {ws: Client(hub, admin.register(f"{ws}-lead", "claude-code", roles=["architect"],
                                             workspaces=[ws])["token"], workspace=ws) for ws in ("shop", "blog")}
-    admin.set_staffing("shop", max_agents=4)                         # a person's architect leads: the hub adds none
+    admin.set_staffing("shop", max_agents=4)                         # a person's FDE leads: the hub adds none
     for ws, lead in leads.items():
         lead.join(ws)
         plan = admin.new_requirement(ws, "CSV export")
@@ -598,12 +598,12 @@ def test_the_team_on_the_work_tab(machine, admin, hub):
 def test_a_project_the_hub_staffs_from_its_first_minute(hub, admin):
     c = signed_in(hub)
     form = c.get("/ui/modal/new-project").text
-    assert 'name="max_agents" min="0" max="16" value="0"' in form and "an architect plans the work" in form
+    assert 'name="max_agents" min="0" max="16" value="0"' in form and "a forward deployed engineer plans the work" in form  # noqa: E501
     r = c.post("/ui/projects", headers=HX, data={"name": "shop", "repo": "mahi80/shop", "max_agents": "3",
                                                  "requirement": "Admins export orders as CSV"})
     assert r.headers["HX-Redirect"] == "/?room=shop"
     view = admin.team("shop")
-    # an architect is on the project and wanted for the plan; it waits for a machine, and the page says how
+    # a FDE is on the project and wanted for the plan; it waits for a machine, and the page says how
     assert view["limit"] == 3 and states(view) == {"shop-architect": "waiting for a machine"}
     page = c.get("/?room=shop").text
     assert "⏳ waiting for a machine that runs the daemon" in page

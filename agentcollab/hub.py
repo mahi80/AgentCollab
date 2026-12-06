@@ -64,7 +64,7 @@ ENV_BLOCK = re.compile(r"attempts timed out|stopped responding|printed nothing|"
                        r"invalid result|not logged in|please run /login|failed to authenticate|oauth|"
                        r"credit balance|rate.?limit|429|could not be reached|connection (?:refused|reset)", re.I)
 ARCHITECT_GRACE = float(os.environ.get("AGENTCOLLAB_ARCHITECT_GRACE", "300"))  # seconds a routine request waits
-                                                                               # for the architect to take it up
+                                                                               # for the FDE to take it up
 PERMISSION_CONTEXT_TTL = 60     # seconds a laptop answers safe requests by what the hub last told it
 AWAY_TELL_AFTER = float(os.environ.get("AGENTCOLLAB_AWAY_TELL", "600"))    # seconds work waits for an agent that is
                                                                            # away before its person is told
@@ -293,7 +293,7 @@ class ChangeIn(BaseModel):
 class StaffingIn(BaseModel):
     max_agents: int | None = Field(default=None, ge=0, le=MAX_RUNNING)    # the hub runs this many at once; 0: none
     machine: str | None = Field(default=None, max_length=64)              # only on this machine; "": any
-    supervise: bool | None = None         # the architect also watches the work while it is written
+    supervise: bool | None = None         # the forward deployed engineer also watches the work while it is written
     idle_minutes: int | None = Field(default=None, ge=1, le=240)
 
 
@@ -674,18 +674,19 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         return out
 
     async def hand_unclaimed_permissions(now: float | None = None) -> None:
-        """A routine request the architect has not taken up in time (it is busy with a long task) goes to people:
+        """A routine request the FDE has not taken up in time (it is busy with a long task) goes to people:
         the agent that asked is waiting, and an agent CLI does not wait for ever."""
         now = now or time.time()
         for t in store.list_tasks():
             if t["kind"] != "permission" or t["status"] != "open" or now - t["created_at"] < ARCHITECT_GRACE:
                 continue
             await task_changed(store.update_task(t["id"], status="dropped",
-                                                 result="the architect was busy: handed to people"))
+                                                 result="the forward deployed engineer was busy: handed to people"))
             m = re.match(r"Permission #(\d+):", t["title"])
             if m:               # people have been told: not a second time when nobody answers it
                 store.remember(HUB, f"to-people:{m.group(1)}", "1")
-            await say(t["room"], f"🔐 Permission #{m.group(1) if m else '?'} @here: the architect is busy, so a "
+            await say(t["room"], f"🔐 Permission #{m.group(1) if m else '?'} @here: the forward deployed "
+                "engineer is busy, so a "
                                  f"person answers this one: {t['title'].split(': ', 1)[-1]}")
 
     async def tell_away(ws_name: str, now: float | None = None) -> list[str]:
@@ -1111,7 +1112,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 await events.emit("approval", a)
         return t
 
-    # ---------- staffing: the architect sizes the team, the hub runs it within the limit a person set ----------
+    # ---------- staffing: the FDE sizes the team, the hub runs it within the limit a person set ----------
     def may_lead(me: dict, ws_name: str) -> None:
         """Leads and admins, and a project's own orchestrator agents, shape its team and hand out its work."""
         if decides(me):
@@ -1705,7 +1706,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 "options nobody asked for), and name every file it changes outside its scope. ")
 
     def review_needs(reviewer: str) -> list[str]:
-        """A reviewer agent takes a review by its 'review' skill; a project's architect standing in, by 'plan'."""
+        """A reviewer agent takes a review by its 'review' skill; a project's FDE standing in, by 'plan'."""
         a = store.get_agent(reviewer) if reviewer != "any" else None
         return ["plan"] if a and "review" not in a["capabilities"] and "plan" in a["capabilities"] else ["review"]
 
@@ -3134,7 +3135,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         return said
 
     async def propose_design(t: dict, parts: dict[str, str], me: dict) -> dict:
-        """The documents an architect wrote for a plan or a design task, each kept as a proposed version of the
+        """The documents a FDE wrote for a plan or a design task, each kept as a proposed version of the
         project's document of that name (made, where the project has none). Nothing is current until a person
         approves the plan or the design they came with. Returns what goes into the task's plan: `design` (by key:
         the artifact, its proposed version, the version it would replace), `design_kept` (the documents left as
@@ -3214,7 +3215,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
 
     @app.post("/api/workspaces/{name}/design")
     async def ask_design(name: str, body: AskDesignIn, me: dict = Depends(human)):
-        """A lead or an admin asks the architect for the project's design: its architecture, its tech stack and
+        """A lead or an admin asks the FDE for the project's design: its architecture, its tech stack and
         why, and its low-level design, from the code as it stands and from what the person wants looked at or
         changed. The answer is three project documents, and nothing is current until a person approves them."""
         ws = store.require_workspace(name)
@@ -3323,7 +3324,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
 
     async def doc_changed(art: dict, version: int, by: str) -> dict | None:
         """A new current version of a project's requirements, once the project has approved work: ask the
-        architect what it changes. Before a plan is approved there is nothing to change; the plan reads it."""
+        FDE what it changes. Before a plan is approved there is nothing to change; the plan reads it."""
         if art["kind"] not in CHANGE_DOCS or not art["workspace"] or not project_has_plan(art["workspace"]):
             return None
         return await open_change(art, version, by)
@@ -3357,22 +3358,24 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             "artifact": art["id"], "name": art["name"], "kind": art["kind"], "from": version - 1, "to": version}})))
         await log(by, "change.opened", f"task:{t['id']}", {"artifact": art["id"], "version": version})
         lead = tech_leads(ws_name)
-        await say(room, f"✏️ “{art['name']}” v{version} is current: #{t['id']} asks the architect what it changes in "
+        await say(room, f"✏️ “{art['name']}” v{version} is current: #{t['id']} asks the forward deployed "
+            "engineer what it changes in "
                         "the planned work. You approve what it proposes."
                         + (f" {' '.join('@' + n for n in lead)}: read the new version too (get_artifact "
-                           f"{art['id']}) and tell the architect here what it does to the work in progress and "
+                           f"{art['id']}) and tell the forward deployed engineer here what it does to the work "
+                               "in progress and "
                            "in review." if lead else ""), sender=HUB)
         return t
 
     def tech_leads(ws_name: str | None) -> list[str]:
-        """The project's tech leads, who read what changes beside the architect."""
+        """The project's tech leads, who read what changes beside the forward deployed engineer."""
         return [a["name"] for a in store.list_agents()
                 if a["kind"] == "agent" and not a["disabled"] and "role:techlead" in (a.get("capabilities") or [])
                 and ws_name and ws_name in (a.get("workspaces") or [])]
 
     @app.post("/api/artifacts/{aid}/change-request")
     async def request_change(aid: int, me: dict = Depends(human)):
-        """Ask the architect what the current version of this document changes, for one the hub did not ask about
+        """Ask the FDE what the current version of this document changes, for one the hub did not ask about
         by itself (an older version, a document added before the plan was approved)."""
         art = store.require_artifact(aid)
         fence(me, art["workspace"])
@@ -3724,7 +3727,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     @app.post("/api/library/team")
     async def add_team(body: TeamIn, me: dict = Depends(human)):
         """Register a ready-made team: one agent per member, each with its roles. Tokens are shown this once.
-        The agents are the person's who adds them; a team with an architect or a devops is a lead's to add."""
+        The agents are the person's who adds them; a team with a FDE or a devops is a lead's to add."""
         from .roles import PRESET_RUNTIME, TEAMS, role_capabilities
         if body.team not in TEAMS:
             raise StoreError(f"no team {body.team!r}; known: {', '.join(TEAMS)}", 404)
@@ -4006,7 +4009,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     def persons_pause(t: dict) -> str | None:
         """Why no agent may set a paused task going again: a person paused it, or a person was asked about its
         pause and has not answered. None when the pause is one an agent may lift (its own, the hub's for too
-        many attempts, a budget the architect decides)."""
+        many attempts, a budget the forward deployed engineer decides)."""
         if t["status"] != "blocked":
             return None
         asked = next((a for a in store.list_approvals("pending") if a["kind"] == "policy" and a["task_id"] == t["id"]
@@ -4296,7 +4299,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         scope = me.get("scope")        # the project this running copy of the agent says it works in
         if not task and room in (None, "general") and scope and workspace_of_room(scope) == scope:
             # a request with no task (an agent answering a mention) belongs to its project, not to #general: there
-            # the project's architect never saw it, and every one of them came to people
+            # the project's forward deployed engineer never saw it, and every one of them came to people
             room = scope
         room = store.require_room(room or (task["room"] if task else "general"))["name"]
         # the task and the room a request names in its body are in the agent's own projects, like any it names
@@ -4355,8 +4358,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
 
     def answers_for(asker: dict, ws: dict) -> tuple[str, str] | None:
         """Which agent of the project answers this agent's requests: (the capability its task asks for, what to
-        call it). The architect, and beside it the project's tech lead when it has one: whichever of the two is
-        free takes it. For what the architect asks itself, a reviewer of the project (its tech lead is one), since
+        call it). The FDE, and beside it the project's tech lead when it has one: whichever of the two is
+        free takes it. For what the FDE asks itself, a reviewer of the project (its tech lead is one), since
         nobody answers their own request. None when the project has no such agent: a person answers then."""
         caps = (store.get_agent(asker["name"]) or {}).get("capabilities") or []
         others = [o.get("capabilities") or [] for o in store.list_agents()
@@ -4367,13 +4370,13 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             return any(cap in c for c in others)
         if "plan" in caps:
             return ("review", "reviewer") if any_with("review") else None
-        if "role:techlead" in caps:                 # the tech lead's own requests go to the architect
-            return ("plan", "architect") if any_with("plan") else None
+        if "role:techlead" in caps:                 # the tech lead's own requests go to the forward deployed engineer
+            return ("plan", "forward deployed engineer") if any_with("plan") else None
         leads, plans = [c for c in others if "role:techlead" in c], [c for c in others if "plan" in c]
         if leads and plans and all("orchestrate" in c for c in leads + plans):
-            return "orchestrate", "architect or tech lead"
+            return "orchestrate", "forward deployed engineer or tech lead"
         if plans:
-            return "plan", "architect"
+            return "plan", "forward deployed engineer"
         if leads:
             return "role:techlead", "tech lead"
         return None
@@ -4452,7 +4455,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         crit = level == permissions.CRITICAL
         # a person's: a critical request no agent may answer (a secret, a protected path, the network, GitHub, the
         # machine, anything outside the project). The rest an agent of the project answers, where the project
-        # lets its architect answer: routine ones, and critical ones that stay inside the project ("guarded")
+        # lets its FDE answer: routine ones, and critical ones that stay inside the project ("guarded")
         persons = permissions.for_a_person(level, why)
         by_agents = bool(ws) and ws.get("routine_by", "architect") == "architect" and not persons
         approver = answers_for(me, ws) if by_agents else None
@@ -4475,7 +4478,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 kind="permission", requires=[approver[0]], workspace=ws["name"],
                 parent_id=task["id"] if task else None, exclude_agent=me["name"]))
         else:
-            none = (" No other agent of the project can answer what its architect asks, so a person does."
+            none = (" No other agent of the project can answer what its forward deployed engineer asks, so a "
+                "person does."
                     if by_agents else "")
             await say(room, f"🔐 Permission #{a['id']} @here: {me['name']} wants to {wants}"
                             + (f" (⚠️ {why})" if crit else "") + none, sender=me["name"])
@@ -4535,7 +4539,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         return permissions_again(room)
 
     def architect_brief(a: dict, task: dict | None, why: str, guarded: bool = False) -> str:
-        """What the architect reads to answer a request: the request, why it came to it, and the work."""
+        """What the FDE reads to answer a request: the request, why it came to it, and the work."""
         work = (f"The agent is working on task #{task['id']}: {task['title']}\n{(task['detail'] or '')[:2500]}\n"
                 if task else "The agent named no task.\n")
         if guarded:
@@ -4554,7 +4558,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
 
     @app.post("/api/permissions/{aid}/architect")
     async def architect_decides(aid: int, body: ArchitectDecisionIn, me: dict = Depends(principal)):
-        """A project's architect answers a routine permission request of that project (never a critical one)."""
+        """A project's FDE answers a routine permission request of that project (never a critical one)."""
         a = store.get_approval(aid)
         if not a or a["kind"] not in ("permission", "policy"):
             raise StoreError(f"no permission request {aid}", 404)
@@ -4564,15 +4568,16 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         asked_by = a["requester"] if a["kind"] == "permission" else (
             (store.get_task(a["task_id"]) or {}).get("claimed_by") or "")
         theirs = (store.get_agent(asked_by) or {}).get("capabilities") or []
-        # the architect answers, and the project's tech lead beside it; what the architect itself asks, a
+        # the FDE answers, and the project's tech lead beside it; what the FDE itself asks, a
         # reviewer of the project does
         may = "plan" in caps or "role:techlead" in caps or ("plan" in theirs and "review" in caps)
         if not may or (ws and ws not in (mine.get("workspaces") or [ws])):
-            raise HTTPException(403, "only the project's architect or tech lead answers its routine requests")
+            raise HTTPException(403, "only the project's forward deployed engineer or tech lead answers its "
+                "routine requests")
         if not (a["detail"] or "").startswith(("routine: ", "guarded: ", "for the architect: ")):
             raise HTTPException(403, "this request is not routine: a person answers it")
         if asked_by == me["name"]:
-            raise HTTPException(403, "an architect does not answer its own request: a person answers it")
+            raise HTTPException(403, "a forward deployed engineer does not answer its own request: a person answers it")
         if a["status"] != "pending":
             raise StoreError(f"permission request {aid} is already {a['status']}", 409)
         if a["kind"] == "policy":
@@ -4651,7 +4656,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
 
     async def settle_policy(a: dict, approve: bool, who: str, reason: str) -> None:
         """What an answer to a policy pause does to its task, whoever gave it: a person, or the project's
-        architect for the matters that are its own (a budget, a size)."""
+        forward deployed engineer for the matters that are its own (a budget, a size)."""
         pt = store.require_task(a["task_id"]) if a["kind"] == "policy" else None
         if pt and (pt["status"] in ("done", "merged", "failed", "dropped")
                    or (pt["pr_number"] and pt["status"] != "blocked")):
@@ -4763,7 +4768,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                                       f"{'; '.join(now) or 'as it was'}. Every brief names it from now on. If "
                                       "planned work should change with it, ask what a document changes under Docs.",
                           sender=me["name"])
-            else:  # back to the architect with what the person wants different
+            else:  # back to the forward deployed engineer with what the person wants different
                 store.update_task(dt["id"], status="claimed" if dt["claimed_by"] else "open", attempts=0,
                                   claimed_instance=None, lease_expires=store_lease(),
                                   plan=sent_back(dt, me["name"], body.reason))
@@ -4791,7 +4796,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             ct = store.require_task(a["task_id"])
             if body.approve:
                 await apply_change(ct, change_set, me["name"])
-            else:  # back to the architect with what the person wants different
+            else:  # back to the forward deployed engineer with what the person wants different
                 store.update_task(ct["id"], status="claimed" if ct["claimed_by"] else "open", attempts=0,
                                   claimed_instance=None, lease_expires=store_lease(),
                                   plan=sent_back(ct, me["name"], body.reason))

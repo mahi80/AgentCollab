@@ -198,7 +198,7 @@ def test_a_review_too_long_for_one_reviewers_cli_goes_to_another_that_has_room(a
     admin.workspace_settings("app", pre_push_review=True)
     coder = agent("qwen", "qwen-code", ["code"], workspaces=["app"])
     qoder = agent("qoder", "qoder-cli", ["review"], workspaces=["app"])
-    arch = agent("arch", "claude-code", ["plan"], workspaces=["app"])       # the architect stands in
+    arch = agent("arch", "claude-code", ["plan"], workspaces=["app"])       # the forward deployed engineer stands in
     t = admin.create_task("app", "Regenerate the fixtures", requires=["code"])
     coder.claim(task_id=t["id"])
     lines = (worker.PROMPT_LIMIT + 10_000) // 12

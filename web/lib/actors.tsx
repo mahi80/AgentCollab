@@ -11,7 +11,7 @@ export const useActors = () => useContext(Ctx);
 
 export const KINDS: { type: Actor["type"]; word: string; does: string }[] = [
   { type: "person", word: "A person", does: "You and your colleagues: admins and leads approve what is a business decision." },
-  { type: "architect", word: "Architect", does: "Plans the work, writes the design, answers the other agents' routine requests." },
+  { type: "architect", word: "Forward deployed engineer", does: "Reads what was asked, asks what is unclear, plans the work, writes the design, answers the other agents' routine requests." },
   { type: "techlead", word: "Tech lead", does: "Reviews every pull request against the architect's plan, asks the author the hard questions, watches the work." },
   { type: "orchestrator", word: "Orchestrator", does: "Hands out the work and watches that agents do not drift or stall." },
   { type: "reviewer", word: "Reviewer", does: "Reads each change and approves it or asks for fixes." },

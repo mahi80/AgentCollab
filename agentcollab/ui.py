@@ -360,8 +360,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         """What waits for this person, the longest wait first: the approvals, questions and permission requests
         they may answer, here or everywhere. `everything`: also what waits for somebody else."""
         can = app.state.can_decide
-        # a routine permission request the project's architect is answering does not wait for a person: it comes
-        # to people only if the architect could not answer it
+        # a routine permission request the project's FDE is answering does not wait for a person: it comes
+        # to people only if the forward deployed engineer could not answer it
         with_architect = app.state.with_an_agent()
         out = [a for a in reversed(store.list_approvals("pending")) if (not room or a["room"] == room)
                and (everything or a["id"] not in with_architect)]
@@ -1160,7 +1160,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
     @app.post("/app/data/settings", include_in_schema=False)
     async def app_set(request: Request):
         """Change how a project is run: one of its four rules, or how many agents the hub may run and whether its
-        architect supervises. The hub's API decides who may; what it refuses is said in its words."""
+        forward deployed engineer supervises. The hub's API decides who may; what it refuses is said in its words."""
         app_need(request, mutate=True)
         body = await request.json()
         ws = room_ws(str(body.get("room") or ""))
@@ -1393,7 +1393,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
 
     @app.post("/app/data/design", include_in_schema=False)
     async def app_ask_design(request: Request):
-        """Ask the architect for the project's design (again): its three documents, from the code as it stands
+        """Ask the FDE for the project's design (again): its three documents, from the code as it stands
         and from what the person wants looked at."""
         app_need(request, mutate=True)
         body = await request.json()
@@ -1408,7 +1408,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
 
     @app.post("/app/data/doc/{aid}/change-request", include_in_schema=False)
     async def app_doc_change(request: Request, aid: int):
-        """Ask the architect what the current version of a document changes in the planned work."""
+        """Ask the forward deployed engineer what the current version of a document changes in the planned work."""
         app_need(request, mutate=True)
         status, got = await api(request, "POST", f"/api/artifacts/{aid}/change-request")
         if status >= 400:
@@ -1417,17 +1417,24 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
 
     @app.get("/app/data/progress", include_in_schema=False)
     async def app_progress(request: Request, room: str):
-        """How far the project is: its tasks by state, its sandbox runs, what was deployed, and when GitHub
-        last told the hub anything about its repository."""
+        """How far the project is: its tasks by state, its pace, what its agents spent and how much of that
+        was wasted, its sandbox runs, what was deployed, and when GitHub last told the hub about its repository."""
         app_need(request)
         ws = room_ws(room)
         if not ws:
             raise HTTPException(404, "this room is not a project")
         prog, box = store.progress(ws), store.sandbox_summary(ws) or {}
-        repo = (store.require_workspace(ws).get("repo") or "")
+        repo, tok = (store.require_workspace(ws).get("repo") or ""), prog.get("tokens") or {}
         heard = next((float(m["value"]) for m in store.recall("agentcollab", f"webhook:{repo.lower()}")), None)
         return {"percent": prog.get("percent_done") or 0, "by": prog.get("by_status") or {}, "repo": repo,
-                "webhook_at": heard,
+                "webhook_at": heard, "week": prog.get("finished_last_7d") or 0,
+                "cycle": prog.get("cycle_time_hours") or {}, "quality": prog.get("quality") or {},
+                "tokens": {"total": tok.get("total_tokens") or 0, "waste": tok.get("waste_pct") or 0,
+                           "estimated": bool(tok.get("estimated")),
+                           "agents": [{"name": n, "tokens": x.get("tokens") or 0, "waste": x.get("waste_pct") or 0,
+                                       "cost": x.get("cost_usd") or 0}
+                                      for n, x in sorted((tok.get("agents") or {}).items(),
+                                                         key=lambda kv: -(kv[1].get("tokens") or 0))[:20]]},
                 "sandbox": {k: box.get(k) or 0 for k in ("runs", "passed", "failed", "error", "by_reviewers")},
                 "deploys": [{"env": d.get("environment") or "", "status": d.get("status") or "",
                              "at": d.get("created_at"),
@@ -1518,7 +1525,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
     @app.get("/app/data/actors", include_in_schema=False)
     async def app_actors(request: Request):
         """Who is who, so the page can show each name with the same face everywhere: a person (with their access),
-        the architect, an orchestrator, a reviewer, a builder (with its role), and the hub itself, which speaks for
+        the FDE, an orchestrator, a reviewer, a builder (with its role), and the hub itself, which speaks for
         merges, CI, pull requests and the rules."""
         from .hub import HUB
         from .tree import role_of, title
@@ -1532,7 +1539,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             if role == "techlead":
                 kind, word = "techlead", "Tech lead"
             elif role == "architect" or ("plan" in caps and role in ("other", "backend")):
-                kind, word = "architect", "Architect"
+                kind, word = "architect", "Forward deployed engineer"
             elif "orchestrate" in caps:
                 kind, word = "orchestrator", "Orchestrator"
             elif role == "reviewer" or ("review" in caps and "code" not in caps):
@@ -1608,7 +1615,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             raise HTTPException(status, err(status, got) or "not sent")
         return {"id": got.get("id") if isinstance(got, dict) else None}
 
-    DOC_KINDS = ("brd", "email", "notes", "spec", "review", "slides", "doc")
+    DOC_KINDS = ("brd", "email", "notes", "spec", "review", "slides", "doc", "skill")
 
     @app.get("/app/data/options", include_in_schema=False)
     async def app_options(request: Request):
@@ -1618,7 +1625,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         from .roles import library
         return {"teams": [{"key": t["key"], "title": t["title"], "about": t["about"], "agents": len(t["members"])}
                           for t in library()["teams"]],
-                "laptops": [m["name"] for m in my_laptops(me)], "kinds": list(DOC_KINDS),
+                "laptops": [m["name"] for m in my_laptops(me)], "kinds": [k for k in DOC_KINDS if k != "skill"],
+                "add_kinds": list(DOC_KINDS),
                 "upload_mb": int(os.environ.get("AGENTCOLLAB_MAX_UPLOAD_MB", "25")), "decides": bool(me.get("decides"))}
 
     @app.post("/app/data/project", include_in_schema=False)
@@ -1915,7 +1923,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
 
     @app.post("/ui/project/{ws}/routine", include_in_schema=False)
     async def routine_by(request: Request, ws: str, by: str, room: str = "general"):
-        """Who answers a project's routine permission requests: its architect, or its people."""
+        """Who answers a project's routine permission requests: its forward deployed engineer, or its people."""
         me = need(request, mutate=True)
         status, body = await api(request, "PUT", f"/api/workspaces/{ws}", json={"routine_by": by})
         return await back_to(request, me, "overview", room, err(status, body), "overview")
@@ -2042,7 +2050,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
     @app.post("/ui/workspace/{name}/staffing", include_in_schema=False)
     async def staffing_(request: Request, name: str, room: str = "general", back: str = "work",
                         max_agents: str = Form(""), supervise: str = Form(""), supervised: str = Form("")):
-        """How many agents the hub may run for a project at once, and whether its architect supervises."""
+        """How many agents the hub may run for a project at once, and whether its FDE supervises."""
         me = need(request, mutate=True)
         change: dict = {}
         if max_agents.strip():
@@ -2118,7 +2126,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             if status >= 400:       # the project is there; say what did not happen
                 return again(f"Project {name} was created, but its team was not: {err(status, body)}")
             made = body["agents"]
-        if max_agents.strip().isdigit() and int(max_agents):   # the hub staffs it: first an architect, to plan
+        if max_agents.strip().isdigit() and int(max_agents):   # the hub staffs it: first a FDE, to plan
             status, body = await api(request, "PUT", f"/api/workspaces/{quote(name, safe='')}/staffing",
                                      json={"max_agents": int(max_agents)})
             if status >= 400:
@@ -2188,7 +2196,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                                        machines=my_laptops(me)))
         if name == "library":
             from .roles import ROLES, library, role_capabilities
-            # roles that carry a project's authority (an architect, a devops): a lead's or an admin's to add
+            # roles that carry a project's authority (a FDE, a devops): a lead's or an admin's to add
             lead_roles = sorted(r for r in ROLES if set(role_capabilities([r])) & set(TRUSTED))
             return HTMLResponse(render("modal_library.html", lib=library(), workspaces=store.list_workspaces(),
                                        machines=my_laptops(me), me=me, lead_roles=lead_roles))
@@ -2287,7 +2295,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
 
     @app.post("/ui/doc/{aid}/change-request", include_in_schema=False)
     async def doc_change_request(request: Request, aid: int, room: str = "general"):
-        """A lead asks the architect what the current version of a document changes in the planned work."""
+        """A lead asks the FDE what the current version of a document changes in the planned work."""
         me = need(request, mutate=True)
         status, body = await api(request, "POST", f"/api/artifacts/{aid}/change-request")
         return await back_to(request, me, "docs", room, err(status, body), "docs")

@@ -6,6 +6,6 @@
 {% include "design_docs.html" %}
 {% if a.status == 'pending' %}<div class="rv-acts">
   <button class="primary" hx-post="/ui/approval/{{ a.id }}/decide?approve=1&{{ q }}" hx-target="{{ tgt }}" hx-swap="outerHTML" hx-on::after-request="document.getElementById('modal').close()">Approve<span class="more"> the design</span></button>
-  <button class="bad" hx-post="/ui/approval/{{ a.id }}/decide?approve=0&{{ q }}" hx-prompt="What should the architect change?" hx-target="{{ tgt }}" hx-swap="outerHTML" hx-on::after-request="document.getElementById('modal').close()">Send back<span class="more"> with what to change</span></button>
+  <button class="bad" hx-post="/ui/approval/{{ a.id }}/decide?approve=0&{{ q }}" hx-prompt="What should the forward deployed engineer change?" hx-target="{{ tgt }}" hx-swap="outerHTML" hx-on::after-request="document.getElementById('modal').close()">Send back<span class="more"> with what to change</span></button>
 </div>{% endif %}
 </div>

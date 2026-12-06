@@ -1,7 +1,7 @@
 """People are asked what is theirs to decide. The project's own agents answer the rest.
 
 On CardFlow, 97 of the last 201 approvals came to its admin, and one or two of them were a business decision: 48
-were routine requests the architect was too busy for or had asked itself, 35 were "critical" for being outside a
+were routine requests the FDE was too busy for or had asked itself, 35 were "critical" for being outside a
 task folder, six were token budgets."""
 
 import pytest
@@ -63,7 +63,7 @@ def test_a_change_elsewhere_in_the_project_goes_to_the_architect_and_calls_nobod
     job = _tasks(admin)
     assert len(job) == 1 and job[0]["requires"] == ["plan"] and "NOT in the agent's own task folder" in job[0]["detail"]
     said = [m["text"] for m in admin.messages("shop") if f"Permission #{a['id']}" in m["text"]]
-    assert said and "@here" not in said[0] and "The project's architect answers it" in said[0]
+    assert said and "@here" not in said[0] and "The project's forward deployed engineer answers it" in said[0]
     assert _mine(hub) == 0
     arch.claim(task_id=job[0]["id"])
     got = arch.architect_permission(a["id"], True, "the export needs that constant in the shared module")
@@ -113,8 +113,8 @@ def test_a_request_no_agent_answers_comes_to_people_once(admin, agent, hub, hub_
     arch, be, _, t, folder = _project(admin, agent)
     a = be.request_permission("Bash", {"command": "python scripts/x.py"}, task_id=t["id"], cwd=folder, own=True)
     admin.run_recovery()
-    assert _mine(hub) == 0                                   # the architect has it: nobody else is called
-    hub_app.state.agent_answer_wait = 0                      # ...and the architect is away
+    assert _mine(hub) == 0                                   # the FDE has it: nobody else is called
+    hub_app.state.agent_answer_wait = 0                      # ...and the forward deployed engineer is away
     admin.run_recovery()
     admin.run_recovery()
     said = [m["text"] for m in admin.messages("shop") if "so a person answers it" in m["text"]]
@@ -179,8 +179,8 @@ def test_a_request_nobody_answered_does_not_wait_for_you_for_good(admin, agent, 
 
 
 def test_a_tech_lead_answers_routine_requests_beside_the_architect(admin, agent, hub):
-    """A project with a tech lead: a routine request is for the architect or the tech lead, whichever is free;
-    the tech lead may answer it, not its own, and the tech lead's own goes to the architect."""
+    """A project with a tech lead: a routine request is for the FDE or the tech lead, whichever is free;
+    the tech lead may answer it, not its own, and the tech lead's own goes to the forward deployed engineer."""
     arch, be, _, t, folder = _project(admin, agent)
     lead = agent("shop-techlead", "claude-code", ["review", "orchestrate", "role:techlead"], workspaces=["shop"])
     ask = {"command": f"sed -i 's/a/b/' {MAIN}/src/x.py"}
@@ -188,7 +188,7 @@ def test_a_tech_lead_answers_routine_requests_beside_the_architect(admin, agent,
     job = _tasks(admin)
     assert len(job) == 1 and job[0]["requires"] == ["orchestrate"]
     said = [m["text"] for m in admin.messages("shop") if f"Permission #{a['id']}" in m["text"]]
-    assert "The project's architect or tech lead answers it" in said[0] and "@here" not in said[0]
+    assert "The project's forward deployed engineer or tech lead answers it" in said[0] and "@here" not in said[0]
     assert _mine(hub) == 0
     lead.claim(task_id=job[0]["id"])
     got = lead.architect_permission(a["id"], True, "the export needs that constant")
@@ -204,7 +204,7 @@ def test_a_tech_lead_answers_routine_requests_beside_the_architect(admin, agent,
 
 
 def test_a_tech_lead_is_asked_to_read_a_change_to_the_documents(admin, agent, hub):
-    """A new version of a document mid-project: the architect is asked what it changes, and the tech lead is
+    """A new version of a document mid-project: the FDE is asked what it changes, and the tech lead is
     named beside it, at the start and again before a person approves the proposal."""
     arch, be, _, t, folder = _project(admin, agent)
     agent("shop-techlead", "claude-code", ["review", "orchestrate", "role:techlead"], workspaces=["shop"])
@@ -215,7 +215,7 @@ def test_a_tech_lead_is_asked_to_read_a_change_to_the_documents(admin, agent, hu
     brd = admin.add_artifact("Shop BRD", "brd", workspace="shop", text="# Shop\n\nOrders.\n")
     admin.propose_version(brd["id"], text="# Shop\n\nOrders and refunds.\n", summary="refunds")
     change = next(x for x in admin.tasks("shop") if x["kind"] == "change")
-    opened = [m["text"] for m in admin.messages("shop") if f"#{change['id']} asks the architect" in m["text"]]
+    opened = [m["text"] for m in admin.messages("shop") if f"#{change['id']} asks the forward deployed engineer" in m["text"]]  # noqa: E501
     assert opened and "@shop-techlead: read the new version too" in opened[-1]
     arch.claim(task_id=change["id"])
     arch.submit_change(change["id"], "refunds need a task",

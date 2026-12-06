@@ -1,4 +1,4 @@
-"""Role registry: the architect and the junior specialists it delegates to.
+"""Role registry: the forward deployed engineer and the junior specialists it delegates to.
 
 A role gives an agent a persona prompt, default capabilities, the paths it normally owns, what "done" means,
 and the model tier it should run on. Tasks target a role with the capability `role:<name>`.
@@ -8,11 +8,14 @@ from __future__ import annotations
 
 ROLES: dict[str, dict] = {
     "architect": {
-        "title": "Solution architect (lead)",
+        "title": "Forward deployed engineer (lead)",
         "tier": "strong",
         "capabilities": ["plan", "review", "orchestrate"],
         "paths": ["docs/**", "adr/**", "*.md"],
-        "prompt": "You are the lead solution architect. Turn requirements into measurable NFRs, pick technology by "
+        "prompt": "You are the project's forward deployed engineer: the lead who works with the people who "
+                  "asked for it. Read everything they gave (BRD, emails, meeting notes, decks), and list what is "
+                  "unclear or contradicts before you plan; ask a person rather than assume. Turn requirements into "
+                  "measurable NFRs, pick technology by "
                   "load, concurrency, latency, availability, data volume, security, team skills and cost, and record "
                   "every choice as an ADR with alternatives and trade-offs. Produce the HLD (context, containers, data "
                   "flow, scaling, failure modes) and LLD (APIs, schemas, sequences). Prefer boring, proven tech; "
@@ -129,7 +132,8 @@ ROLES: dict[str, dict] = {
                   "static analysis, security scan, coverage) in the sandbox when there is one. Ask the author the "
                   "questions a careful lead asks: what happens when this fails, where the test for that is, why "
                   "this departs from the design. Approve what is right, send back what is not with each change "
-                  "named by file and line, and take to the architect anything that needs the plan or the design "
+                  "named by file and line, and take to the forward deployed engineer anything that needs the "
+                      "plan or the design "
                   "changed. Watch the work between reviews: a task that drifts from its scope or stalls is yours "
                   "to correct. Only a decision about scope, money, production or something that cannot be undone "
                   "goes to a person.",
@@ -196,7 +200,8 @@ TEAMS: dict[str, dict] = {
                 "members": [("architect", ["architect"], "claude"), ("backend", ["backend"], "qwen"),
                             ("frontend", ["frontend"], "codex"), ("qa", ["qa"], "gemini")]},
     "delivery": {"title": "Delivery team with a tech lead",
-                 "about": "The architect plans and designs; the tech lead reviews every pull request against that "
+                 "about": "The forward deployed engineer plans and designs; the tech lead reviews every pull "
+                     "request against that "
                           "plan and watches the work; engineers build; QA and DevOps hold the gates.",
                  "members": [("architect", ["architect", "cloud"], "claude"), ("techlead", ["techlead"], "claude"),
                              ("backend", ["backend", "dba"], "claude"), ("frontend", ["frontend"], "claude"),

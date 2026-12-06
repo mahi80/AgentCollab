@@ -495,11 +495,11 @@ def test_the_design_is_read_changed_and_asked_for_in_the_browser(admin, hub):
         docs = web.get("/ui/panel/docs?room=shop").text
         assert "This project has no architecture, no tech stack, no low-level design written down." in docs
         assert "📐 Ask for the design</button>" in docs
-        assert "Ask the architect for the design of shop" in web.get("/ui/modal/ask-design?room=shop").text
+        assert "Ask the forward deployed engineer for the design of shop" in web.get("/ui/modal/ask-design?room=shop").text  # noqa: E501
         assert web.post("/ui/design?room=shop", data={"inputs": "x"}).status_code == 403    # not from a page of ours
         asked = web.post("/ui/design?room=shop", data={"inputs": "Where do orders wait?"}, headers=HX).text
         t = next(x for x in admin.tasks() if x["kind"] == "design")
-        assert f"📐 Design task #{t['id']} is waiting for the architect." in asked and "Ask for the design" not in asked
+        assert f"📐 Design task #{t['id']} is waiting for the forward deployed engineer." in asked and "Ask for the design" not in asked  # noqa: E501
         arch.claim(task_id=t["id"])
         arch.submit_design(t["id"], {"architecture": ARCH, "stack": STACK, "detail": LLD}, "One service.")
         ask = _pending(admin, "design")
@@ -524,7 +524,7 @@ def test_the_design_is_read_changed_and_asked_for_in_the_browser(admin, hub):
         assert f'hx-get="/ui/modal/design-review/{ask["id"]}?room=shop"' in saved   # and back to what is approved
         assert admin.artifact_text(stack)["text"] == mine                           # as typed, with its own line ends
         review = web.get(f"/ui/modal/design-review/{ask['id']}?room=shop").text
-        assert "This is v2, which mahi wrote after the architect proposed v1. It stays when you approve" in review
+        assert "This is v2, which mahi wrote after the forward deployed engineer proposed v1. It stays when you approve" in review  # noqa: E501
         assert "<td>MySQL</td>" in review and "<td>PostgreSQL</td>" not in review
         assert "An empty document was not saved." in web.post(f"/ui/doc/{stack}/edit?room=shop", headers=HX,
                                                               data={"text": "  "}).text
@@ -541,7 +541,7 @@ def test_the_design_is_read_changed_and_asked_for_in_the_browser(admin, hub):
 
 def test_a_change_to_the_design_asks_what_it_means_for_the_work(admin, hub):
     """Once work is approved, a person's new version of a design document is a change to what is being built:
-    the architect is asked what it changes in the planned work, and the person approves that."""
+    the forward deployed engineer is asked what it changes in the planned work, and the person approves that."""
     arch = _shop(admin, hub)
     _planned(admin, arch, architecture=ARCH, stack=STACK, detail=LLD)
     stack = _docs(admin)["Tech stack"]["id"]
@@ -559,7 +559,7 @@ def test_a_change_to_the_design_asks_what_it_means_for_the_work(admin, hub):
 
 def test_a_design_may_bring_four_more_documents_and_none_of_them_is_missed(hub, admin, agent):
     """Delivery plan, cloud and deployment, security design, API contracts: kept as documents of their own when
-    the architect writes them, approved with the rest, and never called missing when it does not."""
+    the forward deployed engineer writes them, approved with the rest, and never called missing when it does not."""
     parts, rest = design.split(
         "=== ARCHITECTURE ===\nA\n=== DELIVERY PLAN ===\n| Role | How many | Why |\n=== CLOUD AND DEPLOYMENT ===\n"
         "AWS\n=== SECURITY DESIGN ===\nthreats\n=== API CONTRACTS ===\nGET /orders\n=== PLAN ===\n{}")

@@ -37,7 +37,7 @@ def level(command, g=None, tool="Bash"):
     return tier(tool, {"command": command}, ground=g or ground())[0]
 
 
-NOBODY = [      # in its own task folder, all of these once waited for the architect or a person
+NOBODY = [      # in its own task folder, all of these once waited for the forward deployed engineer or a person
     "sed -i 's/a/b/' src/x.py",
     "sed -i -E 's/@node\\(\"([a-z_]+)\"\\)/@_audited(\"\\1\", deps)/; s/^    def (a|b)\\(/    @x\\n    def \\1(/' src/flow.py",
     "sed -i '267s/  # no PAN.*$//' src/flow.py && sed -i '266i\\        # no PAN: refer' src/flow.py && sed -n 265,269p src/flow.py",
@@ -71,7 +71,7 @@ NOBODY = [      # in its own task folder, all of these once waited for the archi
     f"cd {MAIN} && python -m ruff check . 2>&1 | tail -1",
 ]
 
-SOMEBODY = [    # the rules cannot read what these do, or they read past the project: the architect, or its people
+SOMEBODY = [    # the rules cannot read what these do, or they read past the project: the forward deployed engineer, or its people
     "python scripts/train_scorecard.py --generate 2>&1 | tail -5", "python -c \"import json; print(json.dumps(1))\"",
     "python - <<'E'\np='tests/test_graph.py'; s=open(p).read()\nopen(p,'w').write(s.replace('a','b'))\nE",
     "rtk pip install -q -e \".[dev]\" 2>&1 | tail -2", "gh api repos/gitleaks/gitleaks-action/git/ref/tags/v2 --jq .object",
@@ -135,7 +135,7 @@ def test_a_cd_is_judged_by_what_follows_it():
 
 def test_started_in_the_projects_main_folder_it_reads_and_changes_nothing():
     """An agent answering a mention runs in the main clone. It once made a branch, committed and opened a pull
-    request there, a person approving each step; a line without `cd` was told to the architect as "a change in
+    request there, a person approving each step; a line without `cd` was told to the forward deployed engineer as "a change in
     its own worktree"."""
     main = ground(own=False, here=MAIN)
     assert level("rtk git log --oneline -3; rtk ls src; rtk read README.md; pytest -q", main) == "safe"
@@ -322,7 +322,7 @@ def test_the_hub_allows_work_in_the_agents_own_folder_at_once(admin, agent):
                                   cwd=MAIN, own=False, resets=True)
     assert there["status"] == "pending" and there["tier"] == "critical"
     assert "the project's main folder or another task's, not in its own task folder" in there["detail"]
-    # a routine request says why it is routine: the architect reads that, not "it changes only its own worktree"
+    # a routine request says why it is routine: the forward deployed engineer reads that, not "it changes only its own worktree"
     run = be.request_permission("Bash", {"command": "python scripts/x.py"}, task_id=t["id"], cwd=folder, own=True)
     assert run["tier"] == "routine" and run["detail"].startswith("routine: python is not a known read-only command")
     brief = [x for x in admin.tasks(room="shop") if x["kind"] == "permission"][-1]["detail"]
@@ -355,7 +355,7 @@ def test_a_task_that_changed_hands_is_its_new_agents_own_folder(admin, agent):
 
 
 def test_a_request_made_while_answering_a_mention_belongs_to_its_project(hub, admin, agent):
-    """It names no task. It went to #general, where no project's architect looks: all 42 of CardFlow's came to a
+    """It names no task. It went to #general, where no project's forward deployed engineer looks: all 42 of CardFlow's came to a
     person, the routine ones too."""
     arch, be, _, _ = _project(admin, agent)
     token = admin.register("shop-devops", "claude-code", ["code", "role:devops"], workspaces=["shop"])["token"]
@@ -364,7 +364,7 @@ def test_a_request_made_while_answering_a_mention_belongs_to_its_project(hub, ad
                                    resets=True)
     assert (asked["room"], asked["tier"], asked["status"]) == ("shop", "routine", "pending")
     mine = [x for x in admin.tasks(room="shop") if x["kind"] == "permission" and f"#{asked['id']}:" in x["title"]]
-    assert len(mine) == 1 and mine[0]["requires"] == ["plan"]                  # the architect answers it
+    assert len(mine) == 1 and mine[0]["requires"] == ["plan"]                  # the forward deployed engineer answers it
     assert arch.architect_permission(asked["id"], True, "a look at the checks")["decided_by"] == "shop-architect"
     assert _alone(dev.request_permission("Bash", {"command": f"cd {MAIN} && rtk gh pr diff 13 | head -400"}, None,
                                          cwd=MAIN, own=False, resets=True))     # the project's own repository

@@ -1,6 +1,6 @@
 """The design that goes with a plan: the architecture, the tech stack and why, and the low-level design.
 
-Three project documents. The architect writes them when it plans a requirement (and again whenever a person
+Three project documents. The FDE writes them when it plans a requirement (and again whenever a person
 asks); a person reads them beside the plan and approves both, sends them back with what to change, or edits a
 document. Every agent then builds from the versions that are current.
 
@@ -72,7 +72,7 @@ def split(reply: str) -> tuple[dict[str, str], str]:
 
 
 def find(artifacts: list[dict]) -> dict[str, dict]:
-    """Which of a project's documents are its design: by key, the document of that name, or the one architect
+    """Which of a project's documents are its design: by key, the document of that name, or the one FDE
     mode made for the same thing (HLD, ADRs, LLD)."""
     by_name = {a["name"].strip().lower(): a for a in artifacts if a.get("kind") != "skill"}
     found = {}
@@ -148,7 +148,7 @@ pylint, bandit, SonarQube where the project has one). The test strategy: what is
 behaviour-driven (Given/When/Then), the QA plan from unit to end-to-end, and what a release must pass. The \
 sandbox each agent works in: one Docker Compose file that stands in for every outside service (for a cloud, its \
 emulator: LocalStack for AWS, Azurite and the Azure emulators, the Google Cloud emulators), and the project \
-skills each role needs. What only a person decides: list it, so everything else stays with the architect and \
+skills each role needs. What only a person decides: list it, so everything else stays with the FDE and \
 the tech lead.
 === CLOUD AND DEPLOYMENT ===
 Where it runs. Which cloud and why (AWS, Azure, Google Cloud, or none), then a table \

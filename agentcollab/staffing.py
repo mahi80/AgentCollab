@@ -1,6 +1,6 @@
-"""Staffing: the team a project's architect asks for, and what the hub does about it.
+"""Staffing: the team a project's forward deployed engineer asks for, and what the hub does about it.
 
-The architect decides the shape of the team: which roles, and how many of each. A person decides how many agents
+The FDE decides the shape of the team: which roles, and how many of each. A person decides how many agents
 the hub may run for the project at once (0: none, and people start agents themselves, as before). Within that
 limit the hub registers the agents the team lacks, asks a machine's daemon to start a worker when there is work
 it can take, and to stop one that has had nothing to do for a while.
@@ -25,9 +25,9 @@ SIGNED_OUT_FOR = 1800   # seconds a laptop whose CLI said it is not signed in is
 IDLE_MINUTES = 15       # a worker the hub started is stopped after this long with nothing to do
 WIDEST = 3              # agents of one role in a team the hub works out by itself
 SPARE_ROLE = "backend"  # who takes a plan's task that names no role
-QUEUE = 3               # this many tasks waiting for busy agents of one kind is worth telling the architect
-QUIET = 45 * 60          # a task held this long with no change to its files and no finished run is put to the architect
-FAILS = 3               # this many runs of a task in a row that failed are put to the architect
+QUEUE = 3               # this many tasks waiting for busy agents of one kind is worth telling the FDE
+QUIET = 45 * 60          # a task held this long with no change to its files and no finished run is put to the FDE
+FAILS = 3               # this many runs of a task in a row that failed are put to the forward deployed engineer
 PREFERRED = ("claude", "codex", "qwen", "gemini", "opencode", "copilot", "qoder")   # when a machine lacks the CLI
 
 
@@ -138,7 +138,7 @@ class Staffing:
                   supervise: bool | None = None, idle_minutes: int | None = None,
                   declined: int | None = None) -> dict:
         """A person's part: how many agents the hub may run here at once, on which machine, and whether the
-        architect also watches the work as it is written."""
+        forward deployed engineer also watches the work as it is written."""
         cfg = dict(self.store.require_workspace(ws_name)["staffing"] or {})
         if max_agents is not None:
             if not 0 <= max_agents <= MAX_RUNNING:
@@ -173,7 +173,7 @@ class Staffing:
                 and (ws_name in a["workspaces"] or (not a["workspaces"] and a["name"] in here))]
 
     def team(self, cfg: dict, members: list[dict], fleet: dict[str, dict]) -> list[dict]:
-        """The team as the hub staffs it: the architect's, led by an architect when nobody a person runs can
+        """The team as the hub staffs it: the architect's, led by a FDE when nobody a person runs can
         plan (somebody has to turn a requirement into tasks before there is any other work)."""
         team = [dict(e) for e in cfg["team"]]
         led = any("plan" in a["capabilities"] and not (fleet.get(a["name"]) or {}).get("managed") for a in members)
@@ -182,7 +182,7 @@ class Staffing:
         return team
 
     def shape(self, ws_name: str) -> tuple[list[dict], list[dict]]:
-        """The team as the hub would staff it here (led by an architect of its own when no person's agent can
+        """The team as the hub would staff it here (led by a FDE of its own when no person's agent can
         plan), and the project's agents that a person runs."""
         members = self.members(ws_name)
         fleet = {f["agent"]: f for f in self.store.list_fleet()}
@@ -316,7 +316,7 @@ class Staffing:
                             "able": [p["name"] for p in able]})
             since[t["id"]] = t["updated_at"]
 
-        if limit and cfg["supervise"] and unfinished:     # the architect watches the others while they work
+        if limit and cfg["supervise"] and unfinished:     # the FDE watches the others while they work
             for p in people:
                 if p["leads"] and p["managed"] and not p["runs"] and p["name"] in room_for and running < limit:
                     p.update(runs=True, free=p["cap"])
@@ -382,7 +382,7 @@ class Staffing:
         def place(agent: str) -> dict:
             """What has to change for this worker to be on a laptop that takes it: the one it is on while that
             still has a place for it, else the one with the most room, else none (it waits for one). An agent
-            that can decide for the project (an architect, a devops) goes to a lead's or an admin's laptop only:
+            that can decide for the project (a FDE, a devops) goes to a lead's or an admin's laptop only:
             whoever runs a worker holds its token."""
             f = store.get_fleet(agent)
             fits = {m for m in online if online[m]["leads"] or not trusted(store.get_agent(agent)["capabilities"])}
@@ -435,9 +435,9 @@ class Staffing:
         return {"workspace": ws_name, "added": added, "started": started, "stopped": stopped, "moved": moved,
                 "held_up": [w["id"] for w in s["waiting"] if w["why"] == "limit"]}
 
-    # ----- for the people and the architect who watch -----
+    # ----- for the people and the forward deployed engineer who watch -----
     def not_moving(self, ws_name: str, now: float | None = None) -> list[dict]:
-        """Tasks an agent holds and is not getting anywhere with, for the architect to decide on: give it to
+        """Tasks an agent holds and is not getting anywhere with, for the FDE to decide on: give it to
         somebody else, reopen it with advice, or tell a person.
 
         An agent that stops answering loses its task when its lease runs out. One that keeps answering and gets
@@ -472,7 +472,7 @@ class Staffing:
         return out
 
     def view(self, ws_name: str) -> dict:
-        """The team as a person or the architect sees it: who is on it and what each is doing, which work waits
+        """The team as a person or the FDE sees it: who is on it and what each is doing, which work waits
         and why, and what needs somebody's decision."""
         store = self.store
         s = self.survey(ws_name)

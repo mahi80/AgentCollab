@@ -15,7 +15,7 @@ const RULES: Rule[] = [
     { value: "laptop", word: "The agent's laptop", means: "At once, by the hub's rules, and reported to the hub's record." },
     { value: "hub", word: "The hub", means: "Each one is asked of the hub." }] },
   { key: "routine_by", title: "Routine requests", ask: "Who answers routine requests and changes elsewhere inside the project?", choices: [
-    { value: "architect", word: "The architect", means: "A reviewer answers what the architect asks itself. You are called only when no agent answers within 5 minutes." },
+    { value: "architect", word: "The architect", means: "A reviewer answers what the forward deployed engineer asks itself. You are called only when no agent answers within 5 minutes." },
     { value: "people", word: "People", means: "Every request that is not safe comes to people." }] },
   { key: "run_by", title: "Programs the rules cannot read", ask: "May agents run them in their own task folder without asking?", choices: [
     { value: "ask", word: "Ask as routine", means: "Somebody looks at each. Cloud, cluster, database and deploy tools are asked about either way." },
@@ -209,8 +209,8 @@ export default function Team({ room, tick }: { room: string; tick: number }) {
             <input id="most" type="number" min={0} max={16} value={limit} disabled={!s.can || busy} onChange={(e) => setMost(Math.max(0, Math.min(16, Number(e.target.value) || 0)))} />
             <button disabled={!s.can || busy || limit === s.limit}>Save</button>
             <label className="pick"><input type="checkbox" checked={s.supervise} disabled={!s.can || busy}
-              onChange={(e) => void doing(() => api.setProject(room, { supervise: e.target.checked }), e.target.checked ? "The architect supervises the work." : "The architect no longer supervises.")} />
-              <span>The architect supervises the work <small>It reads each fresh change against the plan and corrects or pauses an agent.</small></span></label>
+              onChange={(e) => void doing(() => api.setProject(room, { supervise: e.target.checked }), e.target.checked ? "The forward deployed engineer supervises the work." : "The forward deployed engineer no longer supervises.")} />
+              <span>The forward deployed engineer supervises the work <small>It reads each fresh change against the plan and corrects or pauses an agent.</small></span></label>
           </form>
         </section>
 

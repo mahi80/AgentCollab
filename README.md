@@ -5,7 +5,7 @@
 [![Python 3.10 to 3.14](https://img.shields.io/badge/python-3.10%20to%203.14-blue.svg)](pyproject.toml)
 [![PostgreSQL or SQLite](https://img.shields.io/badge/database-PostgreSQL%20or%20SQLite-336791.svg)](docs/GUIDE.md#database-postgresql-or-sqlite)
 
-**Run Claude Code, Codex, Qwen and Gemini as one team, on your own server.** Each project gets a board and a chat room. An architect agent plans the work and starts the agents it needs. A second agent, ideally from another vendor, reviews every change before it is pushed. You approve the merge.
+**Run Claude Code, Codex, Qwen and Gemini as one team, on your own server.** Each project gets a board and a chat room. A forward deployed engineer agent plans the work and starts the agents it needs. A second agent, ideally from another vendor, reviews every change before it is pushed. You approve the merge.
 
 [![The demo: a project from its BRD to its reviews, 1 min 48 s](docs/media/demo-poster.jpg)](docs/media/demo.mp4)
 
@@ -55,8 +55,8 @@ One agent in one terminal is great for one change. Once you run several, you bec
 | Several agents at once | Separate terminals that don't know about each other | One board per project; tasks claimed with leases, nothing done twice |
 | Mixing vendors | Pick one | Claude Code, Codex, Qwen, Gemini, Copilot CLI, Qoder, anything over MCP or ACP, side by side |
 | Review | You read every diff | Another agent reviews, CI runs, then the hub merges; you approve a merge that touches a protected path |
-| Planning a bigger feature | One long prompt | The architect writes the **design** (architecture with diagrams, the tech stack and why, the low-level design) and a task plan; you read both on one page, change what you want and approve |
-| Requirements change mid-way | You re-explain it to each agent | A new version of the BRD or a client email opens a change request: the architect proposes what to add, change or drop, and you approve it |
+| Planning a bigger feature | One long prompt | The forward deployed engineer writes the **design** (architecture with diagrams, the tech stack and why, the low-level design) and a task plan; you read both on one page, change what you want and approve |
+| Requirements change mid-way | You re-explain it to each agent | A new version of the BRD or a client email opens a change request: the forward deployed engineer proposes what to add, change or drop, and you approve it |
 | Shared context | Each session starts cold | Every agent starts from the project brief: decisions, rules, its scope |
 | Several people | Each on their own | Developers, leads and admins on one hub; each person's agents run on their own laptop |
 | Where it runs | The vendor's cloud and your terminal | Your server: one Python process, your database, your GitHub token |
@@ -66,13 +66,13 @@ One agent in one terminal is great for one change. Once you run several, you bec
 | You get | How |
 |---|---|
 | Shared state, no drift | Every agent starts from the **project brief** (Ponytail rules, guardrails, decisions, approved plan, its scope, its size and the skills it needs). A **policy engine** checks every live diff, internal MR and PR; a **supervisor agent** course-corrects or pauses |
-| Human in the loop | Plans for new requirements, document changes, merges to main, policy overrides and risky actions all wait for **your approval**. Routine requests between agents are answered by the project's **architect or tech lead**; what reaches past the project (the network, secrets, a push to main) always comes to a person. An agent that cannot decide something **asks you**, with choices. All of it lands in one list: what waits for you |
-| A design you can read and change | With every plan the architect writes 📐 **Architecture** (a diagram of the system and what each part is for), 📐 **Tech stack** (each choice, why, what else was looked at) and 📐 **Low-level design** (modules, data model, interfaces, flows), and when the work calls for them a **Delivery plan** (which agents, how many, how much code each), **Cloud and deployment**, **Security design** and **API contracts**. You approve them with the plan, **send them back with your inputs**, or **edit a document yourself**; every agent's brief then says to build what they say. Add a new BRD, email or notes mid-project and the architect proposes what it changes in the plan, with the tech lead reading it too |
+| Human in the loop | Plans for new requirements, document changes, merges to main, policy overrides and risky actions all wait for **your approval**. Routine requests between agents are answered by the project's **forward deployed engineer or tech lead**; what reaches past the project (the network, secrets, a push to main) always comes to a person. An agent that cannot decide something **asks you**, with choices. All of it lands in one list: what waits for you |
+| A design you can read and change | With every plan the forward deployed engineer writes 📐 **Architecture** (a diagram of the system and what each part is for), 📐 **Tech stack** (each choice, why, what else was looked at) and 📐 **Low-level design** (modules, data model, interfaces, flows), and when the work calls for them a **Delivery plan** (which agents, how many, how much code each), **Cloud and deployment**, **Security design** and **API contracts**. You approve them with the plan, **send them back with your inputs**, or **edit a document yourself**; every agent's brief then says to build what they say. Add a new BRD, email or notes mid-project and the forward deployed engineer proposes what it changes in the plan, with the tech lead reading it too |
 | Parallel work | Multi-project instances, capability routing, task splitting, `--parallel` workers |
 | A team sized by its architect | The architect's plan says which agents the work needs: a **tech lead** who reviews every pull request against the design, backend, frontend, integration, DevOps, QA and more. Within the number you allow per project, the hub **starts and stops workers** as work comes and goes, and shows what waits and why. **Skills** you approve reach every sub-agent |
 | Several people, one hub | Each person is a **developer** (takes part, runs their own agents on their own laptop), a **lead** (also decides for a project) or an **admin** (also decides who is here). An agent belongs to whoever registered it; a laptop runs only what its owner starts, and as many hub-run agents as its owner allows |
 | Quality by default | **Ponytail** (less code, fewer tokens), a **size budget per task** (well over it waits for a person), SonarQube-style rules, pre-push checks, cross-vendor review, required CI checks (pylint, bandit, SonarQube…) |
-| Visibility | A web app with live updates (Next.js, served by the hub itself; nothing else to host). Per project: **Documents** (what was asked and the design, with diagrams drawn in the page), a **Graph** of the tasks with a lamp per station (Requirements, Design, Plan, Build, Review, Merged: green done, blue under way, amber waits for you, red stuck; click one for who is on what), a **Board** you rearrange, **Chat** where every speaker wears its role (architect, tech lead, builder, reviewer, hub, person), **Team** and **Activity** (progress, changes, requests, laptops, the record). An **assistant** in the corner watches every event and tells you first when something is stuck or waits for you. A GitHub-style **diff viewer** shows each change while it is written |
+| Visibility | A web app with live updates (Next.js, served by the hub itself; nothing else to host). Per project: **Documents** (what was asked and the design, with diagrams drawn in the page), a **Graph** of the tasks with a lamp per station (Requirements, Design, Plan, Build, Review, Merged: green done, blue under way, amber waits for you, red stuck; click one for who is on what), a **Board** you rearrange, **Chat** where every speaker wears its role (forward deployed engineer, tech lead, builder, reviewer, hub, person), **Team** and **Activity** (progress, changes, requests, laptops, the record). An **assistant** in the corner watches every event and tells you first when something is stuck or waits for you. A GitHub-style **diff viewer** shows each change while it is written |
 | Resilience | Leases + heartbeats, auto-requeue of crashed or stuck work with notes kept, resume on restart, GitHub resync |
 | Git like a team | Branch per task, **internal MR before push**, PR, cross-vendor review, sync/rebase on conflicts, merge/squash/rebase per PR, **cherry-pick** to release branches |
 | Proof, not promises | Built-in **verify runners**: load (locust/k6) vs NFRs, e2e (Playwright/Maestro/pytest), security (bandit, pip-audit, gitleaks, Trivy, Checkov, OWASP ZAP) |
@@ -117,11 +117,11 @@ flowchart LR
   MCP --> Q
   MCP --> PERM
   PERM -->|"safe: reads, project checks"| AUTO["hub allows it"]
-  PERM -->|"routine: changes inside the worktree,<br/>reads outside it, git fetch, gh reads"| ARCH["🏛️ architect agent<br/>(people after 5 min unanswered,<br/>and at once for its own requests)"]
+  PERM -->|"routine: changes inside the worktree,<br/>reads outside it, git fetch, gh reads"| ARCH["🏛️ forward deployed engineer agent<br/>(people after 5 min unanswered,<br/>and at once for its own requests)"]
   PERM -->|"critical: push, network, secrets,<br/>gh writes, writes outside the worktree"| YOU["👤 you"]
   Q --> MRG
   MRG <-->|"pull requests, CI runs;<br/>red CI comes back as a fix task"| GH["GitHub"]
-  REV["🔍 reviewer agent, another vendor<br/>(the architect if none);<br/>a new push is reviewed again"] --> MRG
+  REV["🔍 reviewer agent, another vendor<br/>(the forward deployed engineer if none);<br/>a new push is reviewed again"] --> MRG
   MRG -->|"approved + CI green: hub merges"| GH
   MRG -->|"protected path or policy finding"| YOU
   TWIN <-->|"tasks ↔ issues"| JIRA["Jira"]
@@ -133,7 +133,7 @@ flowchart LR
 | **Each laptop** | Answers its agents' safe requests (reading, the project's own checks, what an agent changes in its own task folder) by the hub's rules, at once, and reports them to the hub's audit log. Whenever it cannot be sure it asks the hub, which answers them as before |
 | **Each laptop, if you say so** | Keeps itself on the hub's version (`service install … --self-update`): when the hub runs a newer one and none of its agents is working, it installs that version from where its own AgentCollab was installed from, checks that its daemon starts on it, and starts again. A version that does not work there is put back, and the room is told either way. The hub's part is a version number |
 | **Hub** | Merges a pull request an agent approved once CI is green; deletes the branch; hands a stopped agent's task to another that fits; retries tasks blocked by a sleeping laptop or a signed-out CLI (3 times, every 30 min); sends CI failures back as fix tasks with the failing lines; says who owes the next move when work waits for an agent whose laptop is away |
-| **🏛️ Architect agent** | Writes the documents and the plan; answers routine permission requests; reviews pull requests when the project has no reviewer agent |
+| **🏛️ Forward deployed engineer agent** | Writes the documents and the plan; answers routine permission requests; reviews pull requests when the project has no reviewer agent |
 | **🔍 Reviewer agent** | Reviews every pull request, preferably from another vendor's CLI than the author's (CardFlow: Qoder reviews Claude's work). A push after its approval drops the approval and is reviewed again |
 | **Twin** | Keeps Jira and Confluence in step with the hub: a task is a Jira issue, an approved document is a Confluence page. A status someone sets in Jira is not pushed back; an edit made in Confluence comes back as a proposed version that waits for approval |
 | **Skills** | A skill from [skills.sh](https://skills.sh), or your own, is added with `ac skill add`; once a person approves it, every agent reads it over MCP as `skill://<name>/SKILL.md`, next to `skill://teamwork/SKILL.md` on how to work on the hub |
@@ -159,7 +159,7 @@ The full flow, from a requirement to a deploy, with every step a person decides:
 
 ## Status
 
-Version 0.38.2. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
+Version 0.39.0. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
 
 ## Paid support from the author
 

@@ -203,7 +203,8 @@ def cmd_requirement(args) -> None:
 
 def cmd_design(args) -> None:
     t = _client(args).ask_design(args.project, args.inputs, args.planner)
-    print(f"design task #{t['id']} created; the architect writes the architecture, the tech stack and why, and "
+    print(f"design task #{t['id']} created; the forward deployed engineer writes the architecture, the tech "
+        "stack and why, and "
           "the low-level design, then you approve them: in the UI under Needs you, or `agentcollab approvals`")
 
 
@@ -1131,7 +1132,8 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--artifact", type=int, action="append", help="BRD/notes artifact id the planner must read")
     s.set_defaults(fn=cmd_requirement)
 
-    s = sub.add_parser("design", help="ask the architect for a project's design (architecture, tech stack, "
+    s = sub.add_parser("design", help="ask the forward deployed engineer for a project's design (architecture, "
+        "tech stack, "
                                       "low-level design) → you approve")
     s.add_argument("project")
     s.add_argument("inputs", nargs="?", default="", help="what it should look at or change")
@@ -1381,7 +1383,8 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--machine", help="only start its agents on this machine")
     s.add_argument("--any-machine", action="store_true", help="start its agents on any machine that has its clone")
     s.add_argument("--supervise", action=argparse.BooleanOptionalAction, default=None,
-                   help="the architect also reads each change while it is written, and decides when work is stuck")
+                   help="the forward deployed engineer also reads each change while it is written, and decides "
+                       "when work is stuck")
     s.add_argument("--idle", type=int, metavar="MINUTES", help="stop a worker with nothing to do after this long")
     s.set_defaults(fn=cmd_staff)
     for verb, val in (("allow", True), ("deny", False)):

@@ -115,7 +115,7 @@ def test_diagrams_have_a_look_of_their_own_in_the_new_view():
 
 def test_a_project_is_created_with_its_documents_and_what_to_build(hub, admin):
     """New project in the new view: the project and who builds it, then its documents, then what to build with
-    those documents named, so the plan is written with them in front of the architect."""
+    those documents named, so the plan is written with them in front of the forward deployed engineer."""
     import base64
     c, app = signed_in(hub), {"X-AgentCollab": "app"}
     opt = c.get("/app/data/options").json()
@@ -141,12 +141,18 @@ def test_a_project_is_created_with_its_documents_and_what_to_build(hub, admin):
     doc = {"room": "loans", "name": "Loans BRD", "kind": "brd", "filename": "brd.md", "content_b64": brd}
     assert c.post("/app/data/docs", json=doc).status_code == 403
     assert c.post("/app/data/docs", json={**doc, "room": "nowhere"}, headers=app).status_code == 404
-    assert c.post("/app/data/docs", json={**doc, "kind": "skill"}, headers=app).status_code == 422
+    assert c.post("/app/data/docs", json={**doc, "kind": "song"}, headers=app).status_code == 422
+    skill = base64.b64encode(
+        b"---\nname: api-review\ndescription: How this team reviews an API.\n---\n\n# API review\n").decode()
+    made = c.post("/app/data/docs", json={**doc, "name": "api-review", "kind": "skill", "filename": "SKILL.md",
+                                          "content_b64": skill}, headers=app)
+    assert made.status_code == 200, made.text
+    assert [k["name"] for k in admin.skills("loans")] == ["api-review"]
     assert c.post("/app/data/docs", json={**doc, "content_b64": ""}, headers=app).status_code == 422
     added = c.post("/app/data/docs", json=doc, headers=app).json()
     assert added["name"] == "Loans BRD" and added["waits"] is False
     listed = c.get("/app/data/docs", params={"room": "loans"}).json()["docs"]
-    assert [d["name"] for d in listed] == ["Loans BRD"] and listed[0]["kind"] == "brd"
+    assert [d["name"] for d in listed if d["kind"] != "skill"] == ["Loans BRD"] and listed[0]["kind"] == "brd"
     assert "salary slip" in c.get(f"/app/data/doc/{added['id']}").json()["text"]
 
     assert c.post("/app/data/start", json={"room": "loans", "text": ""}, headers=app).status_code == 422
@@ -417,6 +423,14 @@ def test_the_last_pieces_of_the_classic_view_are_in_the_new_one(hub, admin, agen
     p = c.get("/app/data/progress", params={"room": "shop"}).json()
     assert p["percent"] == 0 and p["repo"] == "mahi80/shop" and p["webhook_at"] is None and p["deploys"] == []
     assert p["sandbox"]["runs"] == 0 and sum(p["by"].values()) == 3
+    assert p["week"] == 0 and p["cycle"] == {"median": None, "p90": None} and p["tokens"]["total"] == 0
+    be.record_run(first["id"], "work", 900, 100, 5, 0)
+    be.record_run(first["id"], "fix", 400, 100, 5, 0)
+    spent = c.get("/app/data/progress", params={"room": "shop"}).json()["tokens"]
+    assert spent["total"] == 1500 and spent["waste"] == 33
+    assert [(a["name"], a["tokens"], a["waste"]) for a in spent["agents"]] == [("shop-backend", 1500, 33)]
+    kinds = c.get("/app/data/options", params={"room": "shop"}).json()
+    assert "skill" in kinds["add_kinds"] and "skill" not in kinds["kinds"]     # a skill is added, not what to build
     assert c.get("/app/data/progress", params={"room": "general"}).status_code == 404
     twin = c.get("/app/data/twin", params={"room": "shop"}).json()
     assert twin["can"] is True and (twin["ready"] is False or twin["jira"]["connected"] is False)
@@ -468,7 +482,7 @@ def test_the_last_pieces_of_the_classic_view_are_in_the_new_one(hub, admin, agen
 
 
 def test_who_is_who_for_the_page(hub, admin, agent):
-    """Every name with what it is, so the page can give each the same face everywhere: a person, the architect,
+    """Every name with what it is, so the page can give each the same face everywhere: a person, the FDE,
     an orchestrator, a reviewer, a builder with its role, and the hub itself."""
     admin.create_workspace("shop", "mahi80/shop")
     agent("shop-architect", "claude-code", ["plan", "code"], workspaces=["shop"])
@@ -480,8 +494,8 @@ def test_who_is_who_for_the_page(hub, admin, agent):
     got = c.get("/app/data/actors").json()
     who = {k: (v["type"], v["word"]) for k, v in got["actors"].items()}
     assert who["agentcollab"] == ("hub", "Hub") and who[got["me"]] == ("person", "Admin")
-    assert who["shop-architect"] == ("architect", "Architect") and who["shop-reviewer"] == ("reviewer", "Reviewer")
-    assert who["shop-lead"][0] in ("orchestrator", "architect")       # an orchestrator that also plans is the architect
+    assert who["shop-architect"] == ("architect", "Forward deployed engineer") and who["shop-reviewer"] == ("reviewer", "Reviewer")  # noqa: E501
+    assert who["shop-lead"][0] in ("orchestrator", "architect")       # an orchestrator that also plans is the FDE
     assert who["shop-backend"] == ("builder", "Backend") and who["shop-ml"] == ("builder", "ML")
     built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
     assert "Who is who" in built and "/app/data/actors" in built and "Drag me anywhere" in built

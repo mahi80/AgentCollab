@@ -55,7 +55,7 @@ export default function NewProject({ onClose, onOpen }: { onClose: () => void; o
         say("Asking for the design and a plan…");
         try {
           await api.start(got.room, text.trim(), ids, staged);
-          end(true, staged ? "Started in stages: discovery first. Each stage ends at a gate you approve." : "The architect was asked for the design and a plan. Nothing starts until you approve them.");
+          end(true, staged ? "Started in stages: discovery first. Each stage ends at a gate you approve." : "The forward deployed engineer was asked for the design and a plan. Nothing starts until you approve them.");
         }
         catch (err) { end(false, `The plan was not asked for: ${(err as Error).message}`); }
       }
@@ -100,7 +100,7 @@ export default function NewProject({ onClose, onOpen }: { onClose: () => void; o
             <label className="pick"><input type="radio" name="who" checked={who === "hub"} onChange={() => setWho("hub")} disabled={busy} />
               <span>The hub runs the agents it needs, up to{" "}
                 <input type="number" min={1} max={16} value={most} onChange={(e) => setMost(Math.max(1, Math.min(16, Number(e.target.value) || 1)))} disabled={busy || who !== "hub"} aria-label="Agents at once" />{" "}
-                at once <small>It starts with an architect, on any laptop that accepts work and has a clone of the repository.</small></span></label>
+                at once <small>It starts with a forward deployed engineer, on any laptop that accepts work and has a clone of the repository.</small></span></label>
             <label className="pick"><input type="radio" name="who" checked={who === "team"} onChange={() => setWho("team")} disabled={busy || !opt || !opt.laptops.length || !opt.teams.length} />
               <span>A ready-made team{" "}
                 {opt && opt.laptops.length > 0 ? (<>
@@ -113,7 +113,7 @@ export default function NewProject({ onClose, onOpen }: { onClose: () => void; o
               <span>Decide later</span></label>
           </fieldset>
           <label className="pick"><input type="checkbox" checked={staged} onChange={(e) => setStaged(e.target.checked)} disabled={busy} />
-            <span>Run it in stages, with a gate you approve between each <small>Discovery, design, build, verify, release: each stage has its own tasks and what it must hand over. Without this, the architect writes one design and plan and the work starts when you approve them.</small></span></label>
+            <span>Run it in stages, with a gate you approve between each <small>Discovery, design, build, verify, release: each stage has its own tasks and what it must hand over. Without this, the forward deployed engineer writes one design and plan and the work starts when you approve them.</small></span></label>
           <label className="pick"><input type="checkbox" checked={ci} onChange={(e) => setCi(e.target.checked)} disabled={busy} /><span>A merge waits for CI to pass</span></label>
           {lines.length > 0 && <ul className="steps-done" role="status">{lines.map((l, i) => <li key={i} className={l.state}>{l.text}</li>)}</ul>}
           {note && <p className="trouble" role="alert">{note}</p>}

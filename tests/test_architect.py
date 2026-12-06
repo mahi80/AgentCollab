@@ -41,10 +41,10 @@ def test_sdlc_stage_gates_with_one_human(hub, admin, agent):
     assert st["stage"] == "discovery" and st["deliverables"] == {"Requirements & NFRs": "missing"}
     task = st["tasks"][0]
     with pytest.raises(HubError, match="needs capabilities"):
-        be.claim(task_id=task["id"])                      # only the architect role takes it
+        be.claim(task_id=task["id"])                      # only the forward deployed engineer role takes it
 
     w = Worker(client=arch, command=doc_writer(NFR_DOC), workspace="shop", poll_wait=0, log=lambda *_: None)
-    w.step(wait=0)                                        # architect drafts the NFR sheet
+    w.step(wait=0)                                        # forward deployed engineer drafts the NFR sheet
     st = admin.stage("shop")
     assert st["deliverables"]["Requirements & NFRs"] == "proposed"
     with pytest.raises(HubError, match="gate closed"):
@@ -60,7 +60,7 @@ def test_sdlc_stage_gates_with_one_human(hub, admin, agent):
     assert reqs["Threat model"]["requires"] == ["role:secops"]
     assert reqs["Cloud service map, sizing & cost"]["requires"] == ["role:cloud"]
     brief = admin.brief(task_id=reqs["High-level design"]["id"])
-    assert "Delivery stage: Architecture" in brief and "lead solution architect" in brief
+    assert "Delivery stage: Architecture" in brief and "the project's forward deployed engineer" in brief
 
     tr = admin.trace("shop")
     assert [r["id"] for r in tr["requirements"]] == ["R1", "R2", "NFR-1"] and tr["gaps"] == ["R1", "R2", "NFR-1"]

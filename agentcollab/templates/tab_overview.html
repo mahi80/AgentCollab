@@ -33,7 +33,7 @@
   <span class="seg" role="group" aria-label="Who answers routine requests">{% for by, word in [('architect', 'the architect'), ('people', 'people')] %}<button
     hx-post="/ui/project/{{ ws|urlencode }}/routine?by={{ by }}&amp;room={{ room|urlencode }}" hx-target="#panel" hx-swap="outerHTML"
     aria-pressed="{{ 'true' if routine_by == by else 'false' }}" class="{{ 'on' if routine_by == by else '' }}">{{ word }}</button>{% endfor %}</span>
-  <span class="sub">{% if routine_by == 'architect' %}What the architect asks itself, a reviewer of the project answers. A token budget or a size the architect decides once per task. You are called only when no agent answers within 5 minutes.{% else %}Every request that is not safe comes to people.{% endif %}</span></p>
+  <span class="sub">{% if routine_by == 'architect' %}What the forward deployed engineer asks itself, a reviewer of the project answers. A token budget or a size the forward deployed engineer decides once per task. You are called only when no agent answers within 5 minutes.{% else %}Every request that is not safe comes to people.{% endif %}</span></p>
   <p><b>Programs the rules cannot read</b> (a script, <code>python -c</code>, a tool they do not know), started in
   the agent's own task folder with nothing on the line that reaches outside it:
   <span class="seg" role="group" aria-label="Programs the rules cannot read">{% for by, word in [('ask', 'ask as routine'), ('agents', 'run without asking')] %}<button
@@ -41,10 +41,10 @@
     aria-pressed="{{ 'true' if run_by == by else 'false' }}" class="{{ 'on' if run_by == by else '' }}">{{ word }}</button>{% endfor %}</span>
   <span class="sub">{% if run_by == 'agents' %}Nobody sees these before they run. A program can do whatever the laptop's account can: this is safe to leave on where agents run in a sandbox or a container.{% else %}Cloud, cluster, database and deploy tools are asked about either way.{% endif %}</span></p>
   {% set safe = decided.hub + decided.laptop %}
-  <p class="sub">Lately {{ safe }} safe request{{ ' was' if safe == 1 else 's were' }} allowed without asking you{% if decided.laptop %} ({{ decided.laptop }} of them on the agent's laptop){% endif %}{% if decided.architect %}, and the architect answered {{ decided.architect }}{% endif %}.</p>
+  <p class="sub">Lately {{ safe }} safe request{{ ' was' if safe == 1 else 's were' }} allowed without asking you{% if decided.laptop %} ({{ decided.laptop }} of them on the agent's laptop){% endif %}{% if decided.architect %}, and the forward deployed engineer answered {{ decided.architect }}{% endif %}.</p>
 </article>
 <article class="card ov-perm"><header><b>🔀 Pull requests</b></header>
-  <p>Another agent reviews every pull request (the architect, if the project has no reviewer), and CI checks it.
+  <p>Another agent reviews every pull request (the forward deployed engineer, if the project has no reviewer), and CI checks it.
   A protected path or a policy finding always pauses it for a person. Once reviewed and green, it is merged by
   <span class="seg" role="group" aria-label="Who merges reviewed pull requests">{% for by, word in [('agents', 'the agents'), ('people', 'a person')] %}<button
     hx-post="/ui/project/{{ ws|urlencode }}/merging?by={{ by }}&amp;room={{ room|urlencode }}" hx-target="#panel" hx-swap="outerHTML"
