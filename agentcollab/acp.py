@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import shutil
 import subprocess  # nosec B404 - the operator's own agent command, as an argument list
 import sys
 import threading
@@ -48,8 +49,11 @@ class Acp:
         """One task or reply: start the agent, open a session in `cwd`, send the prompt, relay what it asks.
         Returns (exit code, the agent's answer, None: ACP reports no token counts)."""
         cwd = os.path.abspath(cwd or os.getcwd())
+        # found on PATH as the shell would: on Windows an agent installed by npm or a script is `name.cmd`, which
+        # starting it by its bare name misses. The prompt goes over stdin, never as a batch file's argument.
+        command = [shutil.which(self.command[0]) or self.command[0], *self.command[1:]]
         try:
-            proc = subprocess.Popen(self.command, cwd=cwd, env=env, stdin=subprocess.PIPE,  # noqa: S603 # nosec B603
+            proc = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.PIPE,  # noqa: S603 # nosec B603
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8",
                                     errors="replace", bufsize=1, creationflags=NO_WINDOW)
         except OSError as e:
