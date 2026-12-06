@@ -118,7 +118,9 @@ def test_approving_adds_changes_and_drops_and_tells_whoever_is_working(admin, ag
 
     now = {t["id"]: t for t in admin.tasks()}
     assert now[t1["id"]]["detail"] == "CSV and PDF" and now[t1["id"]]["paths"] == ["src/export/**"]
-    assert now[t1["id"]]["status"] == "claimed"                         # its agent goes on, told to read it again
+    # its agent's run is stopped and the task is its own again, to be taken up with what changed
+    assert now[t1["id"]]["status"] == "open" and now[t1["id"]]["claimed_by"] is None
+    assert now[t1["id"]]["assignee"] not in ("any", None)
     assert now[t2["id"]]["status"] == "dropped" and "the minimum moves to the cart" in now[t2["id"]]["result"]
     c1 = next(t for t in now.values() if t["title"] == "Cart minimum")
     c2 = next(t for t in now.values() if t["title"] == "Cart minimum tests")

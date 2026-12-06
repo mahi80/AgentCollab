@@ -557,6 +557,44 @@ def test_a_change_to_the_design_asks_what_it_means_for_the_work(admin, hub):
     assert "The design this plan builds" in review          # the plan that was approved still shows what it built
 
 
+def test_a_changed_design_holds_the_work_under_way_until_it_is_decided(admin, agent, hub):
+    """A person changes the tech stack while a backend agent is writing: that work is held at once (its worker
+    stops the CLI at its next sign of life), nothing else is, and when the change request is decided the task
+    goes back to the agent that had it. A document that is not design holds nothing."""
+    arch = _shop(admin, hub)
+    _planned(admin, arch, architecture=ARCH, stack=STACK, detail=LLD)
+    admin.decide(_pending(admin)["id"], True)
+    coder = agent("qwen", "qwen-code", ["code"], workspaces=["shop"])
+    api = next(t for t in admin.tasks("shop") if t["title"] == "Orders API")
+    coder.claim(task_id=api["id"])
+    page = next(t for t in admin.tasks("shop") if t["title"] == "Order page")
+
+    brd = admin.add_artifact("Shop BRD", "brd", workspace="shop", text="# Shop\n\nOrders.\n")
+    admin.propose_version(brd["id"], text="# Shop\n\nOrders and refunds.\n", summary="refunds")
+    assert admin.task(api["id"])["status"] == "claimed"                 # what was asked changed: nothing is held
+    assert [t["title"][-6:] for t in admin.tasks("shop") if t["kind"] == "change"] == ["BRD v1", "BRD v2"]
+
+    admin.propose_version(_docs(admin)["Tech stack"]["id"], text=STACK.replace("PostgreSQL", "MySQL"))
+    change = next(t for t in admin.tasks("shop") if t["title"] == "Change request: Tech stack v2")
+    assert admin.task(api["id"])["status"] == "blocked" and admin.task(page["id"])["status"] == "open"
+    assert change["plan"]["held"] == [[api["id"], "qwen"]]
+    said = [m["text"] for m in admin.messages("shop") if "Work under way is held" in m["text"]]
+    assert said and said[-1].endswith(f"#{api['id']}.")
+    coder.heartbeat(api["id"])                                           # its worker's sign of life says so
+    assert coder.heartbeat(api["id"])["status"] == "blocked"
+
+    arch.claim(task_id=change["id"])
+    arch.submit_change(change["id"], "MySQL changes the migrations of the Orders API",
+                       [{"op": "change", "task": api["id"], "detail": "Orders in MySQL 8"}])
+    assert admin.task(api["id"])["status"] == "blocked"                 # proposed, not decided: still held
+    admin.decide(_pending(admin, "change")["id"], True)
+    back = admin.task(api["id"])
+    assert (back["status"], back["claimed_by"], back["assignee"], back["detail"]) == ("open", None, "qwen",
+                                                                                      "Orders in MySQL 8")
+    assert any("Work goes on with the design as it now is" in m["text"] for m in admin.messages("shop"))
+    assert coder.claim()["id"] == api["id"]
+
+
 def test_a_design_may_bring_four_more_documents_and_none_of_them_is_missed(hub, admin, agent):
     """Delivery plan, cloud and deployment, security design, API contracts: kept as documents of their own when
     the forward deployed engineer writes them, approved with the rest, and never called missing when it does not."""

@@ -3357,6 +3357,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         t = await task_changed(store.update_task(t["id"], plan=json.dumps({"doc": {
             "artifact": art["id"], "name": art["name"], "kind": art["kind"], "from": version - 1, "to": version}})))
         await log(by, "change.opened", f"task:{t['id']}", {"artifact": art["id"], "version": version})
+        held = await hold_for(t, art) if art["id"] in {d["id"] for d in design_of(ws_name).values()} else []
         lead = tech_leads(ws_name)
         await say(room, f"✏️ “{art['name']}” v{version} is current: #{t['id']} asks the forward deployed "
             "engineer what it changes in "
@@ -3364,8 +3365,42 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                         + (f" {' '.join('@' + n for n in lead)}: read the new version too (get_artifact "
                            f"{art['id']}) and tell the forward deployed engineer here what it does to the work "
                                "in progress and "
-                           "in review." if lead else ""), sender=HUB)
-        return t
+                           "in review." if lead else "")
+                        + (" Work under way is held until then, so nothing more is built on the old design: "
+                           + " ".join(f"#{i}" for i, _ in held) + "." if held else ""), sender=HUB)
+        return store.require_task(t["id"])
+
+    async def hold_for(ct: dict, art: dict) -> list[list]:
+        """The design changed under work that is being written: that work stops where it is until a person has
+        decided what the change means for it. A worker sees the hold at its next sign of life and stops its CLI."""
+        held = []
+        for w in store.list_tasks(room=ct["room"]):
+            if w["workspace"] == ct["workspace"] and w["kind"] in ("work", "fix") and w["status"] == "claimed":
+                store.note(w["id"], f"⏸️ held: “{art['name']}” changed; change request #{ct['id']} decides what "
+                                    "that means for this task")
+                await task_changed(store.update_task(w["id"], status="blocked", lease_expires=None))
+                held.append([w["id"], w["claimed_by"]])
+        if held:
+            store.update_task(ct["id"], plan=json.dumps({**(ct["plan"] or {}), "held": held}))
+        return held
+
+    async def release_held(ct: dict) -> list[int]:
+        """The change request is decided: what it held goes back to the agent that had it, to be read again with
+        the documents as they now are. What the change dropped stays dropped."""
+        back = []
+        for tid, who in (store.require_task(ct["id"])["plan"] or {}).get("held") or []:
+            w = store.get_task(tid)
+            if w and w["status"] == "blocked":
+                store.note(tid, f"▶️ released: change request #{ct['id']} is decided. Read the task and the design "
+                                "again before going on")
+                await task_changed(store.update_task(tid, status="open", claimed_by=None, claimed_instance=None,
+                                                     lease_expires=None, assignee=who or "any", attempts=0))
+                back.append(tid)
+        if back:
+            await say(ct["room"], "▶️ Work goes on with the design as it now is: "
+                      + " ".join(f"#{i}" for i in back) + ". Each agent reads its task and the documents again.",
+                      sender=HUB)
+        return back
 
     def tech_leads(ws_name: str | None) -> list[str]:
         """The project's tech leads, who read what changes beside the forward deployed engineer."""
@@ -3402,6 +3437,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                                                      lease_expires=None))
             await say(t["room"], f"✏️ #{tid}: “{plan['doc']['name'] if plan.get('doc') else t['title']}” changes "
                                  f"nothing in the planned work. {body.summary}".strip(), sender=me["name"])
+            await release_held(t)
             return t
         changes, notes = store.validate_change(body.changes, t["workspace"])
         known = {x["name"] for x in skills_of(t["workspace"])}
@@ -3457,7 +3493,13 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 fields.update({k: json.dumps(c[k]) for k in ("paths", "skills") if k in c})
                 t = store.update_task(t["id"], **fields)
                 store.note(t["id"], f"✏️ changed by {where}{why}")
-                if t["status"] in IN_PROGRESS and t["claimed_by"]:
+                if t["status"] == "claimed" and t["claimed_by"]:    # its agent stops and takes it up again, changed
+                    who = t["claimed_by"]
+                    t = store.update_task(t["id"], status="open", claimed_by=None, claimed_instance=None,
+                                          lease_expires=None, assignee=who)
+                    await say(ct["room"], f"@{who} #{t['id']} changed{why}. Your run on it is stopped; take it up "
+                                          "again and read the task before you go on.", sender=by)
+                elif t["status"] in IN_PROGRESS and t["claimed_by"]:
                     await say(ct["room"], f"@{t['claimed_by']} #{t['id']} changed{why}. Read the task again before "
                                           "you go on.", sender=by)
             else:
@@ -3476,6 +3518,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await task_changed(ct)
         await say(ct["room"], f"✅ Change request #{ct['id']} approved: {words}. "
                   + " ".join(f"#{k['id']}" for k in done["add"] + done["follow_up"]) + " @here", sender=by)
+        await release_held(ct)
         return ct
 
     async def apply_plan(t: dict, tasks: list[dict], by: str) -> list[dict]:

@@ -86,6 +86,7 @@ LOG = logging.getLogger(__name__)
 
 # SonarQube-style maintainability and security rules given to coding agents and reviewers.
 PAUSED = 75   # internal result code: the hub took the task away while we worked (orchestrator pause)
+TAKEN_BACK = {"blocked": "held or paused", "dropped": "dropped", "open": "open again, to be read anew"}
 
 QUALITY_RULES = """
 Code quality rules (SonarQube / Pylint style):
@@ -415,16 +416,26 @@ class Worker:
         if size > PROMPT_LIMIT and not on_stdin:    # the system would refuse to start the program: say so instead
             return TOO_LONG, (f"the prompt is {size:,} bytes, more than a program can be started with on this "
                               f"machine ({PROMPT_LIMIT:,})")
-        stop = threading.Event()
+        stop, halt, why = threading.Event(), threading.Event(), [""]
         if task_id is not None:
             def beat() -> None:
                 while not stop.wait(self.heartbeat_every):
                     try:
                         live = gitutil.working_diff(cwd) if cwd else None
                         try:
-                            self.client.heartbeat(task_id, diff=live)
+                            seen = self.client.heartbeat(task_id, diff=live)
                         except HubBlocked:      # the host will not carry the diff: the sign of life still goes
-                            self.client.heartbeat(task_id)
+                            seen = self.client.heartbeat(task_id)
+                        # held, paused or dropped while its agent writes: the CLI stops now, not at its end,
+                        # so nothing more is built on what a person is changing
+                        if purpose in ("work", "fix") and isinstance(seen, dict) and seen.get("status") in TAKEN_BACK:
+                            why[0] = f"task #{task_id} is {TAKEN_BACK[seen['status']]}"
+                            halt.set()
+                    except HubError as e:
+                        if purpose in ("work", "fix") and str(e).startswith("409") and "is held by" in str(e):
+                            why[0] = f"task #{task_id} was taken back by the hub"
+                            halt.set()
+                        LOG.debug("heartbeat for task %s failed: %r", task_id, e)
                     except Exception as e:  # hub blip: try again next tick
                         LOG.debug("heartbeat for task %s failed: %r", task_id, e)
             threading.Thread(target=beat, daemon=True).start()
@@ -439,7 +450,9 @@ class Worker:
                 code, raw, usage = self.adapter.run(prompt, cwd or self.cwd, env, self.timeout,
                                                     run_id=f"ac-t{task_id}-{int(time.time())}" if task_id else "")
             else:
-                code, raw = self._run_cli(prompt, cwd, edits, on_stdin)
+                code, raw = self._run_cli(prompt, cwd, edits, on_stdin, halt if task_id is not None else None)
+            if code == PAUSED:
+                return code, f"stopped: {why[0] or 'the hub took the task back'}"
             out = result_text(raw)
             return code, out
         finally:
@@ -470,7 +483,7 @@ class Worker:
                 "AGENTCOLLAB_OWN": "1" if edits else "0", **self._task_env.get(cwd or "", {})}
 
     def _run_cli(self, prompt: str, cwd: str | None = None, edits: bool = False,
-                 on_stdin: bool = False) -> tuple[int, str]:
+                 on_stdin: bool = False, halt: threading.Event | None = None) -> tuple[int, str]:
         """`on_stdin`: the prompt is too long for a command line, and this CLI reads it from standard input
         when it gets none as an argument."""
         if on_stdin:
@@ -492,7 +505,9 @@ class Worker:
             # must not wait for typing nobody does
             feed = {"stdin": subprocess.PIPE, "input": prompt} if on_stdin else {"stdin": subprocess.DEVNULL}
             p = winproc.run(argv, cwd=cwd or self.cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            encoding="utf-8", errors="replace", timeout=self.timeout, **feed)
+                            encoding="utf-8", errors="replace", timeout=self.timeout, stop=halt, **feed)
+        except winproc.Stopped:
+            return PAUSED, ""
         except FileNotFoundError:
             return 127, f"command not found: {argv[0]}"
         except OSError as e:   # there, but not something this machine starts: no permission, not a program
@@ -623,7 +638,9 @@ class Worker:
                   + self.history(t) +
                   "\nDo the task in the current working directory, then summarise what you did and any follow-ups.")
         code, out = self.run_cli(prompt, task_id=t["id"], purpose=t["kind"], edits=True)
-        if code == 0:
+        if code == PAUSED:      # held, paused or dropped while it ran: the task's state is the hub's now
+            self.log(f"[{self.name}] task #{t['id']}: {out}")
+        elif code == 0:
             self.report(t["id"], out[:20000], "done")
         else:  # hand it back for a retry (hub blocks it after max attempts)
             self.report(t["id"], f"exit {code}: {out[-3000:]}", "open")

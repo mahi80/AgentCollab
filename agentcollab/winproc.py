@@ -52,8 +52,17 @@ def kill_all() -> None:
         kill_tree(p)
 
 
-def run(argv: list[str], *, timeout: float | None = None, **kw) -> subprocess.CompletedProcess:
-    """subprocess.run for agent CLIs: hidden on Windows, and stopped with its whole tree at the time limit."""
+class Stopped(subprocess.SubprocessError):
+    """The run was stopped from outside before it ended (the hub took its task back): what it had printed."""
+
+    def __init__(self, output: str | None, stderr: str | None):
+        super().__init__("stopped")
+        self.output, self.stderr = output, stderr
+
+
+def run(argv: list[str], *, timeout: float | None = None, stop=None, **kw) -> subprocess.CompletedProcess:
+    """subprocess.run for agent CLIs: hidden on Windows, and stopped with its whole tree at the time limit, or
+    as soon as `stop` (a threading.Event) is set."""
     stdin_text = kw.pop("input", None)
     group = {"creationflags": NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
     with subprocess.Popen(argv, **group, **kw) as p:  # noqa: S603 # nosec B603
@@ -61,7 +70,22 @@ def run(argv: list[str], *, timeout: float | None = None, **kw) -> subprocess.Co
         try:
             if stdin_text is not None and hasattr(p.stdin, "reconfigure"):
                 p.stdin.reconfigure(newline="\n")      # as it is: Windows would end each line of it with \r\n
-            out, err = p.communicate(stdin_text, timeout=timeout)
+            if stop is None:
+                out, err = p.communicate(stdin_text, timeout=timeout)
+            else:                                   # in short waits, to see the stop between them
+                end = None if timeout is None else time.monotonic() + timeout
+                while True:
+                    try:
+                        out, err = p.communicate(stdin_text, timeout=2.0)
+                        break
+                    except subprocess.TimeoutExpired:
+                        stdin_text = None           # it was handed over in the first wait
+                        if stop.is_set():
+                            kill_tree(p)
+                            out, err = p.communicate()
+                            raise Stopped(out, err) from None
+                        if end is not None and time.monotonic() >= end:
+                            raise
         except subprocess.TimeoutExpired:
             kill_tree(p)
             out, err = p.communicate()

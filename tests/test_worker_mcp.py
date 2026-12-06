@@ -211,3 +211,31 @@ def test_mcp_tools_end_to_end(admin, agent):
 
     asyncio.run(run())
     assert any(m["text"] == "@mahi hi from MCP" for m in admin.inbox())
+
+
+def test_a_task_paused_while_its_cli_runs_stops_the_cli(admin, agent, tmp_path):
+    """The worker used to let its CLI run to the end whatever happened to the task. A task that is paused (or held
+    for a changed design, or dropped) while the CLI writes now stops the CLI at the worker's next sign of life,
+    and the worker reports nothing over the hub's decision."""
+    import threading
+    import time
+    started = tmp_path / "started.txt"
+    slow = [sys.executable, "-c", "import sys, time; open(sys.argv[2], 'w').write('x'); time.sleep(60)",
+            "{prompt}", str(started)]
+    qwen = agent("qwen", "qwen-code")
+    w = Worker(client=qwen, command=slow, rooms=["general"], poll_wait=0, log=lambda *_: None)
+    w.heartbeat_every = 0.3
+    t = admin.create_task("general", "Long work", assignee="qwen")
+
+    def pause():
+        for _ in range(200):
+            if started.exists():
+                break
+            time.sleep(0.05)
+        admin.pause(t["id"], "the tech stack is changing")
+    threading.Thread(target=pause, daemon=True).start()
+    t0 = time.monotonic()
+    w.step(wait=0)
+    assert time.monotonic() - t0 < 30 and started.exists()
+    after = admin.task(t["id"])
+    assert after["status"] == "blocked" and after["claimed_by"] == "qwen"      # as the person left it
