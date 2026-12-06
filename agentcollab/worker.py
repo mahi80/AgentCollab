@@ -69,7 +69,8 @@ def _text(x: str | bytes) -> str:
 
 
 def fallback_name(command: list[str] | None) -> str:
-    return (command or ["none"])[0].rsplit("/", 1)[-1]
+    name = re.split(r"[\\/]", (command or ["none"])[0])[-1]
+    return name[:-4] if name.lower().endswith(".exe") else name
 
 
 def fallback_env(env=None) -> dict:
