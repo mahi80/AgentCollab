@@ -97,7 +97,7 @@ export default function Diagram({ code, room }: { code: string; room: string }) 
       {!got && <div className="drawing" role="status">Drawing the diagram…</div>}
       {got?.error && (<>
         <figcaption className="failed">This diagram could not be drawn ({got.error}). Its text is below.{" "}
-          <a href={`/?room=${encodeURIComponent(room)}&tab=docs`}>Open in the classic view</a></figcaption>
+          <a href={`/?view=classic&room=${encodeURIComponent(room)}&tab=docs`}>Open in the classic view</a></figcaption>
         <pre tabIndex={0}><code>{code}</code></pre>
       </>)}
     </figure>

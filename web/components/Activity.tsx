@@ -3,11 +3,12 @@
 import { useCallback, useEffect, useState } from "react";
 import * as api from "@/lib/api";
 import { Who } from "@/lib/actors";
-import { ago, type Activity as Data, type Progress } from "@/lib/api";
+import { ago, type Activity as Data, type Changing, type Progress } from "@/lib/api";
+import Changes from "@/components/Changes";
 
-type Part = "progress" | "asked" | "laptops" | "record" | "locks";
+type Part = "progress" | "changes" | "asked" | "laptops" | "record" | "locks";
 const PARTS: { key: Part; word: string }[] = [
-  { key: "progress", word: "Progress" },  { key: "asked", word: "Requests" }, { key: "laptops", word: "Laptops" }, { key: "locks", word: "Locks" }, { key: "record", word: "Record" },
+  { key: "progress", word: "Progress" }, { key: "changes", word: "Changes" },  { key: "asked", word: "Requests" }, { key: "laptops", word: "Laptops" }, { key: "locks", word: "Locks" }, { key: "record", word: "Record" },
 ];
 const STATUS: Record<string, string> = { pending: "waiting", approved: "approved", rejected: "rejected", expired: "withdrawn", answered: "answered" };
 
@@ -19,11 +20,14 @@ export default function Activity({ room, tick }: { room: string; tick: number })
   const [said, setSaid] = useState("");
   const [busy, setBusy] = useState(false);
   const [only, setOnly] = useState(false);
-  const [prog, setProg] = useState<Progress | null>(null);          // requests: only those still waiting
+  const [prog, setProg] = useState<Progress | null>(null);
+  const [chg, setChg] = useState<Changing | null>(null);
+  const [diff, setDiff] = useState<{ title: string; load: () => Promise<api.Change> } | null>(null);
+  useEffect(() => { if (part === "changes") api.changes(room).then(setChg).catch(() => setChg(null)); }, [part, room, tick]);          // requests: only those still waiting
 
   const load = useCallback(() => api.activity(room).then((x) => { setD(x); setNote(""); }).catch((e) => setNote(e.message)), [room]);
   useEffect(() => { void load(); }, [load, tick]);
-  useEffect(() => { if (part === "progress") api.progress(room).then(setProg).catch(() => setProg(null)); }, [part, room, tick]);
+  useEffect(() => { if (part === "progress") api.progress(room).then(setProg).catch(() => setPart((p) => (p === "progress" ? "asked" : p))); }, [part, room, tick]);
 
   async function doing(what: () => Promise<unknown>, done: string) {
     setBusy(true); setSaid("");
@@ -67,6 +71,35 @@ export default function Activity({ room, tick }: { room: string; tick: number })
               ))}</ul>
             </section>
           </>)}
+        </>)}
+
+        {part === "changes" && (<>
+          <section className="block">
+            <h2>Being changed now</h2>
+            <p className="quiet">Tasks with a branch, a pull request or work under way. Open one to read its change.</p>
+            {!chg && <p className="quiet">Looking…</p>}
+            {chg && chg.tasks.length === 0 && <p className="quiet">Nothing is being changed right now.</p>}
+            <ul className="rows">{(chg?.tasks || []).map((t) => (
+              <li key={t.id}>
+                <span className={`state ${t.status === "claimed" ? "working" : t.status === "failed" || t.status === "blocked" ? "failing" : ""}`}>{t.status === "claimed" ? "working" : t.status.replace(/_/g, " ")}</span>
+                <span className="grow"><b>#{t.id} {t.title}</b>
+                  <span className="because">{t.who ? <Who name={t.who} /> : "nobody"}{t.branch ? `, ${t.branch}` : ""}{t.pr ? `, PR #${t.pr}` : ""}{t.ci ? `, CI ${t.ci}` : ""}{t.review ? `, review ${t.review.replace(/_/g, " ")}` : ""}, {ago(t.at)}</span></span>
+                <button onClick={() => setDiff({ title: `#${t.id} ${t.title}: its changes`, load: () => api.taskDiff(t.id) })}>Read</button>
+              </li>
+            ))}</ul>
+          </section>
+          <section className="block">
+            <h2>Documents waiting to be approved</h2>
+            {chg && chg.docs.length === 0 && <p className="quiet">None.</p>}
+            <ul className="rows">{(chg?.docs || []).map((x) => (
+              <li key={`${x.id}-${x.version}`}>
+                <span className="grow"><b>{x.name}</b> <span className="quiet">version {x.version}</span>
+                  <span className="because">by <Who name={x.by} />, {ago(x.at)}{x.summary ? `: ${x.summary}` : ""}</span></span>
+                <button onClick={() => setDiff({ title: `${x.name}: what version ${x.version} changes`, load: () => api.docDiff(x.id, x.version) })}>Read</button>
+              </li>
+            ))}</ul>
+          </section>
+          {diff && <Changes title={diff.title} load={diff.load} onClose={() => setDiff(null)} />}
         </>)}
 
         {part === "asked" && (<>

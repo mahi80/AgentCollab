@@ -45,6 +45,7 @@ export type Home = {
   me: { name: string; role: string }; version: string;
   projects: { room: string; repo: string; stage: string; count: Partial<Record<State, number>>; total: number;
     needs: number }[];
+  rooms: { room: string; topic: string }[];
   needs: Ask[];
 };
 
@@ -241,3 +242,10 @@ export const askBoard = (room: string, text: string) =>
   ask<{ mood: string; reply: string }>(`/ui/q/ask?room=${encodeURIComponent(room)}&text=${encodeURIComponent(text)}`);
 
 export const actors = () => ask<{ me: string; actors: Record<string, { type: "person" | "architect" | "orchestrator" | "reviewer" | "builder" | "hub" | "unknown"; word: string }> }>("/app/data/actors");
+
+/* ---- rooms that are not projects, what is being changed now, signing out ---- */
+export const newRoom = (name: string, topic: string) => change("/app/data/room", { name, topic }) as Promise<{ room: string }>;
+export type Changing = { tasks: { id: number; title: string; kind: string; status: string; who: string; branch: string; pr: number | null; ci: string; review: string; live: boolean; at: number }[];
+  docs: { id: number; name: string; version: number; by: string; summary: string; at: number }[] };
+export const changes = (room: string) => ask<Changing>(`/app/data/changes?room=${encodeURIComponent(room)}`);
+export const signOut = () => change("/app/data/signout", {}) as Promise<{ ok: boolean }>;

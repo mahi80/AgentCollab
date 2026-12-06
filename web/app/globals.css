@@ -472,7 +472,7 @@ h1, h2, h3 { font-family: var(--display); margin: 0; letter-spacing: -0.01em; }
 
 /* the assistant, in the corner of every page */
 .assistant { position: fixed; right: 16px; bottom: 16px; z-index: 30; display: grid; justify-items: end; gap: 10px; }
-.project .assistant { bottom: 62px; }
+.project .assistant { bottom: 148px; }
 .assistant.placed { right: auto; bottom: auto; transform: translate(-50%, -50%); }
 .project .assistant.placed { bottom: auto; }
 .bubble { position: relative; display: flex; align-items: center; gap: 6px; background: var(--plate); color: var(--ink); border: 1.5px solid var(--ink); border-radius: 999px;
@@ -498,7 +498,7 @@ h1, h2, h3 { font-family: var(--display); margin: 0; letter-spacing: -0.01em; }
 .tries button:hover { border-color: var(--ink); }
 .talk form { display: flex; gap: 8px; } .talk form input { flex: 1; min-width: 0; font: inherit; padding: 9px 12px; border: 1px solid var(--rail); border-radius: 9px; }
 .talk .small { margin: 0; font-size: 12.5px; }
-@media (max-width: 520px) { .assistant { right: 12px; bottom: 12px; } .project .assistant { bottom: 58px; } .bubble .word { display: none; } .bubble { padding: 4px; } }
+@media (max-width: 520px) { .assistant { right: 12px; bottom: 12px; } .project .assistant { bottom: 148px; } .bubble .word { display: none; } .bubble { padding: 4px; } }
 
 /* who is who: the same face for a name everywhere */
 :root { --person: #13201c; --architect: #4b3fb5; --orchestrator: #0b7285; --reviewer: #a3306f; --builder: #2f6690; --hub: #5c6965; }
@@ -525,3 +525,14 @@ h1, h2, h3 { font-family: var(--display); margin: 0; letter-spacing: -0.01em; }
 .chat .line.from-builder { border-left-color: var(--builder); } .chat .line.from-hub { border-left: 4px dashed var(--hub); }
 .crew .whois b { font-weight: 700; } .cardfoot .whois .glyph { width: 16px; height: 16px; padding: 2px; border-radius: 5px; } .cardfoot .whois .glyph.person { border-radius: 50%; }
 @media (max-width: 520px) { .whoiswho li { grid-template-columns: 1fr; gap: 2px; } }
+
+/* the last of the classic view: rooms, addressing someone, finding a task */
+.otherrooms { margin-top: 28px; } .otherrooms h2 { font-size: 20px; } .otherrooms > .quiet { margin: 4px 0 10px; }
+.roomlist { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.roomlist button { background: var(--plate); border: 1px solid var(--edge); border-radius: 10px; padding: 8px 14px; text-align: left; } .roomlist button:hover { border-color: var(--ink); }
+.at { font-weight: 600; border-radius: 5px; padding: 0 3px; background: var(--ground); }
+.at.me, .at.here { background: var(--review-bg); } .at.architect { color: var(--architect); } .at.reviewer { color: var(--reviewer); } .at.builder { color: var(--builder); } .at.orchestrator { color: var(--orchestrator); }
+.write { position: relative; }
+.offer { position: absolute; left: 16px; bottom: calc(100% - 4px); display: grid; background: var(--plate); border: 1px solid var(--edge); border-radius: 10px; box-shadow: 0 8px 24px rgba(19, 32, 28, .18); overflow: hidden; z-index: 5; }
+.offer button { background: none; border: none; text-align: left; padding: 7px 14px; color: var(--ink); font-weight: 600; } .offer button:hover, .offer button:first-child { background: var(--ground); }
+.boardbar .find { flex: 1; max-width: 320px; min-width: 140px; font: inherit; padding: 8px 12px; border: 1px solid var(--rail); border-radius: 10px; background: var(--plate); }

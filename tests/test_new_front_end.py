@@ -479,3 +479,39 @@ def test_who_is_who_for_the_page(hub, admin, agent):
     assert who["shop-backend"] == ("builder", "Backend") and who["shop-ml"] == ("builder", "ML")
     built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
     assert "Who is who" in built and "/app/data/actors" in built and "Drag me anywhere" in built
+
+
+def test_rooms_changes_signing_out_and_the_view_that_opens(hub, admin, agent):
+    """A room that is not a project, what is being changed now, signing out, and the front door opening the view
+    a person last used."""
+    be, first, _ = _seeded(admin, agent)
+    c, app = signed_in(hub), {"X-AgentCollab": "app"}
+    assert c.post("/app/data/room", json={"name": "design-talk", "topic": "ideas"}).status_code == 403
+    assert c.post("/app/data/room", json={"name": "two words"}, headers=app).status_code == 422
+    assert c.post("/app/data/room", json={"name": "design-talk", "topic": "ideas"}, headers=app).json() == {
+        "room": "design-talk"}
+    home = c.get("/app/data/home").json()
+    assert {"room": "design-talk", "topic": "ideas"} in home["rooms"]
+    assert "shop" not in [r["room"] for r in home["rooms"]] and "shop" in [p["room"] for p in home["projects"]]
+    assert c.get("/app/data/project", params={"room": "design-talk"}).json()["workspace"] is None
+
+    be.heartbeat(first["id"], diff="diff --git a/m.py b/m.py\n--- a/m.py\n+++ b/m.py\n@@ -0,0 +1 @@\n+x = 1\n")
+    chg = c.get("/app/data/changes", params={"room": "shop"}).json()
+    assert [(t["id"], t["who"], t["live"]) for t in chg["tasks"]] == [(first["id"], "shop-backend", True)]
+    assert chg["docs"] == [] and c.get("/app/data/changes", params={"room": "nowhere"}).status_code == 404
+
+    plain = c.get("/", follow_redirects=False)                 # nobody chose the new view yet: the classic one
+    assert plain.status_code == 200 and "<html" in plain.text
+    c.cookies.set("ac_view", "app")
+    assert c.get("/", follow_redirects=False).headers["location"] == "/app/"
+    assert c.get("/", params={"room": "shop"}, follow_redirects=False).status_code == 200     # asked for by name
+    back = c.get("/", params={"view": "classic", "room": "shop", "tab": "docs"}, follow_redirects=False)
+    assert back.status_code == 303 and back.headers["location"] == "/?room=shop&tab=docs"
+    assert "ac_view=classic" in back.headers["set-cookie"]
+
+    assert c.post("/app/data/signout", json={}).status_code == 403
+    assert c.post("/app/data/signout", json={}, headers=app).json() == {"ok": True}
+    assert c.get("/app/data/home").status_code == 401
+    built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
+    for words in ("Sign out", "New room", "Being changed now", "Find: words", "ac_view=app"):
+        assert words in built

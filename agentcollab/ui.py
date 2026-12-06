@@ -296,6 +296,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         return HTMLResponse(render("login.html", error=error, google=request.app.state.google.enabled),
                             status_code=status)
 
+    VIEW_COOKIE = "ac_view"          # "app" or "classic": which view the front door opens; not a secret
+
     def need(request: Request, mutate: bool = False) -> dict:
         me = user(request)
         if not me:
@@ -548,10 +550,21 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
 
     # ---------- pages ----------
     @app.get("/", include_in_schema=False)
-    async def index(request: Request, room: str = "", tab: str = ""):
+    async def index(request: Request, room: str = "", tab: str = "", view: str = ""):
         me = user(request)
         if not me:
             return login_page(request)
+        # The view a person last used opens when they come to the front door: the new one sets VIEW_COOKIE when it
+        # is opened, a link to the classic one (view=classic) sets it back. A room or a tab asked for by name is
+        # the classic view's own address and is served as it is.
+        if view == "classic":
+            resp = RedirectResponse("/" + (f"?room={quote(room, safe='')}" if room else "")
+                                    + (f"{'&' if room else '?'}tab={quote(tab, safe='')}" if tab else ""), 303)
+            resp.set_cookie(VIEW_COOKIE, "classic", samesite="lax", secure=secure(request), max_age=365 * 86400)
+            return resp
+        if not room and not tab and request.cookies.get(VIEW_COOKIE) == "app" \
+                and (static / "app" / "index.html").is_file():
+            return RedirectResponse("/app/", 303)
         room_obj = store.get_room(room) if room else None
         if not room_obj:                    # no room asked for, or one that is not there: the front page
             return HTMLResponse(render("app.html", **home_ctx(me)))
@@ -826,7 +839,11 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             out.append({"room": room["name"], "repo": ws.get("repo") or "", "stage": ws.get("stage") or "",
                         "count": flow["count"], "total": len(flow["nodes"]),
                         "needs": len(waiting(me, room["name"]))})
-        return {"me": {"name": me["name"], "role": me.get("role") or ""}, "projects": out,
+        projects = {p["room"] for p in out}
+        rooms = [{"room": r["name"], "topic": (r.get("topic") or "")[:200]}
+                 for r in (await api(request, "GET", "/api/rooms"))[1] or []
+                 if isinstance(r, dict) and r["name"] not in projects and not r.get("workspace")]
+        return {"me": {"name": me["name"], "role": me.get("role") or ""}, "projects": out, "rooms": rooms,
                 "needs": [brief_ask(a) for a in waiting(me) if a.get("can_decide")][:40],
                 "version": __version__}
 
@@ -1406,6 +1423,49 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                 kind, word = "builder", title(role) if role != "other" else "Agent"
             out[a["name"]] = {"type": kind, "word": word}
         return {"me": me["name"], "actors": out}
+
+    @app.post("/app/data/room", include_in_schema=False)
+    async def app_new_room(request: Request):
+        """A room that is not a project: a place to talk, and to give agents tasks that belong to no repository."""
+        app_need(request, mutate=True)
+        body = await request.json()
+        name = str(body.get("name") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.\-]+", name):
+            raise HTTPException(422, "a room's name is letters, digits, dots, dashes and underscores, with no spaces")
+        status, got = await api(request, "POST", "/api/rooms", json={"name": name,
+                                                                    "topic": str(body.get("topic") or "")[:300]})
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "the room was not made")
+        return {"room": name}
+
+    @app.get("/app/data/changes", include_in_schema=False)
+    async def app_changes(request: Request, room: str):
+        """What is being changed right now in a room: the tasks with a branch, a pull request or work under way,
+        and the documents with a version waiting to be approved."""
+        app_need(request)
+        store.require_room(room)
+        ws = room_ws(room)
+        status, got = await api(request, "GET", "/api/changes", params={"workspace": ws} if ws else {})
+        got = got if status < 400 and isinstance(got, dict) else {}
+        return {"tasks": [{"id": t["id"], "title": t["title"], "kind": t["kind"], "status": t["status"],
+                           "who": t.get("claimed_by") or "", "branch": t.get("branch") or "",
+                           "pr": t.get("pr_number"), "ci": t.get("ci_status") or "",
+                           "review": t.get("review_verdict") or "", "live": bool(t.get("has_live_diff")),
+                           "at": t.get("live_diff_at") or t["updated_at"]}
+                          for t in got.get("tasks") or [] if t["room"] == room],
+                "docs": [{"id": d["artifact"], "name": d["name"], "version": d["version"], "by": d["author"],
+                          "summary": (d.get("summary") or "")[:200], "at": d["created_at"]}
+                         for d in got.get("documents") or [] if not ws or d.get("workspace") == ws]}
+
+    @app.post("/app/data/signout", include_in_schema=False)
+    async def app_sign_out(request: Request):
+        """End this browser's sign-in. A Google sign-in ends here; a person's own token stays valid elsewhere."""
+        app_need(request, mutate=True)
+        if request.cookies.get(COOKIE):
+            store.end_login(request.cookies[COOKIE])
+        resp = JSONResponse({"ok": True})
+        resp.delete_cookie(COOKIE)
+        return resp
 
     @app.get("/app/data/chat", include_in_schema=False)
     async def app_chat(request: Request, room: str, after: int = 0):

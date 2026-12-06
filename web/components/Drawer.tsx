@@ -109,7 +109,7 @@ export default function Drawer({ view, room, onPick, onClose, onChanged }: {
       <div className="links">
         {(t.branch || t.pr_number) && <button className="textlink" onClick={() => setDiff(true)}>View its changes</button>}
         {t.pr_url && <a href={t.pr_url} target="_blank" rel="noopener">Pull request #{t.pr_number} on GitHub</a>}
-        <a href={`/?room=${encodeURIComponent(room)}&tab=tasks`}>Open in the classic view</a>
+        <a href={`/?view=classic&room=${encodeURIComponent(room)}&tab=tasks`}>Open in the classic view</a>
       </div>
 
       {view.after.length > 0 && (<section><h3>Comes after</h3><div className="chips">{view.after.map((x) => <Chip key={x.id} t={x} onPick={onPick} />)}</div></section>)}

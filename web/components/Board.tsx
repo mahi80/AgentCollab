@@ -86,7 +86,8 @@ export default function Board({ room, tick, picked, onPick }: { room: string; ti
   const [adding, setAdding] = useState(false);
   const [held, setHeld] = useState<number | null>(null);
   const [over, setOver] = useState("");
-  const [whole, setWhole] = useState("");               // the column shown whole
+  const [whole, setWhole] = useState("");
+  const [find, setFind] = useState("");               // the column shown whole
 
   const load = useCallback(() => (whole ? api.boardWhole(room, whole) : api.board(room)).then((b) => { setData(b); setNote(""); }).catch((e) => setNote(e.message)), [room, whole]);
   useEffect(() => { void load(); }, [load, tick]);
@@ -112,11 +113,16 @@ export default function Board({ room, tick, picked, onPick }: { room: string; ti
     return true;
   }
 
+  const want = find.trim().toLowerCase();
+  const matches = (t: Card) => !want || `#${t.id} ${t.title} ${who(t)} ${t.kind} ${t.status} ${t.pr_number ? `pr #${t.pr_number}` : ""}`.toLowerCase().includes(want);
+
   if (!data) return <section className="board">{note ? <p className="trouble" role="alert">{note}</p> : <p className="quiet pad">Laying out the board…</p>}</section>;
   return (
     <section className="board" aria-label={`Board of ${room}`}>
       <div className="boardbar">
         <button className="go" onClick={() => setAdding(true)}>Add work</button>
+        <label className="sr" htmlFor="findtask">Find a task</label>
+        <input id="findtask" className="find" type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find: words, #12, an agent" />
         {said && <p className="said" role="status">{said} <button className="textlink" onClick={() => setSaid("")}>Dismiss</button></p>}
         {note && <p className="trouble" role="alert">{note}</p>}
       </div>
@@ -128,7 +134,7 @@ export default function Board({ room, tick, picked, onPick }: { room: string; ti
             onDrop={(e) => { e.preventDefault(); void drop(c.key); }}>
             <h2>{c.title} <span>{c.total}</span></h2>
             <ul>
-              {c.tasks.map((t) => (
+              {c.tasks.filter(matches).map((t) => (
                 <li key={t.id}>
                   <button className={`card ${picked === t.id ? "picked" : ""}`} draggable={t.can_move} onClick={() => onPick(t.id)}
                     onDrop={(e) => { if (c.key === "todo" && held && held !== t.id && data.columns[0].tasks.some((x) => x.id === held)) { e.preventDefault(); e.stopPropagation(); void before(t.id); } }}
@@ -150,7 +156,7 @@ export default function Board({ room, tick, picked, onPick }: { room: string; ti
             </ul>
             {c.total > c.tasks.length && <p className="quiet more">and {c.total - c.tasks.length} more. <button className="textlink" onClick={() => setWhole(c.key)}>Show all</button></p>}
             {whole === c.key && c.total > 30 && <p className="quiet more"><button className="textlink" onClick={() => setWhole("")}>Show fewer</button></p>}
-            {c.tasks.length === 0 && <p className="quiet empty">Nothing here.</p>}
+            {c.tasks.filter(matches).length === 0 && <p className="quiet empty">{want && c.tasks.length ? "No match here." : "Nothing here."}</p>}
           </section>
         ))}
       </div>
