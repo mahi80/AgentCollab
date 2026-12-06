@@ -67,6 +67,7 @@ One agent in one terminal is great for one change. Once you run several, you bec
 |---|---|
 | Shared state, no drift | Every agent starts from the **project brief** (Ponytail rules, guardrails, decisions, approved plan, its scope, its size and the skills it needs). A **policy engine** checks every live diff, internal MR and PR; a **supervisor agent** course-corrects or pauses |
 | Human in the loop | Plans for new requirements, document changes, merges to main, policy overrides and risky actions all wait for **your approval**. Routine requests between agents are answered by the project's **forward deployed engineer or tech lead**; what reaches past the project (the network, secrets, a push to main) always comes to a person. An agent that cannot decide something **asks you**, with choices. All of it lands in one list: what waits for you |
+| A consultant before you build | **Consult**: ask what you want worked out, about the software or the business around it. The forward deployed engineer answers as an independent consultant would: one position, the framework it used, the data it has (assumptions marked), and three scenarios (12 months, one to three years, eight to ten years). The answer is kept in Documents |
 | A design you can read and change | With every plan the forward deployed engineer writes 📐 **Architecture** (a diagram of the system and what each part is for), 📐 **Tech stack** (each choice, why, what else was looked at) and 📐 **Low-level design** (modules, data model, interfaces, flows), and when the work calls for them a **Delivery plan** (which agents, how many, how much code each), **Cloud and deployment**, **Security design** and **API contracts**. You approve them with the plan, **send them back with your inputs**, or **edit a document yourself**; every agent's brief then says to build what they say. Add a new BRD, email or notes mid-project and the forward deployed engineer proposes what it changes in the plan, with the tech lead reading it too |
 | Parallel work | Multi-project instances, capability routing, task splitting, `--parallel` workers |
 | A team sized by its architect | The architect's plan says which agents the work needs: a **tech lead** who reviews every pull request against the design, backend, frontend, integration, DevOps, QA and more. Within the number you allow per project, the hub **starts and stops workers** as work comes and goes, and shows what waits and why. **Skills** you approve reach every sub-agent |
@@ -159,7 +160,7 @@ The full flow, from a requirement to a deploy, with every step a person decides:
 
 ## Status
 
-Version 0.41.1. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
+Version 0.42.0. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
 
 ## Paid support from the author
 

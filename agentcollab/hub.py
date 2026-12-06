@@ -88,7 +88,8 @@ each other are numbered.
 - Last line: the one next step, and whose it is.
 - Commands, paths, names and error messages exactly as they are. No preamble, no retelling of the task, no thanks."""
 TOO_LONG_FOR = "this change is too long for a reviewing agent"    # how a reviewer's worker says its CLI has no room
-NEW_KINDS = {"design": "0.28.0"}            # kinds of task, and the first AgentCollab whose workers know them
+# kinds of task, and the first AgentCollab whose workers know them
+NEW_KINDS = {"design": "0.28.0", "consult": "0.42.0"}
 HOST_PAGE = re.compile(r"(?P<lead>^" + re.escape(HANDED_BACK) + r"|the hub could not open the pull request: )"
                        r"(?P<status>\d{3}): \s*<(?:!doctype html|html)\b.*", re.I | re.S)
 
@@ -276,6 +277,15 @@ class PlanIn(BaseModel):
 class DesignIn(BaseModel):
     """The architect's answer to a design task: the documents by key (architecture, stack, detail)."""
     design: dict[str, str]
+    summary: str = ""
+
+
+class ConsultIn(BaseModel):
+    question: str                         # what the person wants worked out
+
+
+class ConsultOut(BaseModel):
+    text: str                             # the answer, in Markdown
     summary: str = ""
 
 
@@ -3247,6 +3257,56 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await say(room, f"📐 Design task #{t['id']} for {who}: the architecture, the tech stack and why, and the "
                         f"low-level design of {name}" + (f". {me['name']}: {asked[:300]}" if asked else ""),
                   sender=me["name"])
+        return t
+
+    @app.post("/api/workspaces/{name}/consult")
+    async def ask_consult(name: str, body: ConsultIn, me: dict = Depends(human)):
+        """A lead or an admin asks a question that wants working out before or beside the building: which
+        architecture, which market first, where the cost is. The project's forward deployed engineer answers it as
+        an independent consultant would, and the answer is kept as a document of the project."""
+        from . import consult
+        store.require_workspace(name)
+        fence(me, name)
+        if not decides(me):
+            raise HTTPException(403, "a lead or an admin asks for a consulting answer")
+        asked = body.question.strip()
+        if len(asked) < 12:
+            raise StoreError("say what you want worked out, in a sentence or more")
+        room = name if store.get_room(name) else "general"
+        t = store.create_task(room, "Consult: " + consult.title(asked),
+                              f"What {me['name']} asks:\n{asked[:8000]}\n\n{consult.ANSWER_IS}", me["name"], "any",
+                              requires=["plan"], workspace=name, kind=consult.KIND)
+        await task_changed(t)
+        await log(me["name"], "consult.asked", f"task:{t['id']}", {"workspace": name})
+        await say(room, f"🧭 #{t['id']}: {me['name']} asks for a consulting answer. The forward deployed engineer "
+                        "works it out; the answer will be in Documents.", sender=HUB)
+        return t
+
+    @app.post("/api/tasks/{tid}/consult")
+    async def submit_consult(tid: int, body: ConsultOut, me: dict = Depends(principal)):
+        """The answer to a consulting question: kept as a document, current at once (it is advice, not something
+        the project is built from), and the person who asked is told."""
+        from . import consult
+        t = store.require_task(tid)
+        if t["kind"] != consult.KIND:
+            raise StoreError(f"task {tid} is not a consulting question")
+        if t["claimed_by"] != me["name"] and not over(me, t):
+            raise HTTPException(403, f"claim task {tid} first")
+        text = body.text.strip()
+        if len(text) < 200:
+            raise StoreError("a consulting answer is a document: the recommendation, how it was reached, three "
+                             "scenarios, the next steps")
+        asked = t["title"].split(": ", 1)[-1]
+        art = store.create_artifact(t["workspace"], consult.doc_name(asked, tid), "doc", me["name"])
+        keep_version(art, f"consulting-{tid}.md", text.encode(), f"the answer to #{tid}", me["name"], "current", tid)
+        await events.emit("artifact", store.get_artifact(art["id"]))
+        says = " ".join((body.summary or "").split())[:600]
+        t = await task_changed(store.update_task(
+            tid, status="done", lease_expires=None, result=says or f"answered in “{art['name']}”",
+            plan=json.dumps({"doc": {"artifact": art["id"], "name": art["name"]}})))
+        await log(me["name"], "consult.answered", f"task:{tid}", {"artifact": art["id"]})
+        await say(t["room"], f"🧭 #{tid} is answered @{t['created_by']}: “{art['name']}” is in Documents."
+                             + (f" {says}" if says else ""), sender=me["name"])
         return t
 
     @app.post("/api/tasks/{tid}/design")

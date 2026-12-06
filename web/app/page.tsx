@@ -5,6 +5,7 @@ import Chat from "@/components/Chat";
 import AccountSheet from "@/components/AccountSheet";
 import Assistant from "@/components/Assistant";
 import { ActorsProvider, Who, type Actors } from "@/lib/actors";
+import Consult from "@/components/Consult";
 import Activity from "@/components/Activity";
 import Board from "@/components/Board";
 import Docs from "@/components/Docs";
@@ -18,9 +19,9 @@ import TrackMap from "@/components/TrackMap";
 import * as api from "@/lib/api";
 import { STATES, type Home, type Project, type State, type TaskView } from "@/lib/api";
 
-type Tab = "map" | "board" | "chat" | "docs" | "team" | "activity";
+type Tab = "map" | "board" | "chat" | "docs" | "team" | "activity" | "consult";
 type Where = { room: string; task: number | null; tab: Tab; doc: number | null };
-const TABS: { key: Tab; word: string }[] = [{ key: "docs", word: "Documents" }, { key: "map", word: "Graph" }, { key: "board", word: "Board" }, { key: "chat", word: "Chat" },
+const TABS: { key: Tab; word: string }[] = [{ key: "consult", word: "Consult" }, { key: "docs", word: "Documents" }, { key: "map", word: "Graph" }, { key: "board", word: "Board" }, { key: "chat", word: "Chat" },
   { key: "team", word: "Team" }, { key: "activity", word: "Activity" }];
 
 function read(): Where {
@@ -29,7 +30,7 @@ function read(): Where {
   const tab = q.get("tab");
   const d = Number(q.get("doc"));
   return { room: q.get("room") || "", task: Number.isInteger(n) && n > 0 ? n : null,
-    tab: tab === "chat" || tab === "docs" || tab === "board" || tab === "team" || tab === "activity" ? tab : "map", doc: Number.isInteger(d) && d > 0 ? d : null };
+    tab: tab === "chat" || tab === "docs" || tab === "board" || tab === "team" || tab === "activity" || tab === "consult" ? tab : "map", doc: Number.isInteger(d) && d > 0 ? d : null };
 }
 
 function Bar({ count, total }: { count: Partial<Record<State, number>>; total: number }) {
@@ -180,7 +181,7 @@ export default function Page() {
         <button className="backhome" onClick={() => go({ room: "", task: null, tab: "map", doc: null })} aria-label="All projects">Projects</button>
         <h1>{where.room}</h1>
         <nav className="views" aria-label="Views of this project">
-          {TABS.filter((v) => !plain || !["docs", "team"].includes(v.key)).map((v) => <button key={v.key} className={where.tab === v.key ? "on" : ""} aria-current={where.tab === v.key ? "page" : undefined}
+          {TABS.filter((v) => !plain || !["docs", "team", "consult"].includes(v.key)).map((v) => <button key={v.key} className={where.tab === v.key ? "on" : ""} aria-current={where.tab === v.key ? "page" : undefined}
             onClick={() => go({ tab: v.key, task: v.key === "map" || v.key === "board" || v.key === "chat" ? where.task : null })}>{v.word}</button>)}
         </nav>
         <nav className="legend" aria-label="Tasks by state">
@@ -198,6 +199,7 @@ export default function Page() {
       {where.tab === "board" && <Board room={where.room} tick={tick} picked={where.task} onPick={(id) => go({ task: id })} />}
       {where.tab === "activity" && <Activity room={where.room} tick={tick} />}
       {where.tab === "team" && <Team room={where.room} tick={tick} />}
+      {where.tab === "consult" && <Consult room={where.room} tick={tick} onDoc={(id) => go({ tab: "docs", doc: id })} />}
       {where.tab === "chat" && <Chat room={where.room} tick={tick} onPick={(id) => go({ task: id })} />}
       {where.tab === "docs" && <Docs room={where.room} tick={tick} picked={where.doc} onPick={(id) => go({ doc: id })} />}
       {where.tab === "map" && (

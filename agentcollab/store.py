@@ -1002,8 +1002,10 @@ class Store:
         self.require_room(room)
         if not title.strip():
             raise StoreError("task title required")
-        if kind not in ("work", "review", "fix", "plan", "doc", "cherry-pick", "change", "permission", "design"):
-            raise StoreError("kind must be work, review, fix, plan, doc, cherry-pick, change, permission or design")
+        if kind not in ("work", "review", "fix", "plan", "doc", "cherry-pick", "change", "permission", "design",
+                        "consult"):
+            raise StoreError("kind must be work, review, fix, plan, doc, cherry-pick, change, permission, design "
+                             "or consult")
         room_ws = self.require_room(room)["workspace"]
         workspace = workspace or room_ws  # tasks in a project room belong to that project
         if assignee not in ("any", "") and not self.get_agent(assignee):

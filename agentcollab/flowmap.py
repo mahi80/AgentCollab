@@ -7,7 +7,8 @@ so the line is what you look at; a node's colour is its state and its popup says
 from __future__ import annotations
 
 NODE_W, NODE_H, GAP_X, GAP_Y, PAD = 208, 64, 64, 18, 16
-SIDE = ("review", "fix", "permission", "cherry-pick")       # they belong to another task's node, not to the map
+# they belong to another task's node, or to no node at all (a consulting question): not on the map
+SIDE = ("review", "fix", "permission", "cherry-pick", "consult")
 STEPS = ("Planned", "Working", "Pull request", "CI", "Review", "Merged")
 WORDS = {"waiting": "waits for the tasks before it", "ready": "ready: nobody has taken it yet",
          "working": "being worked on", "review": "in review", "stuck": "stuck", "done": "done"}

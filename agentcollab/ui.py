@@ -27,7 +27,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from jinja2 import Environment, FileSystemLoader, pass_context
 from markupsafe import Markup, escape
 
-from . import __version__, agentq, flowmap, plainly
+from . import __version__, agentq, consult, flowmap, plainly
 from . import tree as treeview
 from .people import ACCESS, TRUSTED, decides, is_admin, may_run, who_decides
 from .policy import merged_policy, over_budget, parse_diff
@@ -1444,6 +1444,38 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                              "at": d.get("created_at"),
                              "url": d["url"] if str(d.get("url") or "").startswith("https://") else ""}
                             for d in store.list_deployments(ws)[:8]]}
+
+    @app.get("/app/data/consult", include_in_schema=False)
+    async def app_consults(request: Request, room: str):
+        """The consulting questions of a project, newest first: who asked, where each stands, and the document
+        that answers it."""
+        me = app_need(request)
+        ws = room_ws(room)
+        if not ws:
+            raise HTTPException(404, "this room is not a project")
+        out = []
+        for t in store.list_tasks(room=room):
+            if t["kind"] == "consult":
+                doc = (t["plan"] or {}).get("doc") or {}
+                asked = t["detail"].split("\n\n" + consult.ANSWER_IS)[0].split(":\n", 1)[-1]
+                out.append({"id": t["id"], "question": asked[:4000], "by": t["created_by"], "at": t["created_at"],
+                            "status": t["status"], "who": t["claimed_by"] or "", "doc": doc.get("artifact"),
+                            "says": (t["result"] or "")[:600] if t["status"] == "done" else ""})
+        return {"can": bool(me.get("decides")), "asked": out[::-1]}
+
+    @app.post("/app/data/consult", include_in_schema=False)
+    async def app_ask_consult(request: Request):
+        """Ask a consulting question in a project."""
+        app_need(request, mutate=True)
+        body = await request.json()
+        ws = room_ws(str(body.get("room") or ""))
+        if not ws:
+            raise HTTPException(404, "no such project")
+        status, got = await api(request, "POST", f"/api/workspaces/{quote(ws, safe='')}/consult",
+                                json={"question": str(body.get("question") or "")})
+        if status >= 400:
+            raise HTTPException(status if status in (403, 404, 409) else 422, err(status, got) or "not asked")
+        return {"id": got["id"]}
 
     @app.get("/app/data/twin", include_in_schema=False)
     async def app_twin(request: Request, room: str):

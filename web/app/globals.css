@@ -588,3 +588,9 @@ h1, h2, h3 { font-family: var(--display); margin: 0; letter-spacing: -0.01em; }
 .exact pre { margin: 6px 0 0; padding: 8px 10px; background: var(--ground); border-radius: 8px; white-space: pre-wrap; word-break: break-word; font-size: 12.5px; }
 .ruleset { border-top: 1px solid var(--edge); padding: 8px 0; } .ruleset > summary { cursor: pointer; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .ruleset .rows { margin-top: 6px; } .rows .because code { font-size: 12px; word-break: break-word; }
+
+/* consult: the question box and its starters */
+.teamcol textarea { width: 100%; border: 1px solid var(--edge); border-radius: 10px; padding: 10px 12px; font: inherit; resize: vertical; background: var(--plate); color: var(--ink); }
+.teamcol textarea:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.starters { margin: 8px 0; gap: 6px; } .starters .chip { cursor: pointer; white-space: normal; text-align: left; border-radius: 10px; font-size: 13px; color: var(--soft); }
+.starters .chip:hover { border-color: var(--ink); color: var(--ink); }

@@ -38,6 +38,7 @@ _RECORD = {
     "approval.request": "asked for an approval", "approval.approved": "approved a request",
     "approval.rejected": "rejected a request", "artifact.version": "saved a new version of a document",
     "change.opened": "a changed document opened a change request", "change.submitted": "proposed what a change means",
+    "consult.asked": "asked for a consulting answer", "consult.answered": "answered a consulting question",
     "decision": "recorded a project decision", "deploy.requested": "asked for a deployment",
     "design.asked": "asked for the design", "design.submitted": "handed in the design",
     "fleet.remove": "took an agent off a laptop", "laptop.remove": "removed a laptop",

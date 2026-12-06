@@ -257,3 +257,8 @@ export type Phase = { key: string; word: string; state: "done" | "now" | "waits"
   tasks: { id: number; title: string; who: string; status: string }[] };
 export type Watch = { mood: string; line: string; items: { id: string; level: "red" | "amber"; room: string; text: string; task?: number | null; ask?: number }[] };
 export const watch = (room: string) => ask<Watch>(`/app/data/watch?room=${encodeURIComponent(room)}`);
+
+/* ---- consulting: a question worked out before or beside the building ---- */
+export type Consult = { can: boolean; asked: { id: number; question: string; by: string; at: number; status: string; who: string; doc: number | null; says: string }[] };
+export const consults = (room: string) => ask<Consult>(`/app/data/consult?room=${encodeURIComponent(room)}`);
+export const askConsult = (room: string, question: string) => change("/app/data/consult", { room, question }) as Promise<{ id: number }>;
