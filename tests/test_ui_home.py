@@ -337,8 +337,8 @@ def test_the_library_adds_one_agent_or_a_whole_team(hub, admin, agent, capsys):
     from agentcollab.roles import ROLES, TEAMS
     from agentcollab.sdk import Client, HubError
     lib = admin.library()
-    assert [a["role"] for a in lib["agents"]] == list(ROLES) and len(lib["agents"]) == 17
-    assert [t["key"] for t in lib["teams"]] == list(TEAMS) and len(lib["teams"]) == 6
+    assert [a["role"] for a in lib["agents"]] == list(ROLES) and len(lib["agents"]) == 19
+    assert [t["key"] for t in lib["teams"]] == list(TEAMS) and len(lib["teams"]) == 7
     for t in lib["teams"]:                                  # every member's roles exist and its CLI is known
         for m in t["members"]:
             assert set(m["roles"]) <= set(ROLES) and m["preset"] in lib["presets"], (t["key"], m)
@@ -346,7 +346,7 @@ def test_the_library_adds_one_agent_or_a_whole_team(hub, admin, agent, capsys):
     home = c.get("/").text
     assert "Start with a team" in home and 'hx-get="/ui/modal/library"' in home     # nobody registered yet
     modal = c.get("/ui/modal/library").text
-    assert "Feature squad" in modal and "Code reviewer" in modal and modal.count('hx-post="/ui/library/team"') == 6
+    assert "Feature squad" in modal and "Code reviewer" in modal and modal.count('hx-post="/ui/library/team"') == 7
 
     admin.create_workspace("shop", "mahi80/shop")
     r = c.post("/ui/library/team", data={"team": "feature", "ws": "shop", "prefix": "shop-"}, headers=HX)

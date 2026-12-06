@@ -241,7 +241,7 @@ export const registerAgent = (b: { room: string; role: string; preset: string; n
 export const askBoard = (room: string, text: string) =>
   ask<{ mood: string; reply: string }>(`/ui/q/ask?room=${encodeURIComponent(room)}&text=${encodeURIComponent(text)}`);
 
-export const actors = () => ask<{ me: string; actors: Record<string, { type: "person" | "architect" | "orchestrator" | "reviewer" | "builder" | "hub" | "unknown"; word: string }> }>("/app/data/actors");
+export const actors = () => ask<{ me: string; actors: Record<string, { type: "person" | "architect" | "techlead" | "orchestrator" | "reviewer" | "builder" | "hub" | "unknown"; word: string }> }>("/app/data/actors");
 
 /* ---- rooms that are not projects, what is being changed now, signing out ---- */
 export const newRoom = (name: string, topic: string) => change("/app/data/room", { name, topic }) as Promise<{ room: string }>;

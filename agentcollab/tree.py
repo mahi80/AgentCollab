@@ -11,10 +11,11 @@ STUCK = ("blocked", "failed")
 FINISHED = ("done", "merged", "dropped")
 REVIEW = ("mr_review", "review", "changes_requested", "approved")
 # the order roles are shown in: who plans first, then who builds, then who checks and ships
-ORDER = ("architect", "backend", "ml", "data", "dba", "frontend", "mobile", "ux", "qa", "perf", "reviewer",
+ORDER = ("architect", "techlead", "backend", "integration", "ml", "data", "dba", "frontend", "mobile", "ux", "qa",
+         "perf", "reviewer",
          "secops", "iam", "devops", "cloud", "network", "writer")
-TITLES = {"ml": "ML", "qa": "QA", "ux": "UX", "dba": "DBA", "iam": "IAM", "secops": "SecOps", "devops": "DevOps",
-          "perf": "Performance"}
+TITLES = {"techlead": "Tech lead", "ml": "ML", "qa": "QA", "ux": "UX", "dba": "DBA", "iam": "IAM",
+          "secops": "SecOps", "devops": "DevOps", "perf": "Performance"}
 ABLE = {"plan": "architect", "orchestrate": "architect", "review": "reviewer", "test": "qa", "code": "backend"}
 
 

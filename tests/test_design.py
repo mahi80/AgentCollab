@@ -225,7 +225,7 @@ def test_the_design_on_its_own(admin, agent, hub):
     assert again["title"] == "Design: revise the architecture, tech stack and low-level design"
     arch.claim(task_id=again["id"])
     same = {k: admin.artifact_text(d["id"])["text"] for k, d in
-            zip(design.KEYS, (_docs(admin)[n] for n in ("Architecture", "Tech stack", "Low-level design")),
+            zip(design.REQUIRED, (_docs(admin)[n] for n in ("Architecture", "Tech stack", "Low-level design")),
                 strict=True)}
     got = arch.submit_design(again["id"], same, "The code has not moved.")
     assert got["status"] == "done" and got["result"] == "the design stands as it is: The code has not moved."
@@ -555,3 +555,52 @@ def test_a_change_to_the_design_asks_what_it_means_for_the_work(admin, hub):
     change = [x for x in admin.tasks() if x["kind"] == "change"]
     assert len(change) == 1 and change[0]["title"] == "Change request: Tech stack v3"
     assert "The design this plan builds" in review          # the plan that was approved still shows what it built
+
+
+def test_a_design_may_bring_four_more_documents_and_none_of_them_is_missed(hub, admin, agent):
+    """Delivery plan, cloud and deployment, security design, API contracts: kept as documents of their own when
+    the architect writes them, approved with the rest, and never called missing when it does not."""
+    parts, rest = design.split(
+        "=== ARCHITECTURE ===\nA\n=== DELIVERY PLAN ===\n| Role | How many | Why |\n=== CLOUD AND DEPLOYMENT ===\n"
+        "AWS\n=== SECURITY DESIGN ===\nthreats\n=== API CONTRACTS ===\nGET /orders\n=== PLAN ===\n{}")
+    assert set(parts) == {"architecture", "delivery", "cloud", "security", "api"} and rest.strip() == "{}"
+    assert design.missing(parts) == ["Tech stack", "Low-level design"]        # only the first three can be missed
+    assert design.missing({"architecture": "A", "stack": "S", "detail": "D"}) == []
+    for words in ("=== DELIVERY PLAN ===", "LocalStack", "tech lead", "=== CLOUD AND DEPLOYMENT ===", "GPUs",
+                  "=== SECURITY DESIGN ===", "=== API CONTRACTS ===", "What only a person decides"):
+        assert words in design.DOCUMENTS
+
+    admin.create_workspace("shop", "mahi80/shop")
+    arch = agent("shop-architect", "claude-code", ["plan", "code"], workspaces=["shop"])
+    t = admin.ask_design("shop")
+    arch.claim(task_id=t["id"])
+    arch.submit_design(t["id"], {"architecture": ARCH, "stack": STACK, "detail": LLD,
+                                 "delivery": "| Role | How many | Why |\n|---|---|---|\n| backend | 2 | two tracks |",
+                                 "api": "| Method and path | Request | Response |\n|---|---|---|\n| GET /orders | | |"},
+                       "With how it is delivered.")
+    admin.decide(_pending(admin, "design")["id"], True)
+    docs = _docs(admin)
+    assert {"Architecture", "Tech stack", "Low-level design", "Delivery plan", "API contracts"} <= set(docs)
+    assert "Cloud and deployment" not in docs
+    assert "two tracks" in admin.artifact_text(docs["Delivery plan"]["id"])["text"]
+
+
+def test_the_tech_lead_reviews_the_pull_requests(hub, admin, agent):
+    """A project with a tech lead: it is first in line for a review, before any other reviewer; and it is shown
+    as what it is."""
+    from agentcollab.roles import ROLES, TEAMS
+    assert ROLES["techlead"]["capabilities"] == ["review", "orchestrate"] and "integration" in ROLES
+    assert [m[0] for m in TEAMS["delivery"]["members"]][:2] == ["architect", "techlead"]
+    admin.create_workspace("shop", "mahi80/shop", ci_required=False)
+    admin.workspace_settings("shop", pre_push_review=True)
+    agent("a-reviewer", "qoder-cli", ["review"], workspaces=["shop"])          # first by name, and another vendor
+    agent("shop-techlead", "claude-code", ["review", "orchestrate", "role:techlead"], workspaces=["shop"])
+    coder = agent("shop-backend", "claude-code", ["code"], workspaces=["shop"])
+    t = admin.create_task("shop", "Models", requires=["code"])
+    coder.claim(task_id=t["id"])
+    coder.mr(t["id"], "diff --git a/m.py b/m.py\n--- /dev/null\n+++ b/m.py\n@@ -0,0 +1 @@\n+x = 1\n", "models",
+             "0" * 40)
+    review = [x for x in admin.tasks() if x["kind"] == "review"][0]
+    assert review["assignee"] == "shop-techlead"
+    c = httpx.Client(base_url=hub, headers={"X-Agent-Token": admin.token})
+    assert c.get("/api/agents").status_code == 200

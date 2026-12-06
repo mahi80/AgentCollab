@@ -834,7 +834,9 @@ class Store:
         own = a["owner"] if a["owner"] not in ("", HUB) else None       # the hub's own agents are nobody's pair
         if long:        # the project's architect can stand in for a reviewer whose CLI has no room for it
             cands += arch[:1]
+        # a project's tech lead reviews its pull requests; the rest of the order is among equals
         cands.sort(key=lambda x: (long and not x["runtime"].startswith("claude"),
+                                  "role:techlead" not in x["capabilities"],
                                   own is not None and x["owner"] == own, x["vendor"] == a["vendor"],
                                   rank.get(x["status"], 2), x["name"]))
         return cands[0]["name"]

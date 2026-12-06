@@ -515,7 +515,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             work = [t for t in store.list_tasks() if t["workspace"] == ws] if ws else []
             ctx["planned"] = any(t["kind"] == "plan" and t["status"] == "done" for t in work)
             ctx["ws"] = ws
-            ctx["design_missing"] = [design.NAMES[k] for k in design.KEYS if k not in drawn] if ws else []
+            ctx["design_missing"] = [design.NAMES[k] for k in design.REQUIRED if k not in drawn] if ws else []
             ctx["design_task"] = next((t for t in work if t["kind"] == "design" and t["status"] in (
                 "open", "claimed", "review", "blocked")), None)
         elif tab == "progress":
@@ -1521,7 +1521,9 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                 out[a["name"]] = {"type": "person", "word": (a.get("access") or "person").capitalize()}
                 continue
             caps, role = a.get("capabilities") or [], role_of(a)
-            if role == "architect" or ("plan" in caps and role in ("other", "backend")):
+            if role == "techlead":
+                kind, word = "techlead", "Tech lead"
+            elif role == "architect" or ("plan" in caps and role in ("other", "backend")):
                 kind, word = "architect", "Architect"
             elif "orchestrate" in caps:
                 kind, word = "orchestrator", "Orchestrator"

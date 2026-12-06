@@ -1141,6 +1141,8 @@ class Worker:
         return (f'You decide the shape of the team. {starts}. In "team", say which roles the plan needs and how '
                 "many of each: as many as have tasks that can be worked on at the same time, no more. Leave "
                 '"team" out when the agents above are enough. A task may name the one "role" that should take it. '
+                "A plan of more than a handful of tasks names one techlead: it reviews every pull request against "
+                "your design and watches the work, so that only what is a person's to decide reaches a person. "
                 f"Roles: {', '.join(ROLES)}.\n\n")
 
     def run_verification(self, t: dict) -> str | None:

@@ -3175,7 +3175,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             await log(me["name"], "artifact.version", f"artifact:{art['id']}",
                       {"version": v["version"], "status": "proposed", "task": t["id"]})
             await events.emit("artifact", store.get_artifact(art["id"]))
-        lacking = [design.NAMES[k] for k in design.KEYS
+        lacking = [design.NAMES[k] for k in design.REQUIRED
                    if k not in made and not (have.get(k) and have[k]["current_version"])]
         out: dict = {}
         for name, value in (("design", made), ("design_kept", kept), ("design_missing", lacking),

@@ -4,7 +4,8 @@ import { useState } from "react";
 import { Who } from "@/lib/actors";
 import { ago, decide, type Answer, type Ask } from "@/lib/api";
 
-const DOC: Record<string, string> = { architecture: "Architecture", tech_stack: "Tech stack", lld: "Low-level design" };
+const DOC: Record<string, string> = { architecture: "Architecture", stack: "Tech stack", detail: "Low-level design", delivery: "Delivery plan",
+  cloud: "Cloud and deployment", security: "Security design", api: "API contracts" };
 
 /** What waits for this person, each answered where it is: a question by one of its choices or a line, a permission
  *  once or always, a plan after a look at its tasks, anything else with Approve or Reject. */
