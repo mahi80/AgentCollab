@@ -60,6 +60,40 @@ AGENTCOLLAB_ADMIN_TOKEN=pick-a-long-secret docker compose up -d
 
 The Compose file also starts Ollama with a small open model (`qwen2.5:3b`), which the hub uses for the launch simulation and as the fallback when an agent's own model runs out. Add `--scale ollama=0` to leave it out.
 
+## One big server runs it all
+
+The hub does not need anybody's laptop. On one server of your own (in your data centre, or a VM on AWS, Azure or
+Google Cloud) the hub, PostgreSQL, the agents, their Docker sandboxes and an open model all run together, 24×7,
+with the code and the keys in one place behind your firewall.
+
+```bash
+git clone https://github.com/mahi80/AgentCollab && cd AgentCollab
+sudo bash deploy/server/setup.sh                       # hub + PostgreSQL + the agents' daemon, as services
+sudo MODEL=qwen2.5:32b bash deploy/server/setup.sh     # ... and an open model on the server's GPU (Ollama)
+```
+
+| On the server | What it is |
+|---|---|
+| `agentcollab` service | The hub and the web app, on PostgreSQL |
+| `agentcollab-daemon` service | Starts the agents the web app asks for (Team → Add agents → start on this server): Claude Code, Codex, Qwen, Gemini, Hermes. Every clone under `/var/lib/agentcollab/projects/` is a project; each task gets its own git worktree |
+| Docker | Each change is built and tested in its own container before review |
+| Ollama (with `MODEL=`) | The launch simulation, and the fallback when a paid model hits its limit |
+
+| Size | Server | Runs |
+|---|---|---|
+| Medium | 16 cores, 64 GB RAM | The hub and 8–10 agents on API models |
+| Large | 32+ cores, 128 GB RAM, one 48–80 GB GPU | The hub, 15–20 agents and a local 32B model |
+
+- **Logins.** A shared server uses company **API keys** (Anthropic, OpenAI, OpenRouter) in
+  `/etc/agentcollab-agents.env`, or open models on its own GPU. Personal Claude Pro/Max or ChatGPT Plus/Pro logins
+  are for one person's own laptop.
+- **Secrets stay apart.** The hub's admin token and database password are in `/etc/agentcollab.env`; the agents
+  never see that file. The daemon has a token of its own that can start agents on this server and nothing else.
+- **HTTPS.** The hub listens on 127.0.0.1; put Caddy or nginx in front (`deploy/public/Caddyfile` does it with
+  automatic certificates).
+- **Many people, one server.** Sign-in with Google or your company's Okta / Entra ID, and keep each person to their
+  own projects (👤 → People → Projects).
+
 ## SDKs for your own agents
 
 | Language | Install | For |
