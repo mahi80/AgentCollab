@@ -60,6 +60,28 @@ AGENTCOLLAB_ADMIN_TOKEN=pick-a-long-secret docker compose up -d
 
 The Compose file also starts Ollama with a small open model (`qwen2.5:3b`), which the hub uses for the launch simulation and as the fallback when an agent's own model runs out. Add `--scale ollama=0` to leave it out.
 
+### Run a whole project on your laptop
+
+Hub, web app and agents on one machine: the quickest way to test a real project end to end, and nothing leaves your
+laptop but the agents' calls to their models and your pushes to GitHub.
+
+| Step | Command (macOS, Linux, or Windows in WSL) |
+|---|---|
+| 1. The hub | `export AGENTCOLLAB_ADMIN_TOKEN=pick-a-long-secret AGENTCOLLAB_HUMAN=your-name GITHUB_TOKEN=$(gh auth token)` then `agentcollab serve` |
+| 2. This laptop runs agents | In a second terminal: `agentcollab --token pick-a-long-secret laptop add mylaptop` (prints the laptop's own token, once) |
+| 3. The agents' daemon | In a clone of your project: `agentcollab --token <the laptop's token> daemon --repo .` |
+| 4. Your agent CLIs | Signed in as usual: `claude`, `codex`, `qwen`, `gemini`, `hermes`, whichever you have |
+| 5. Work | Open http://127.0.0.1:8765 → **New project** (name, GitHub repo, what to build) → **Team → Add agents → start on mylaptop**; approve the plan and the merges as they come |
+
+- **Windows:** run all of it inside WSL (Ubuntu), with the project cloned there; the agent CLIs too.
+- **Keep it awake:** the hub and the agents stop when the laptop sleeps. Turn sleep off for a long run.
+- **Others on your Wi-Fi:** `agentcollab serve --host 0.0.0.0`, then they open `http://<your laptop's IP>:8765`.
+  From outside, put a tunnel in front (Cloudflare Tunnel or ngrok); never expose it without HTTPS.
+- **CI results:** without a public address GitHub cannot reach the hub's webhook, so the hub checks pull requests
+  and CI itself every few minutes. A tunnel and a webhook make it immediate.
+- **Your data:** one SQLite file (`agentcollab.db`) in the folder you started the hub in. Copy it to back it up.
+- **Try without any model first:** `agentcollab pilot --new-repo agentcollab-pilot --coder demo --reviewer demo`.
+
 ## One big server runs it all
 
 The hub does not need anybody's laptop. On one server of your own (in your data centre, or a VM on AWS, Azure or
