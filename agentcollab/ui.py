@@ -847,6 +847,114 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                 "needs": [brief_ask(a) for a in waiting(me) if a.get("can_decide")][:40],
                 "version": __version__}
 
+    def phases(room: str, tasks: list[dict], flow: dict) -> list[dict]:
+        """Where the project is, as the stations of an ordinary delivery: what was asked, its design, its plan,
+        the building, the reviews, what is merged. Each is done, under way (now), waiting for a person, stuck, or
+        not reached yet, with the tasks that put it there, so a click shows who is on what in that bucket."""
+        ws = room_ws(room)
+        asks = [a for a in store.list_approvals("pending") if a["room"] == room]
+
+        def brief(t: dict) -> dict:
+            return {"id": t["id"], "title": t["title"], "who": t.get("claimed_by") or "", "status": t["status"]}
+
+        def station(key: str, word: str, state: str, says: str, of: list[dict]) -> dict:
+            return {"key": key, "word": word, "state": state, "says": says, "tasks": [brief(t) for t in of[:40]]}
+        docs = [a for a in store.list_artifacts(ws)] if ws else []
+        asked = [a for a in docs if a["kind"] in ("brd", "spec", "email", "notes", "slides", "doc")]
+        plans = [t for t in tasks if t["kind"] == "plan"]
+        designs = [t for t in tasks if t["kind"] == "design"]
+        nodes = {n["id"]: n["state"] for n in flow["nodes"]}
+        work = [t for t in tasks if t["id"] in nodes and t["kind"] not in ("plan", "design")]
+
+        def of(*states: str) -> list[dict]:
+            return [t for t in work if nodes[t["id"]] in states]
+
+        def planning(group: list[dict], kinds: tuple[str, ...], none: str) -> tuple[str, str]:
+            waits = [a for a in asks if a["kind"] in kinds]
+            if waits:
+                return "waits", f"waits for approval: {waits[0]['action']}"[:160]
+            going = [t for t in group if t["status"] == "claimed"]
+            if going:
+                return "now", f"{going[0]['claimed_by']} is writing it"
+            if any(t["status"] in ("failed", "blocked") for t in group):
+                return "stuck", "its task failed or is paused"
+            if any(t["status"] == "open" for t in group):
+                return "now", "waits for an agent that can plan"
+            return ("done", "approved") if group else ("later", none)
+        out = [station("asked", "Requirements", "done" if asked or plans or work else "now",
+                       f"{len(asked)} document{'' if len(asked) == 1 else 's'}" if asked else
+                       ("said in words" if plans or work else "add the BRD, emails or notes"), [])]
+        has_design = bool(ws and store.get_workspace(ws) and [a for a in docs if a["kind"] == "spec"])
+        state, says = planning(designs + [p for p in plans if p["status"] != "done" and not has_design],
+                               ("design",), "not asked for yet")
+        if state == "later" and has_design:
+            state, says = "done", "approved"
+        out.append(station("design", "Design", state, says, designs))
+        state, says = planning(plans, ("plan", "change"), "no plan yet")
+        out.append(station("plan", "Plan", state, says, plans))
+        stuck, going, ready, waiting_ = of("stuck"), of("working"), of("ready"), of("waiting")
+        built = of("review", "done")
+        if stuck:
+            state, says = "stuck", f"{len(stuck)} stuck"
+        elif going:
+            state, says = "now", f"{len(going)} being built"
+        elif ready or waiting_:
+            state, says = ("now", f"{len(ready)} ready for an agent") if ready else ("later", "waits on earlier tasks")
+        else:
+            state, says = ("done", "all built") if built else ("later", "nothing to build yet")
+        out.append(station("build", "Build", state, says, stuck + going + ready + waiting_))
+        review = of("review")
+        merges = [a for a in asks if a["kind"] in ("merge", "pr", "policy", "permission")]
+        if merges and review:
+            state, says = "waits", f"{len(merges)} wait for an answer"
+        elif review:
+            state, says = "now", f"{len(review)} in review"
+        else:
+            state, says = ("done", "all reviewed") if of("done") and not (going or ready or waiting_ or stuck) \
+                else ("later", "nothing in review")
+        out.append(station("review", "Review", state, says, review))
+        done = of("done")
+        out.append(station("merged", "Merged", "done" if work and len(done) == len(work) else
+                           ("now" if done else "later"), f"{len(done)} of {len(work)}", done))
+        return out
+
+    def watch_items(me: dict, room: str) -> list[dict]:
+        """What a person should look at now, most urgent first: what is stuck, CI that failed, an agent that is
+        failing or silent, a merge nobody makes, and what waits for their answer. Each with where it leads."""
+        s, out = q_look(me, room), []
+        for t in s["stuck"]:
+            why = t.get("stalled") or {"failed": "its run failed", "blocked": "it is paused"}.get(
+                t["status"], t["status"])
+            out.append({"id": f"stuck-{t['id']}-{t['status']}", "level": "red", "room": t["room"], "task": t["id"],
+                        "text": f"#{t['id']} {t['title']} is stuck: {why}"[:240]})
+        for t in s["red"]:
+            if not any(x.get("task") == t["id"] for x in out):
+                out.append({"id": f"ci-{t['id']}-{t.get('ci_sha') or ''}", "level": "red", "room": t["room"],
+                            "task": t["id"], "text": f"CI failed on #{t['id']} {t['title']}"[:240]})
+        for ws in ({room_ws(room)} if room else {w["name"] for w in store.list_workspaces()}) - {None}:
+            team = app.state.staffing.view(ws) if store.get_workspace(ws) else {}
+            said = {x.get("task") for x in out}
+            for x in team.get("attention") or []:
+                if not isinstance(x, dict) or not x.get("text"):
+                    continue
+                tasks = [i for i in x.get("tasks") or [] if isinstance(i, int)]
+                if tasks and all(i in said for i in tasks):     # already said, as the task that is stuck
+                    continue
+                out.append({"id": f"team-{ws}-{x.get('key') or x['text'][:40]}", "level": "red", "room": ws,
+                            "text": str(x["text"])[:240], "task": tasks[0] if tasks else None})
+        for a in s["waiting"]:
+            out.append({"id": f"ask-{a['id']}", "level": "amber", "room": a["room"], "ask": a["id"],
+                        "task": a.get("task_id"),
+                        "text": f"{a['requester']} waits for your answer: {a['action']}"[:240]})
+        return out[:30]
+
+    @app.get("/app/data/watch", include_in_schema=False)
+    async def app_watch(request: Request, room: str = ""):
+        """What the assistant watches for a person: its mood, the line it opens on, and what needs them now."""
+        me = app_need(request)
+        s = q_look(me, room)
+        return {"mood": s["mood"], "line": agentq.headline(s), "items": watch_items(me, room)}
+
     @app.get("/app/data/project", include_in_schema=False)
     async def app_project(request: Request, room: str):
         """A project for the map: its tasks laid out and linked, what waits for this person, who is working."""
@@ -868,7 +976,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                   and room_ws(room) in (a.get("workspaces") or [])]
         return {"room": room, "workspace": room_ws(room), "flow": flow,
                 "needs": [brief_ask(a) for a in waiting(me, room)],
-                "agents": agents, "now": time.time()}
+                "agents": agents, "now": time.time(), "phases": phases(room, tasks, flow)}
 
     @app.get("/app/data/task/{tid}", include_in_schema=False)
     async def app_task(request: Request, tid: int):

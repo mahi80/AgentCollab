@@ -515,3 +515,32 @@ def test_rooms_changes_signing_out_and_the_view_that_opens(hub, admin, agent):
     built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
     for words in ("Sign out", "New room", "Being changed now", "Find: words", "ac_view=app"):
         assert words in built
+
+
+def test_where_the_project_is_and_what_the_assistant_watches(hub, admin, agent):
+    """The stations of a project with the tasks that put each where it is, and the list the assistant keeps of
+    what needs a person now: what is stuck first, then what waits for their answer."""
+    be, first, second = _seeded(admin, agent)
+    c, app = signed_in(hub), {"X-AgentCollab": "app"}
+    ph = {p["key"]: p for p in c.get("/app/data/project", params={"room": "shop"}).json()["phases"]}
+    assert list(ph) == ["asked", "design", "plan", "build", "review", "merged"]
+    assert ph["build"]["state"] == "now" and "1 being built" in ph["build"]["says"]
+    assert [(t["id"], t["who"]) for t in ph["build"]["tasks"]][0] == (first["id"], "shop-backend")
+    assert ph["merged"]["state"] == "later" and ph["merged"]["says"] == "0 of 2" and ph["review"]["state"] == "later"
+
+    calm = c.get("/app/data/watch", params={"room": "shop"}).json()
+    assert calm["items"] == [] and calm["mood"] == "happy" and calm["line"]
+    be.join("shop")
+    be.ask("shop", "Which database?", options=["PostgreSQL", "SQLite"])
+    c.post(f"/app/data/task/{first['id']}/act", json={"action": "pause", "reason": "wait"}, headers=app)
+    w = c.get("/app/data/watch", params={"room": "shop"}).json()
+    assert w["mood"] == "worried" and [i["level"] for i in w["items"]] == ["red", "amber"]
+    assert w["items"][0]["task"] == first["id"] and "is stuck" in w["items"][0]["text"]
+    assert w["items"][1]["ask"] and "waits for your answer" in w["items"][1]["text"]
+    everywhere = c.get("/app/data/watch").json()
+    assert {i["room"] for i in everywhere["items"]} == {"shop"} and len(everywhere["items"]) == 2
+    ph = {p["key"]: p for p in c.get("/app/data/project", params={"room": "shop"}).json()["phases"]}
+    assert ph["build"]["state"] == "stuck"
+    built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
+    for words in ("Needs you now", "Where the project is", "Also notify me on this device", "/app/data/watch"):
+        assert words in built

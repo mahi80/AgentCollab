@@ -39,7 +39,7 @@ export type TaskView = {
 };
 export type Project = {
   room: string; workspace: string | null; flow: Flow; needs: Ask[];
-  agents: { name: string; status: string; on: TaskBrief[] }[]; now: number;
+  agents: { name: string; status: string; on: TaskBrief[] }[]; now: number; phases: Phase[];
 };
 export type Home = {
   me: { name: string; role: string }; version: string;
@@ -249,3 +249,9 @@ export type Changing = { tasks: { id: number; title: string; kind: string; statu
   docs: { id: number; name: string; version: number; by: string; summary: string; at: number }[] };
 export const changes = (room: string) => ask<Changing>(`/app/data/changes?room=${encodeURIComponent(room)}`);
 export const signOut = () => change("/app/data/signout", {}) as Promise<{ ok: boolean }>;
+
+/* ---- where the project is, and what the assistant watches ---- */
+export type Phase = { key: string; word: string; state: "done" | "now" | "waits" | "stuck" | "later"; says: string;
+  tasks: { id: number; title: string; who: string; status: string }[] };
+export type Watch = { mood: string; line: string; items: { id: string; level: "red" | "amber"; room: string; text: string; task?: number | null; ask?: number }[] };
+export const watch = (room: string) => ask<Watch>(`/app/data/watch?room=${encodeURIComponent(room)}`);

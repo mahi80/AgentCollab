@@ -1,9 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { askBoard } from "@/lib/api";
+import { askBoard, watch, type Watch } from "@/lib/api";
 
-type Mood = { mood: string; line: string; waiting: number; stuck: number };
 const TRY = ["What is stuck?", "What waits for me?", "Who is working on what?", "What is left to do?"];
 const KEY = "agentcollab.assistant.at";
 type At = { x: number; y: number };                 // the bubble's middle, as a share of the window (0 to 1)
@@ -31,9 +30,14 @@ const clean = (s: string) => s.replace(/^[^A-Za-z0-9#]+/, "");
 
 /** The assistant in the corner of every page. It says the most important thing about the project (or all of
  *  them) in a line, and answers questions from the hub's own record: no model is asked, so it is at once. */
-export default function Assistant({ room, tick, onPick }: { room: string; tick: number; onPick: (id: number) => void }) {
+export default function Assistant({ room, tick, onPick, onNeeds }: {
+  room: string; tick: number; onPick: (id: number, room: string) => void; onNeeds: (room: string) => void;
+}) {
   const [open, setOpen] = useState(false);
-  const [m, setM] = useState<Mood | null>(null);
+  const [m, setM] = useState<Watch | null>(null);
+  const known = useRef<Set<string> | null>(null);     // what it has already told the person about
+  const [fresh, setFresh] = useState<Watch["items"]>([]);   // what turned up since: said aloud beside the bubble
+  const [notify, setNotify] = useState(false);
   const [text, setText] = useState("");
   const [said, setSaid] = useState<{ q: string; a: string }[]>([]);
   const [busy, setBusy] = useState(false);
@@ -94,10 +98,34 @@ export default function Assistant({ room, tick, onPick }: { room: string; tick: 
   }, [open, at]);
   const box = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    fetch(`/ui/q?room=${encodeURIComponent(room)}`, { credentials: "same-origin", cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null)).then((x) => { if (x) setM(x); }).catch(() => undefined);
-  }, [room, tick]);
+  useEffect(() => { try { setNotify("Notification" in window && Notification.permission === "granted" && window.localStorage.getItem("agentcollab.notify") === "1"); } catch { /* none */ } }, []);
+  useEffect(() => { known.current = null; setFresh([]); }, [room]);
+  useEffect(() => {                                    // every change on the hub: look again, and speak up about what is new
+    let off = false;
+    watch(room).then((x) => {
+      if (off) return;
+      setM(x);
+      const was = known.current;
+      known.current = new Set(x.items.map((i) => i.id));
+      if (!was) return;                                // the first look is the state of things, not news
+      const news = x.items.filter((i) => !was.has(i.id));
+      if (!news.length) { setFresh((f) => f.filter((i) => known.current!.has(i.id))); return; }
+      setFresh(news);
+      try {
+        if (notify && document.hidden) new Notification(news[0].level === "red" ? "AgentCollab: needs you now" : "AgentCollab: waits for you", { body: news[0].text, tag: news[0].id });
+      } catch { /* this browser does not show them */ }
+    }).catch(() => undefined);
+    return () => { off = true; };
+  }, [room, tick, notify]);
+  async function wantNotices() {
+    try {
+      if (notify) { window.localStorage.removeItem("agentcollab.notify"); setNotify(false); return; }
+      if (!("Notification" in window)) return;
+      const said = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+      if (said === "granted") { window.localStorage.setItem("agentcollab.notify", "1"); setNotify(true); }
+    } catch { /* not here */ }
+  }
+  const go = (i: Watch["items"][number]) => { setOpen(false); setFresh([]); if (i.ask && !i.task) onNeeds(i.room); else if (i.task) onPick(i.task, i.room); else onNeeds(i.room); };
   useEffect(() => { setSaid([]); }, [room]);
   useEffect(() => { if (open) box.current?.focus(); }, [open]);
   useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [said, busy]);
@@ -116,9 +144,19 @@ export default function Assistant({ room, tick, onPick }: { room: string; tick: 
   }
   // a task number in an answer opens that task
   const linked = (a: string) => a.split(/(#\d+)/).map((part, i) => (/^#\d+$/.test(part)
-    ? <button key={i} className="textlink" onClick={() => { setOpen(false); onPick(Number(part.slice(1))); }}>{part}</button> : part));
+    ? <button key={i} className="textlink" onClick={() => { setOpen(false); onPick(Number(part.slice(1)), room); }}>{part}</button> : part));
   const mood = m?.mood || "resting";
-  const count = (m?.waiting || 0) + (m?.stuck || 0);
+  const count = m?.items.length || 0;
+  const red = m?.items.some((i) => i.level === "red");
+
+  /** The callout sits beside the bubble, on the side with room for it. */
+  function calloutAt(): React.CSSProperties {
+    const r = bubble.current?.getBoundingClientRect();
+    if (!r) return { right: 16, bottom: 210 };
+    const w = Math.min(340, window.innerWidth - 24);
+    const left = Math.max(12, Math.min(r.right - w, window.innerWidth - 12 - w));
+    return r.top > 150 ? { left, width: w, bottom: window.innerHeight - r.top + 10 } : { left, width: w, top: r.bottom + 10 };
+  }
 
   return (
     <>
@@ -127,6 +165,13 @@ export default function Assistant({ room, tick, onPick }: { room: string; tick: 
           <header><h2>Ask about {room || "your projects"}</h2><button className="close" onClick={() => setOpen(false)}>Close</button></header>
           <ol className="qa" aria-live="polite">
             <li><p className="a">{m ? linked(clean(m.line)) : "One moment…"}</p></li>
+            {m && m.items.length > 0 && (
+              <li className="attn"><p className="q">Needs you now</p>
+                <ul>{m.items.map((i) => (
+                  <li key={i.id} className={i.level}><button onClick={() => go(i)}><span className="lamp" aria-hidden="true" />
+                    <span>{clean(i.text)}{!room && <span className="quiet"> in {i.room}</span>}</span></button></li>
+                ))}</ul></li>
+            )}
             {said.map((x, i) => (<li key={i}><p className="q">{x.q}</p><p className="a">{linked(x.a)}</p></li>))}
             {busy && <li><p className="a quiet">Looking…</p></li>}
             <li ref={end} aria-hidden="true" />
@@ -137,11 +182,18 @@ export default function Assistant({ room, tick, onPick }: { room: string; tick: 
             <input id="askq" ref={box} value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask, or a task as in #12" disabled={busy} />
             <button className="go" disabled={busy || !text.trim()}>Ask</button>
           </form>
-          <p className="quiet small">Answered from the hub's own record, with no model. For the agents themselves, write in Chat.</p>
+          <p className="quiet small">I watch every change on the hub and say so here when something is stuck or waits for you.{" "}
+            {typeof window !== "undefined" && "Notification" in window && <button className="textlink" onClick={() => void wantNotices()}>{notify ? "Stop notifying me on this device" : "Also notify me on this device"}</button>}</p>
         </section>
       )}
+      {!open && fresh.length > 0 && (
+        <div className={`callout ${fresh[0].level}`} role="alert" style={calloutAt()}>
+          <button className="msg" onClick={() => go(fresh[0])}>{clean(fresh[0].text)}{fresh.length > 1 ? ` (and ${fresh.length - 1} more)` : ""}</button>
+          <button className="x" onClick={() => setFresh([])} aria-label="Dismiss">×</button>
+        </div>
+      )}
       <div className={`assistant ${at ? "placed" : ""}`} style={at ? { left: `${at.x * 100}%`, top: `${at.y * 100}%` } : undefined}>
-        <button ref={bubble} className={`bubble ${mood}`} aria-expanded={open} onPointerDown={down} onPointerMove={move} onPointerUp={up}
+        <button ref={bubble} className={`bubble ${mood} ${red ? "alarm" : ""}`} aria-expanded={open} onPointerDown={down} onPointerMove={move} onPointerUp={up}
           onPointerCancel={() => { drag.current = null; }} onKeyDown={keys} title="Drag me anywhere"
           aria-label={open ? "Close the assistant" : `Ask the assistant${count ? `: ${count} to look at` : ""}. Drag to move it.`}>
           <Face mood={mood} />

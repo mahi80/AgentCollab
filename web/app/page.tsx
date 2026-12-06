@@ -10,6 +10,7 @@ import Board from "@/components/Board";
 import Docs from "@/components/Docs";
 import Team from "@/components/Team";
 import NewProject from "@/components/NewProject";
+import Phases from "@/components/Phases";
 import Sheet from "@/components/Sheet";
 import Drawer from "@/components/Drawer";
 import Needs from "@/components/Needs";
@@ -19,7 +20,7 @@ import { STATES, type Home, type Project, type State, type TaskView } from "@/li
 
 type Tab = "map" | "board" | "chat" | "docs" | "team" | "activity";
 type Where = { room: string; task: number | null; tab: Tab; doc: number | null };
-const TABS: { key: Tab; word: string }[] = [{ key: "docs", word: "Documents" }, { key: "map", word: "Map" }, { key: "board", word: "Board" }, { key: "chat", word: "Chat" },
+const TABS: { key: Tab; word: string }[] = [{ key: "docs", word: "Documents" }, { key: "map", word: "Graph" }, { key: "board", word: "Board" }, { key: "chat", word: "Chat" },
   { key: "team", word: "Team" }, { key: "activity", word: "Activity" }];
 
 function read(): Where {
@@ -163,7 +164,7 @@ export default function Page() {
           </Sheet>
         )}
         {account && <AccountSheet onClose={() => setAccount(false)} />}
-        <Assistant room="" tick={tick} onPick={() => undefined} />
+        <Assistant room="" tick={tick} onPick={(id, room) => go({ room, task: id, tab: "map", doc: null })} onNeeds={(room) => go({ room, task: null, tab: "map", doc: null })} />
         <p className="foot">Signed in as {homeData.me.name}. <button className="textlink" onClick={() => setAccount(true)}>Tokens, laptops and people</button>. Hub {homeData.version}. <a href="/?view=classic">Classic view</a>. <button className="textlink" onClick={() => { api.signOut().finally(() => { window.location.href = "/"; }); }}>Sign out</button></p>
       </main></ActorsProvider>
     );
@@ -197,9 +198,14 @@ export default function Page() {
       {where.tab === "team" && <Team room={where.room} tick={tick} />}
       {where.tab === "chat" && <Chat room={where.room} tick={tick} onPick={(id) => go({ task: id })} />}
       {where.tab === "docs" && <Docs room={where.room} tick={tick} picked={where.doc} onPick={(id) => go({ doc: id })} />}
-      {where.tab === "map" && !proj && !trouble && <p className="quiet pad">Drawing the map…</p>}
-      {where.tab === "map" && proj && proj.flow.nodes.length === 0 && <p className="quiet pad">No tasks yet. Once a plan is approved, each task is a plate here, joined to the one that comes next.</p>}
-      {where.tab === "map" && proj && proj.flow.nodes.length > 0 && <TrackMap flow={proj.flow} picked={where.task} lit={lit} onPick={(id) => go({ task: id })} />}
+      {where.tab === "map" && (
+        <section className="graph" aria-label="Where the project is">
+          {proj && <Phases phases={proj.phases} onPick={(id) => go({ task: id })} onNeeds={() => setPanel(true)} />}
+          {!proj && !trouble && <p className="quiet pad">Drawing the graph…</p>}
+          {proj && proj.flow.nodes.length === 0 && <p className="quiet pad">No tasks yet. Once a plan is approved, its tasks are drawn here, each linked to what comes after it.</p>}
+          {proj && proj.flow.nodes.length > 0 && <TrackMap flow={proj.flow} picked={where.task} lit={lit} onPick={(id) => go({ task: id })} />}
+        </section>
+      )}
       {proj && proj.agents.some((a) => a.on.length) && (
         <footer className="crew" aria-label="Who is working now">
           {proj.agents.filter((a) => a.on.length).map((a) => (
@@ -207,7 +213,7 @@ export default function Page() {
           ))}
         </footer>
       )}
-      <Assistant room={where.room} tick={tick} onPick={(id) => go({ task: id, tab: where.tab === "board" ? "board" : "map" })} />
+      <Assistant room={where.room} tick={tick} onPick={(id) => go({ task: id, tab: where.tab === "board" ? "board" : "map" })} onNeeds={() => setPanel(true)} />
       {panel && proj && <div className="sheet"><Needs asks={proj.needs} room={where.room} onDone={() => void load()} onPick={(id) => { setPanel(false); go({ task: id, tab: "map" }); }} onDoc={(id) => { setPanel(false); go({ tab: "docs", doc: id, task: null }); }} /></div>}
       {where.task && <Drawer view={view} room={where.room} onPick={(id) => go({ task: id })} onClose={() => go({ task: null })} onChanged={() => { setTick((n) => n + 1); void load(); }} />}
     </main></ActorsProvider>
