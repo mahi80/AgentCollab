@@ -159,7 +159,7 @@ export type Board = { room: string; columns: { key: string; title: string; total
 export const board = (room: string) => ask<Board>(`/app/data/board?room=${encodeURIComponent(room)}`);
 export const newTask = (t: { room: string; title: string; detail: string; assignee: string; requires: string; paths: string; after: string; budget: number | null; how: "task" | "plan" }) =>
   change("/app/data/task", t) as Promise<{ id: number | null }>;
-export const act = (id: number, body: { action: "pause" | "resume" | "reopen" | "pr" | "assign" | "move"; reason?: string; agent?: string; to?: string }) =>
+export const act = (id: number, body: { action: "pause" | "resume" | "reopen" | "pr" | "assign" | "move" | "close"; reason?: string; agent?: string; to?: string }) =>
   change(`/app/data/task/${id}/act`, body) as Promise<{ ok: boolean }>;
 
 /* ---- how a project is run ---- */

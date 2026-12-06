@@ -186,6 +186,12 @@ def test_the_board_and_what_a_person_does_with_a_task(hub, admin, agent):
 
     view = c.get(f"/app/data/task/{first['id']}").json()
     assert view["can"] == ["pause", "reopen", "assign"] and "shop-frontend" in view["agents"]
+    spare = admin.create_task("shop", "Asked for by mistake", requires=["code"])
+    assert c.get(f"/app/data/task/{spare['id']}").json()["can"] == ["assign", "close"]
+    assert c.post(f"/app/data/task/{first['id']}/act", json={"action": "close"}, headers=app).status_code == 409
+    shut = c.post(f"/app/data/task/{spare['id']}/act", json={"action": "close", "reason": "duplicate"}, headers=app)
+    assert shut.status_code == 200 and admin.task(spare["id"])["status"] == "done"
+    assert "closed by" in admin.task(spare["id"])["result"] and "duplicate" in admin.task(spare["id"])["result"]
     act = f"/app/data/task/{first['id']}/act"
     assert c.post(act, json={"action": "pause"}).status_code == 403
     assert c.post(act, json={"action": "explode"}, headers=app).status_code == 404

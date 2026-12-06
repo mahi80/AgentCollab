@@ -27,18 +27,19 @@ function Chip({ t, onPick }: { t: TaskBrief; onPick: (id: number) => void }) {
 }
 
 /** One task: which step it is at, what it waits for, the tasks before and after it, and what happened to it. */
-const DO: Record<string, string> = { pause: "Pause", resume: "Resume", pr: "Open its pull request", reopen: "Back to To do" };
+const DO: Record<string, string> = { pause: "Pause", resume: "Resume", pr: "Open its pull request", reopen: "Back to To do", close: "Close, not needed" };
 
 /** What a person can do with the task as it stands. Pausing asks why; the reason goes on the task's record. */
 function Actions({ view, onDone }: { view: TaskView; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");
-  const [why, setWhy] = useState<string | null>(null);        // open while a pause is being explained
+  const [why, setWhy] = useState<string | null>(null);        // open while a pause or a closing is being explained
+  const [doing, setDoing] = useState<"pause" | "close">("pause");
   const [to, setTo] = useState("");
   const id = view.task.id;
   if (!view.can.length) return null;
 
-  async function run(action: "pause" | "resume" | "reopen" | "pr" | "assign", extra: { reason?: string; agent?: string } = {}) {
+  async function run(action: "pause" | "resume" | "reopen" | "pr" | "assign" | "close", extra: { reason?: string; agent?: string } = {}) {
     setBusy(true); setSaid("");
     try { await act(id, { action, ...extra }); setWhy(null); setTo(""); onDone(); }
     catch (e) { setSaid((e as Error).message); } finally { setBusy(false); }
@@ -48,14 +49,14 @@ function Actions({ view, onDone }: { view: TaskView; onDone: () => void }) {
       <div className="row">
         {view.can.filter((a) => a !== "assign").map((a) => (
           <button key={a} disabled={busy} className={a === "pr" || a === "resume" ? "yes" : ""}
-            onClick={() => (a === "pause" ? setWhy("") : void run(a as "resume" | "reopen" | "pr"))}>{DO[a]}</button>
+            onClick={() => (a === "pause" || a === "close" ? (setDoing(a), setWhy("")) : void run(a as "resume" | "reopen" | "pr"))}>{DO[a]}</button>
         ))}
       </div>
       {why !== null && (
-        <form className="whyform" onSubmit={(e) => { e.preventDefault(); void run("pause", { reason: why }); }}>
-          <label htmlFor={`why-pause-${id}`}>Why pause it?</label>
-          <input id={`why-pause-${id}`} value={why} onChange={(e) => setWhy(e.target.value)} autoFocus placeholder="The agent reads this when it is resumed" />
-          <div className="row"><button className="yes" disabled={busy}>Pause</button><button type="button" onClick={() => setWhy(null)} disabled={busy}>Cancel</button></div>
+        <form className="whyform" onSubmit={(e) => { e.preventDefault(); void run(doing, { reason: why }); }}>
+          <label htmlFor={`why-pause-${id}`}>{doing === "pause" ? "Why pause it?" : "Why is it not needed?"}</label>
+          <input id={`why-pause-${id}`} value={why} onChange={(e) => setWhy(e.target.value)} autoFocus placeholder={doing === "pause" ? "The agent reads this when it is resumed" : "Kept on the task's record"} />
+          <div className="row"><button className="yes" disabled={busy}>{doing === "pause" ? "Pause" : "Close the task"}</button><button type="button" onClick={() => setWhy(null)} disabled={busy}>Cancel</button></div>
         </form>
       )}
       {view.can.includes("assign") && view.agents.length > 0 && (

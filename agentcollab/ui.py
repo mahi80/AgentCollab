@@ -1022,6 +1022,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             out.append("reopen")
         if status not in ("done", "merged", "dropped") and t["kind"] != "review":
             out.append("assign")
+        if status in ("open", "blocked", "failed") and t["kind"] == "work" and not t.get("pr_number"):
+            out.append("close")             # asked for by mistake, or no longer needed: nobody works on it
         return out
 
     @app.get("/app/data/board", include_in_schema=False)
@@ -1087,7 +1089,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
 
     @app.post("/app/data/task/{tid}/act", include_in_schema=False)
     async def app_task_act(request: Request, tid: int):
-        """Pause, resume, reopen, open its pull request, give it to an agent, or move it to another column of the
+        """Pause, resume, reopen, close, open its pull request, give it to an agent, or move it to another column of the
         board (which is one of the first three, or a reason in words why the card stays where it is)."""
         me = app_need(request, mutate=True)
         body = await request.json()
@@ -1104,6 +1106,12 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         elif action in ("pause", "resume"):
             status, got = await api(request, "POST", f"/api/tasks/{tid}/{action}",
                                     json={"reason": f"{why or action} by {me['name']}"})
+        elif action == "close":
+            if "close" not in acts(me, t):
+                raise HTTPException(409, f"#{tid} cannot be closed as it stands: it is being worked on, has a pull "
+                                         "request, or is not yours to close")
+            status, got = await api(request, "POST", f"/api/tasks/{tid}/complete", json={
+                "status": "done", "result": f"closed by {me['name']} with no work done: {why or 'not needed'}"})
         elif action == "pr":
             status, got = await api(request, "POST", f"/api/tasks/{tid}/pr", json={})
         elif action == "assign":
