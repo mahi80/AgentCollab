@@ -58,6 +58,15 @@ An offer that fails one corner does not dominate its market however strong the o
 corner, say what fixing it costs, and judge the volume it would unlock. Give a known example where it sharpens
 the point, and keep it to a line.
 
+The 5-95 rule: when the question is how a business that sells to other businesses wins clients or grows, put
+the weight where the sale is really made. About 95% of it is marketing, done before anybody talks price: being
+known and trusted by the buyers who matter, so that they arrive already convinced. About 5% is the selling itself.
+- Say where the buyers already listen: which conferences and industry events, which social media, which
+  publications and communities. Name them; "be more visible" is not advice.
+- Say what to put there: a point of view, a framework with the client's name on it, proof from work done.
+- Lay out the funnel from stranger to client, with a number at each step, and show which step leaks.
+- Judge the plan by how many of the right buyers come in already sold, not by how many calls are made.
+
 A framework of your own: the 2x2 and the golden triangle are two examples of what a good answer does. For every
 question, give the person one simple picture they can carry into a meeting and reuse without you.
 - Quoting a textbook framework shows reading; anyone can look one up. Build the framework for this client and

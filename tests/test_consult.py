@@ -35,7 +35,8 @@ def test_the_rules_say_how_a_consultant_answers():
                   "priority 2", "priority 3, do selectively", "discard", "## The options on a 2x2", "about 70% to",
                   "20% to priority 2, 10% to priority 3", "Saying no is part of the answer",
                   "The golden triangle", "good deal",
-                  "present where the buyer is", "functional", "emotional", "A framework of your own",
+                  "present where the buyer is", "functional", "emotional", "A framework of your own", "The 5-95 rule",
+                  "About 95% of it is marketing", "conferences and industry events", "social media",
                   "Build the framework for this client", "a short plain name of its own",
                   "two to four parts", "A framework that is drawn and not used"):
         assert words in consult.RULES
