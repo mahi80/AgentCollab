@@ -494,6 +494,33 @@ class Client:
         return self._call("GET", "/api/locks")
 
     # approvals
+    def connectors(self) -> dict:
+        """What agents may ask to do outside code here: email, slack, hubspot, and the named web addresses."""
+        return self._call("GET", "/api/connectors")
+
+    def take_action(self, room: str, kind: str, payload: dict, task_id: int | None = None) -> dict:
+        """Ask to act outside code (kind: email, slack, hubspot, webhook). It waits for a lead or an admin;
+        wait_for_approval(id) says how it went: its status, and in 'options' what happened."""
+        return self._call("POST", "/api/actions", json={"room": room, "kind": kind, "payload": payload,
+                                                       "task_id": task_id})
+
+    def set_hook(self, agent: str, url: str) -> dict:
+        """Make an agent a web address (n8n, Zapier, a service): the hub hands it work by POST. Returns the
+        secret that signs each call, shown this once. url='' takes it away."""
+        return self._call("PUT", f"/api/agents/{agent}/hook", json={"url": url})
+
+    def set_projects(self, person: str, projects: list[str]) -> dict:
+        """The projects a person sees and works in (an admin's to set); none: every project."""
+        return self._call("PUT", f"/api/people/{person}/projects", json={"projects": projects})
+
+    def export_doc(self, artifact_id: int, as_: str = "pptx", version: int | None = None) -> bytes:
+        """A document as a PowerPoint deck (pptx) or a PDF (pdf)."""
+        params = {"as": as_, **({"version": version} if version else {})}
+        r = self.http.get(f"/api/artifacts/{artifact_id}/export", params=params)
+        if r.status_code >= 400:
+            raise HubError(f"{r.status_code}: {r.text[:300]}", r.status_code)
+        return r.content
+
     def request_approval(self, room: str, action: str, detail: str = "") -> dict:
         return self._call("POST", "/api/approvals", json={"room": room, "action": action, "detail": detail})
 

@@ -25,7 +25,9 @@ export default function AccountSheet({ onClose }: { onClose: () => void }) {
   const [lname, setLname] = useState("");
   const [email, setEmail] = useState("");
   const [access, setAccess] = useState("developer");
-  const [sure, setSure] = useState("");               // what is about to be removed, until it is confirmed
+  const [sure, setSure] = useState("");
+  const [projFor, setProjFor] = useState("");          // whose projects are being chosen
+  const [pick, setPick] = useState<string[]>([]);               // what is about to be removed, until it is confirmed
 
   const load = useCallback(() => api.account().then((x) => { setA(x); setNote(""); }).catch((e) => setNote(e.message)), []);
   useEffect(() => { void load(); }, [load]);
@@ -99,12 +101,22 @@ export default function AccountSheet({ onClose }: { onClose: () => void }) {
             <ul className="rows tall">{a.people.map((p) => (
               <li key={p.name} className={p.gone ? "gone" : ""}>
                 <span className="grow"><b>{p.name}</b>{p.name === a.me.name ? <span className="quiet"> you</span> : null}{p.operator ? <span className="quiet"> operator</span> : null}
-                  <span className="because">{p.emails.join(", ")}{p.emails.length ? ". " : ""}{p.agents} agent{p.agents === 1 ? "" : "s"}{p.laptops.length ? `, laptops: ${p.laptops.join(", ")}` : ""}</span></span>
+                  <span className="because">{p.emails.join(", ")}{p.emails.length ? ". " : ""}{p.agents} agent{p.agents === 1 ? "" : "s"}{p.laptops.length ? `, laptops: ${p.laptops.join(", ")}` : ""}</span>
+                  <span className="because">Projects: {p.access === "admin" ? "every one (an admin)" : p.projects?.length ? p.projects.join(", ") : "every one"}</span>
+                  {projFor === p.name && (
+                    <span className="picks">
+                      {(a.projects || []).map((w) => (
+                        <label key={w}><input type="checkbox" checked={pick.includes(w)} onChange={(e) => setPick(e.target.checked ? [...pick, w] : pick.filter((y) => y !== w))} /> {w}</label>))}
+                      <button className="go" disabled={busy} onClick={() => { void doing("projects", { name: p.name, projects: pick.join(",") }, pick.length ? `${p.name} sees ${pick.join(", ")} only.` : `${p.name} sees every project.`); setProjFor(""); }}>Save</button>
+                      <button disabled={busy} onClick={() => setProjFor("")}>Cancel</button>
+                      <span className="quiet">None ticked: every project.</span>
+                    </span>)}</span>
                 {p.gone ? (a.me.admin ? <button className={p.waiting ? "go" : ""} disabled={busy} onClick={() => void doing("access", { name: p.name, access: p.access }, p.waiting ? `${p.name} is let in, as a ${p.access}.` : `${p.name} is let back in.`)}>{p.waiting ? "Let in" : "Let back in"}</button> : <span className={`state ${p.waiting ? "working" : "failing"}`}>{p.waiting ? "Waits to be let in" : "Removed"}</span>)
                   : a.me.admin && !p.operator && p.name !== a.me.name ? (<>
                     <label className="sr" htmlFor={`acc-${p.name}`}>What {p.name} may do</label>
                     <select id={`acc-${p.name}`} value={p.access} disabled={busy} onChange={(e) => void doing("access", { name: p.name, access: e.target.value }, `${p.name} is a ${e.target.value} now.`)}>
                       {a.access.map((x) => <option key={x}>{x}</option>)}</select>
+                    {p.access !== "admin" && projFor !== p.name && <button disabled={busy} onClick={() => { setProjFor(p.name); setPick(p.projects || []); }}>Projects</button>}
                     {confirm(`p${p.name}`, "Remove", () => void doing("remove", { name: p.name }, `${p.name} is removed. No sign-in and no token of theirs works.`))}
                   </>) : <span className="state">{p.access}</span>}
               </li>

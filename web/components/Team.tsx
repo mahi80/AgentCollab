@@ -74,6 +74,7 @@ function AddAgents({ room, onClose, onAdded }: { room: string; onClose: () => vo
     setBusy(true); setNote("");
     try { setByHand(await api.registerAgent({ room, role, preset, name })); } catch (err) { setNote((err as Error).message); } finally { setBusy(false); }
   }
+  const [hook, setHook] = useState(""), [hookSecret, setHookSecret] = useState("");
   const picked = lib?.teams.find((t) => t.key === team), one = lib?.roles.find((r) => r.role === role);
   return (
     <Sheet title={`Add agents to ${room}`} onClose={onClose} busy={busy}>
@@ -86,6 +87,14 @@ function AddAgents({ room, onClose, onAdded }: { room: string; onClose: () => vo
             <div className="row"><button className="go" onClick={() => void navigator.clipboard.writeText(byHand.token)}>Copy</button></div>
             <p className="hint">In a clone of the project, with AGENTCOLLAB_URL set to {byHand.url} and AGENTCOLLAB_TOKEN set to this token: <code>{byHand.start}</code></p>
           </div>
+          <form className="once" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setNote("");
+              try { const got = await api.setHook(byHand.name, hook); setHookSecret(got.secret || ""); } catch (err) { setNote((err as Error).message); } finally { setBusy(false); } }}>
+            <p><b>Or make it a web address</b>: n8n, Zapier, Make or a service of yours. The hub sends it each task by POST, and it answers on the link the task carries.</p>
+            <label className="sr" htmlFor="hookurl">Its web address</label>
+            <input id="hookurl" type="url" value={hook} onChange={(e) => setHook(e.target.value.trim())} placeholder="https://n8n.example.com/webhook/…" disabled={busy || !!hookSecret} />
+            {!hookSecret && <div className="row"><button className="go" disabled={busy || !hook}>Use this address</button></div>}
+            {hookSecret && <><p>Every call is signed with this secret (header X-AgentCollab-Signature, HMAC-SHA256). Shown this once.</p><pre tabIndex={0}>{hookSecret}</pre></>}
+          </form>
           <div className="row end"><button className="go" onClick={() => onAdded(`${byHand.name} is registered. It works once you start it.`)}>Done</button></div>
         </div>
       )}

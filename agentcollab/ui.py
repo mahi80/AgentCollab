@@ -27,7 +27,7 @@ from markupsafe import Markup, escape
 from . import __version__, agentq, consult, flowmap, plainly
 from .people import ACCESS, decides, is_admin, who_decides
 from .policy import merged_policy
-from .signin import CALLBACK, NotListed, SignInError
+from .signin import CALLBACK, SSO_CALLBACK, NotListed, SignInError
 
 COOKIE = "ac_token"
 SIGNIN_COOKIE = "ac_signin"     # what a sign-in remembers while the browser is away at Google
@@ -40,7 +40,7 @@ LANE = {"open": "todo", "claimed": "doing", "mr_review": "review", "review": "re
 KIND_WORDS = {"question": "❓ Question", "merge": "🔀 Merge", "plan": "🗺️ Plan", "change": "✏️ Change request",
               "stage": "🚦 Stage gate",
               "policy": "⚠️ Policy", "artifact": "📄 Document", "generic": "🛂 Approval",
-              "permission": "🔐 Permission", "team": "👥 Team"}
+              "permission": "🔐 Permission", "team": "👥 Team", "action": "🧩 Action"}
 RUNTIMES = ["claude-code", "claude-desktop", "claude-code-ide", "codex-cli", "codex-app", "codex-ide", "qwen-code",
             "qoder", "qoder-cli", "gemini-cli", "copilot-cli", "cursor", "opencode", "claude-reasoning", "custom"]
 
@@ -252,6 +252,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             me = None
         if me:
             me["decides"], me["admin"] = decides(me), is_admin(me)
+            me["workspaces"] = [] if me["admin"] else list(me.get("workspaces") or [])  # none: every project
             me["mine"] = {a["name"] for a in store.list_agents()
                           if me["kind"] == "human" and a["owner"] == me["name"]}
         return me
@@ -267,8 +268,9 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         return f"{'https' if secure(request) else 'http'}://{request.headers.get('host') or request.url.netloc}"
 
     def login_page(request: Request, error: str | None = None, status: int = 200, waiting: str = "") -> HTMLResponse:
-        google = request.app.state.google
+        google, sso = request.app.state.google, request.app.state.sso
         return HTMLResponse(render("login.html", error=error, google=google.enabled, waiting=waiting,
+                                   sso=sso.label if sso.enabled else "",
                                    open=bool(google.enabled and google.open)), status_code=status)
 
 
@@ -302,6 +304,31 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         r = store.get_room(room)
         return r["workspace"] if r else None
 
+    def sees(me: dict, ws: str | None) -> bool:
+        """A person kept to some projects sees those (and the rooms of no project); anybody else sees all."""
+        return not ws or not me.get("workspaces") or ws in me["workspaces"]
+
+    def named(request: Request) -> set[str | None]:
+        """The projects a page's request is about: by ?room=, a task, a document or something that waits."""
+        path, params, query = request.url.path, request.path_params, request.query_params
+        out: set[str | None] = set()
+        for room in (query.get("room"), params.get("room")):
+            if room:
+                out.add(room_ws(room))
+        if str(params.get("tid", "")).isdigit():
+            t = store.get_task(int(params["tid"]))
+            if t:
+                out |= {t["workspace"], room_ws(t["room"])}
+        if str(params.get("aid", "")).isdigit():
+            if "/doc/" in path:
+                a = store.get_artifact(int(params["aid"]), with_versions=False)
+                out.add(a["workspace"] if a else None)
+            elif "/decide/" in path:
+                a = store.get_approval(int(params["aid"]))
+                if a:
+                    out.add(room_ws(a["room"]))
+        return out
+
     def my_laptops(me: dict) -> list[dict]:
         """This person's laptops that are reporting now: where they can start a worker."""
         return [m for m in store.list_machines() if m["online"] and m["owner"] == me["name"]]
@@ -316,7 +343,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         # to people only if the forward deployed engineer could not answer it
         with_architect = app.state.with_an_agent()
         out = [a for a in reversed(store.list_approvals("pending")) if (not room or a["room"] == room)
-               and (everything or a["id"] not in with_architect)]
+               and (everything or a["id"] not in with_architect) and sees(me, room_ws(a["room"]))]
         for a in out:
             a["artifact"] = store.version_for_approval(a["id"]) if a["kind"] == "artifact" else None
             a["word"] = KIND_WORDS.get(a["kind"], KIND_WORDS["generic"])
@@ -375,76 +402,93 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         return resp
 
     # ---------- sign in with Google ----------
-    @app.get("/ui/login/google", include_in_schema=False)
-    async def google_start(request: Request):
-        google = request.app.state.google
+    def signin_start(request: Request, google, back: str):
         if not google.enabled:
-            raise HTTPException(404, "Google sign-in is not set up on this hub")
-        url, kept = google.begin(public_url(request) + CALLBACK)
+            raise HTTPException(404, f"{google.label} sign-in is not set up on this hub")
+        try:
+            url, kept = google.begin(public_url(request) + back)
+        except SignInError as e:
+            return login_page(request, str(e), 503)
+        cookie_path = back.rsplit("/", 1)[0]
         resp = RedirectResponse(url, status_code=303)
         # Lax, not Strict: the browser has to send it when Google brings the person back
         resp.set_cookie(SIGNIN_COOKIE, base64.urlsafe_b64encode(json.dumps(kept).encode()).decode(), httponly=True,
-                        samesite="lax", secure=secure(request), max_age=600, path="/ui/login/google")
+                        samesite="lax", secure=secure(request), max_age=600, path=cookie_path)
         return resp
+
+    @app.get("/ui/login/google", include_in_schema=False)
+    async def google_start(request: Request):
+        return signin_start(request, request.app.state.google, CALLBACK)
+
+    @app.get("/ui/login/sso", include_in_schema=False)
+    async def sso_start(request: Request):
+        return signin_start(request, request.app.state.sso, SSO_CALLBACK)
 
     @app.get(CALLBACK, include_in_schema=False)
     async def google_back(request: Request, code: str = "", state: str = "", error: str = ""):
-        google = request.app.state.google
+        return await signin_back(request, request.app.state.google, CALLBACK, code, state, error)
+
+    @app.get(SSO_CALLBACK, include_in_schema=False)
+    async def sso_back(request: Request, code: str = "", state: str = "", error: str = ""):
+        return await signin_back(request, request.app.state.sso, SSO_CALLBACK, code, state, error)
+
+    async def signin_back(request: Request, google, back: str, code: str, state: str, error: str):
         if not google.enabled:
-            raise HTTPException(404, "Google sign-in is not set up on this hub")
+            raise HTTPException(404, f"{google.label} sign-in is not set up on this hub")
+        cookie_path, via = back.rsplit("/", 1)[0], google.key
         try:
             kept = json.loads(base64.urlsafe_b64decode(request.cookies.get(SIGNIN_COOKIE, "") or "e30="))
         except ValueError:
             kept = {}
         try:
             if error or not code:
-                raise SignInError("Google sign-in was cancelled." if error == "access_denied"
-                                  else "Google sign-in did not finish. Start again.")
+                raise SignInError(f"{google.label} sign-in was cancelled." if error == "access_denied"
+                                  else f"{google.label} sign-in did not finish. Start again.")
             who = await asyncio.to_thread(google.finish, code, state, kept, False)
             # Who may come in: the operator's list, or somebody an admin invited (with the access they then get)
             invite = store.invite_for(who["email"], who["domain"])
             stranger = not who["listed"] and not invite         # let in only because sign-in is open
             if stranger and not google.open:
                 raise NotListed(who["email"])
-            known = store.identity("google", who["subject"])
+            known = store.identity(via, who["subject"])
             person = store.get_agent(known["agent"]) if known else None
             if not person or person["kind"] != "human":
                 wanted = who["wanted"] or (invite["name"] if invite and not invite["email"].startswith("@") else "")
                 person = store.person_for(wanted or None, who["email"],
                                           access=invite["access"] if invite else "developer")
                 if stranger and google.open == "wait":
-                    store.link_identity("google", who["subject"], who["email"], person["name"])
+                    store.link_identity(via, who["subject"], who["email"], person["name"])
                     person = store.hold_person(person["name"])
                     admins = " ".join(f"@{p['name']}" for p in store.people() if p["access"] == "admin"
                                       and not p["disabled"])
                     from .hub import HUB
                     await events.emit("message", store.post_message(
-                        "general", HUB, f"🔔 {who['email']} signed in with Google and waits to be let in "
+                        "general", HUB, f"🔔 {who['email']} signed in with {google.label} and waits to be let in "
                                         f"{admins}: Tokens, laptops and people → People.", kind="system"))
-                    store.audit("hub", "signin.waiting", who["email"], {"via": "google", "person": person["name"]})
+                    store.audit("hub", "signin.waiting", who["email"], {"via": via, "person": person["name"]})
             if person.get("waiting"):
                 resp = login_page(request, None, 200, waiting=who["email"])
-                resp.delete_cookie(SIGNIN_COOKIE, path="/ui/login/google")
+                resp.delete_cookie(SIGNIN_COOKIE, path=cookie_path)
                 return resp
             if person["disabled"]:
                 raise NotListed(who["email"], f"{who['email']} was removed from this hub. An admin of it can let "
                                               "you back in.")
             if invite:
                 store.accept_invite(invite["id"], person["name"])
-            store.link_identity("google", who["subject"], who["email"], person["name"])
-            token = store.start_login(person["name"], "google", who["email"])
+            store.link_identity(via, who["subject"], who["email"], person["name"])
+            token = store.start_login(person["name"], via, who["email"])
         except SignInError as e:
             if isinstance(e, NotListed):
-                store.audit("hub", "signin.refused", e.email, {"via": "google"})
+                store.audit("hub", "signin.refused", e.email, {"via": via})
             resp = login_page(request, str(e), 403)
-            resp.delete_cookie(SIGNIN_COOKIE, path="/ui/login/google")
+            resp.delete_cookie(SIGNIN_COOKIE, path=cookie_path)
             return resp
-        store.audit(person["name"], "signin", who["email"], {"via": "google"})
+        store.audit(person["name"], "signin", who["email"], {"via": via})
         # A page, not a redirect: the session cookie is SameSite=Strict, and a browser does not send that along a
         # chain of redirects that began at Google. From this page the next request starts here.
         resp = HTMLResponse(render("signed_in.html", person=person["name"]))
         resp.set_cookie(COOKIE, token, httponly=True, samesite="strict", secure=secure(request), max_age=7 * 86400)
-        resp.delete_cookie(SIGNIN_COOKIE, path="/ui/login/google")
+        resp.delete_cookie(SIGNIN_COOKIE, path=cookie_path)
         return resp
 
     # ---------- actions (all through the API) ----------
@@ -458,6 +502,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             raise HTTPException(401, "sign in")
         if mutate and request.headers.get("X-AgentCollab") != "app":
             raise HTTPException(403, "missing X-AgentCollab header")
+        if me.get("workspaces") and not all(sees(me, w) for w in named(request)):
+            raise HTTPException(404, "no such project")     # one this person is not in is not there for them
         return me
 
     def brief_task(t: dict) -> dict:
@@ -521,7 +567,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         out = []
         for ws in store.list_workspaces():
             room = store.get_room(ws["name"])
-            if not room:
+            if not room or not sees(me, ws["name"]):
                 continue
             tasks = [t for t in store.list_tasks(room=room["name"]) if t["kind"] not in flowmap.SIDE]
             flow = flowmap.layout(tasks, {t["id"]: w for t in tasks if (w := app.state.stalled(t))})
@@ -620,7 +666,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             if not any(x.get("task") == t["id"] for x in out):
                 out.append({"id": f"ci-{t['id']}-{t.get('ci_sha') or ''}", "level": "red", "room": t["room"],
                             "task": t["id"], "text": f"CI failed on #{t['id']} {t['title']}"[:240]})
-        for ws in ({room_ws(room)} if room else {w["name"] for w in store.list_workspaces()}) - {None}:
+        for ws in ({room_ws(room)} if room else {w["name"] for w in store.list_workspaces() if sees(me, w["name"])}) \
+                - {None}:
             team = app.state.staffing.view(ws) if store.get_workspace(ws) else {}
             said = {x.get("task") for x in out}
             for x in team.get("attention") or []:
@@ -884,6 +931,13 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         in the classic view."""
         from .roles import PRESET_RUNTIME
         me = app_need(request, mutate=True)
+        if action == "hook":                    # the agent is a web address: n8n, Zapier, a service
+            body = await request.json()
+            status, got = await api(request, "PUT", f"/api/agents/{quote(name, safe='')}/hook",
+                                    json={"url": str(body.get("url") or "").strip()})
+            if status >= 400:
+                raise HTTPException(status, err(status, got) or "not set")
+            return {"ok": True, "machine": "", "secret": got.get("secret") if isinstance(got, dict) else None}
         if action not in ("start", "stop"):
             raise HTTPException(404, "unknown action")
         body = await request.json()
@@ -1057,9 +1111,10 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             "people": [{"name": x["name"], "access": x.get("access") or "", "emails": x.get("emails") or [],
                         "agents": len(x.get("agents") or []), "laptops": x.get("laptops") or [],
                         "operator": bool(x.get("operator")), "gone": bool(x.get("disabled")),
-                        "waiting": bool(x.get("waiting"))}
+                        "waiting": bool(x.get("waiting")), "projects": x.get("projects") or []}
                        for x in (people if status < 400 and isinstance(people, list) else [])],
             "alerts": told.get("channels") if isinstance(told, dict) else None,
+            "projects": [w["name"] for w in store.list_workspaces()] if me.get("admin") else [],
             "invites": None if not isinstance(invites, dict) else {
                 "google": bool(invites.get("google")),
                 "list": [{"id": i["id"], "email": i["email"], "access": i["access"], "by": i.get("invited_by") or "",
@@ -1086,10 +1141,12 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             "access": ("PUT", f"/api/people/{quote(name, safe='')}", {"access": str(body.get("access") or "")}),
             "remove": ("DELETE", f"/api/people/{quote(name, safe='')}", None),
             "alert-test": ("POST", "/api/alerts/test", {}),
+            "projects": ("PUT", f"/api/people/{quote(name, safe='')}/projects",
+                         {"projects": [x.strip() for x in str(body.get("projects") or "").split(",") if x.strip()]}),
         }
         if what not in calls:
             raise HTTPException(404, "unknown change")
-        if what in ("laptop", "laptop-remove", "access", "remove") and not name:
+        if what in ("laptop", "laptop-remove", "access", "remove", "projects") and not name:
             raise HTTPException(422, "it needs a name")
         method, path, payload = calls[what]
         status, got = await (api(request, method, path, json=payload) if payload is not None
@@ -1656,7 +1713,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         """What Agent Q sees: the room's tasks when a room is open, else every room's; what waits for this person."""
         room = room if room and store.get_room(room) else ""
         needs = [a for a in waiting(me) if not room or a["room"] == room]
-        tasks = [{**t, "stalled": app.state.stalled(t)} for t in store.list_tasks(room=room or None)]
+        tasks = [{**t, "stalled": app.state.stalled(t)} for t in store.list_tasks(room=room or None)
+                 if sees(me, t["workspace"]) and sees(me, room_ws(t["room"]))]
         return agentq.look(tasks, needs)
 
     @app.get("/ui/q/ask", include_in_schema=False)

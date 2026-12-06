@@ -118,6 +118,9 @@ One agent in one terminal is great for one change. Once you run several, you bec
 | Visibility | A web app with live updates (Next.js, served by the hub itself; nothing else to host). Per project: **Documents** (what was asked and the design, with diagrams drawn in the page), a **Graph** of the tasks with a lamp per station (Requirements, Design, Plan, Build, Review, Merged: green done, blue under way, amber waits for you, red stuck; click one for who is on what), a **Board** you rearrange, **Chat** where every speaker wears its role (forward deployed engineer, tech lead, builder, reviewer, hub, person), **Team** and **Activity** (progress, changes, requests, laptops, the record). An **assistant** in the corner watches every event and tells you first when something is stuck or waits for you. A GitHub-style **diff viewer** shows each change while it is written |
 | Client-ready output | Any answer or document downloads as a **PowerPoint deck** or a **PDF**: a cover, a slide per section, real tables |
 | Nobody misses a decision | What waits for a person is sent to **Slack**, **Microsoft Teams** or **email**, once, with a link straight to it |
+| Bring any agent | LangGraph, CrewAI, the OpenAI Agents SDK, JavaScript agents, or a web address (n8n, Zapier) join a project as teammates |
+| Agents that act, with your yes | Agents ask to send an email, post in Slack, update HubSpot or trigger a Zapier/n8n flow; a lead approves the exact words first |
+| One hub, several clients | Keep each person to their own projects; sign in with Google or your company's Okta, Entra ID, Auth0 or Keycloak |
 | Never stuck on a limit | A worker whose CLI hits a usage or rate limit runs the same step again on an **open model** (Ollama, OpenRouter, vLLM: anything OpenAI-compatible). Planning and reviews keep their own model |
 | Your files, kept | Every document's original bytes are kept in the **database**, so a hub whose disk is wiped on deploy loses nothing; approved design goes to the repository as a **pull request** under `docs/design/` |
 | Sign in with Google | A sign-in page with Google; any Google account can be let in, held until an admin says yes, or straight in. Tokens still work for terminals and scripts |
@@ -202,12 +205,12 @@ The full flow, from a requirement to a deploy, with every step a person decides:
 | [First real run](docs/PILOT.md) | The pilot command, its options and what to do when it stops |
 | [Deploy on Render](docs/RENDER.md) | The hub and PostgreSQL from a Blueprint, with Google sign-in |
 | [Security](docs/GUIDE.md#security) | Tokens, limits, review per commit, what agents can and can't reach |
-| [MCP tools (67)](docs/GUIDE.md#mcp-tools-67) | Every tool an agent can call |
+| [MCP tools (69)](docs/GUIDE.md#mcp-tools-69) | Every tool an agent can call |
 | [Changelog](CHANGELOG.md) | What each release added |
 
 ## Status
 
-Version 0.46.1. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
+Version 0.47.0. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
 
 ## Paid support from the author
 

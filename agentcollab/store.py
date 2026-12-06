@@ -330,6 +330,13 @@ create table if not exists artifact_versions(
     created_at real not null,
     unique(artifact_id, version)
 );
+create table if not exists agent_hooks(           -- an agent that is a web address: the hub hands it work by POST
+    agent text not null, url text not null,
+    secret text not null,                         -- signs each call (HMAC-SHA256), so the service knows it is the hub
+    created_by text not null, created_at real not null, unique(agent));
+create table if not exists hook_calls(            -- one task handed to such an agent, and the link it answers on
+    secret text not null,                         -- the hash of the answer link's secret, never the secret
+    task_id integer not null, agent text not null, at real not null, answered real, unique(secret));
 create table if not exists alerts_sent(           -- what was already told outside the hub (Slack, Teams, email)
     ref text not null, at real not null, unique(ref));
 create table if not exists artifact_blobs(        -- each version's original file, in the database itself: a host
@@ -1080,6 +1087,36 @@ class Store:
             self._x("delete from artifact_blobs where version_id=?", (version_id,))
             self._x("insert into artifact_blobs(version_id, data) values(?,?)", (version_id, bytes(data)))
         return True
+
+    def set_hook(self, agent: str, url: str, secret: str, by: str, at: float) -> None:
+        with self._lock:
+            self._x("delete from agent_hooks where agent=?", (agent,))
+            if url:
+                self._x("insert into agent_hooks(agent, url, secret, created_by, created_at) values(?,?,?,?,?)",
+                        (agent, url, secret, by, at))
+
+    def hooks(self) -> list[dict]:
+        return [dict(r) for r in self._q("select * from agent_hooks order by agent")]
+
+    def hook_of(self, agent: str) -> dict | None:
+        r = self._q("select * from agent_hooks where agent=?", (agent,))
+        return dict(r[0]) if r else None
+
+    def add_hook_call(self, secret_hash: str, task_id: int, agent: str, at: float) -> None:
+        with self._lock:
+            self._x("insert into hook_calls(secret, task_id, agent, at) values(?,?,?,?)",
+                    (secret_hash, task_id, agent, at))
+
+    def hook_call(self, secret_hash: str) -> dict | None:
+        r = self._q("select * from hook_calls where secret=?", (secret_hash,))
+        return dict(r[0]) if r else None
+
+    def open_hook_calls(self, agent: str) -> list[dict]:
+        return [dict(r) for r in self._q("select * from hook_calls where agent=? and answered is null", (agent,))]
+
+    def answer_hook_call(self, secret_hash: str, at: float) -> None:
+        with self._lock:
+            self._x("update hook_calls set answered=? where secret=?", (at, secret_hash))
 
     def alerted(self, refs: list[str]) -> set[str]:
         """Which of these were already sent out."""
@@ -1987,6 +2024,9 @@ class Store:
         return [_row(r) for r in self._q("select * from locks order by resource")]
 
     # ---------- approvals ----------
+    def set_approval_options(self, aid: int, options: list[str]) -> None:
+        self._x("update approvals set options=? where id=?", (json.dumps(options), aid))
+
     def request_approval(self, room: str, requester: str, action: str, detail: str = "", kind: str = "generic",
                          task_id: int | None = None, ref: str | None = None,
                          options: list[str] | None = None) -> dict:

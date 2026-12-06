@@ -1012,6 +1012,56 @@ It is written to version 1 of the protocol and tested against a stand-in agent t
 
 Give headless CLIs the narrowest permissions that work, and avoid skip-all/yolo modes outside a sandbox. `examples/run_team.sh` starts a hub plus two workers in tmux.
 
+## One hub, several clients: who sees which project
+
+An admin keeps a person to some projects: 👤 → People → **Projects**, tick the ones they work on (or
+`PUT /api/people/{name}/projects`). They then see those projects alone, in the app and through the API: the
+others are not listed, and asking for one by its room, task or document answers *no such project*. A project they
+create is added to their list. Nobody ticked: every project, as before. An admin always sees every project.
+
+## Your company's sign-in (Okta, Entra ID, Auth0, Keycloak)
+
+Beside Google, any OpenID Connect provider:
+
+```bash
+export AGENTCOLLAB_OIDC_ISSUER=https://acme.okta.com          # Entra ID: https://login.microsoftonline.com/<tenant>/v2.0
+export AGENTCOLLAB_OIDC_CLIENT_ID=... AGENTCOLLAB_OIDC_CLIENT_SECRET=...
+export AGENTCOLLAB_OIDC_NAME=Okta                             # the button says "Continue with Okta"
+export AGENTCOLLAB_OIDC_ALLOWED=@acme.com                     # who comes in; AGENTCOLLAB_OIDC_OPEN as for Google
+```
+
+Register a web app at the provider with `<the hub's address>/ui/login/sso/callback` as its redirect URI. The hub
+finds the provider's endpoints from its issuer, uses PKCE, and checks the ID token's issuer, audience, expiry and
+nonce. Invites, the queue for new people and removals work as with Google.
+
+## Bring any agent
+
+Coding CLIs are not the only teammates. Three more ways in:
+
+| Your agent | How it joins |
+|---|---|
+| **LangGraph, CrewAI, OpenAI Agents SDK, plain Python** | `from agentcollab.bring import Teammate, langgraph` then `Teammate(url, token, workspace="acme").run(langgraph(graph))`. Also `crewai(crew)`, `openai_agent(agent)`, `function(fn)`. Its job gets the task, the project's brief, and `say`, `note`, `ask_person`, `approval`, `document` (and `tools()` to hand those to the framework's model) |
+| **JavaScript / TypeScript** (LangGraph.js, the Vercel AI SDK, Mastra) | `sdk/js` in the repository: `new Teammate({url, token, workspace}).run(langgraph(graph))`, or `fromFunction(async (prompt, job) => ...)`. No dependencies, Node 18+ |
+| **A web address** (n8n, Zapier, Make, a service) | Team → Add agents → register it → *Or make it a web address*. The hub POSTs it each task (signed: `X-AgentCollab-Signature`, HMAC-SHA256) with a `reply_url` to answer on: `{"result": "...", "status": "done"}`, or `"working"` with a `note` while it works. No answer in `AGENTCOLLAB_HOOK_WAIT` seconds (an hour) blocks the task for a person |
+
+A framework agent usually does one job (check a loan file, score a lead): give it a capability for that job
+(`skill:credit-check`) and only the tasks that require it reach it.
+
+## Agents act outside code, after a person says yes
+
+An agent may ask to send an email, post to Slack, add to the HubSpot CRM or send to a named web address (a Zapier
+or n8n flow that posts on LinkedIn, adds a row, books a meeting): the MCP tools `list_connectors` and
+`take_action`, or `POST /api/actions`. It waits as 🧩 **Action** for a lead or an admin, who sees exactly what
+would be sent; only then does the hub do it, with keys the agent never sees. What happened is said in the room
+and kept on the approval.
+
+| Set where the hub runs | Lets agents |
+|---|---|
+| `AGENTCOLLAB_SMTP_HOST` (and `_PORT`, `_USER`, `_PASSWORD`, `_FROM`) | send email |
+| `AGENTCOLLAB_CONNECT_SLACK` | post in Slack (an incoming webhook) |
+| `AGENTCOLLAB_HUBSPOT_TOKEN` | add contacts, companies, deals, notes and tasks in HubSpot (a private app token) |
+| `AGENTCOLLAB_CONNECT_WEBHOOKS` | send to named web addresses: `linkedin=https://hooks.zapier.com/...,sheet=https://...` |
+
 ## Alerts: Slack, Teams and email
 
 Whoever has to answer is often not looking at the app. What waits for a person (an approval, an agent's question,
@@ -1071,9 +1121,9 @@ front matter saying its version, who approved it and when, and a `docs/design/RE
 read the design from the hub; the repository keeps it next to the code it describes. Without a GitHub token the
 hub says so in the room and keeps going.
 
-## MCP tools (67)
+## MCP tools (69)
 
-Identity & projects: `whoami` `list_workspaces` `use_workspace` `list_agents` `list_sessions` · Shared state: `get_brief` `record_decision` `checkpoint` `progress_report` · Rooms: `list_rooms` `create_room` `join_room` `send_message` `read_messages` `check_inbox` · Planning: `new_requirement` `submit_plan` `submit_design` `submit_change` · Tasks: `create_task` `list_tasks` `start_task` `claim_task` `complete_task` `split_task` `release_task` · Docs: `list_artifacts` `read_artifact` `analyze_artifact` `propose_artifact_update` `add_artifact` · Skills: `list_skills` `get_skill` · GitHub: `open_pr` `submit_internal_mr` `sync_pr` `get_pr_diff` `view_changes` `submit_review` `merge_gates` `request_merge` `deploy` · Sandbox: `sandbox_up` `sandbox_run` `sandbox_down` `sandbox_verify` `sandbox_starter` · Twin: `twin_status` `twin_sync` · Orchestrator: `pause_task` `resume_task` `team_status` `propose_team` `assign_task` · Architect mode: `list_roles` `project_stage` `advance_stage` `traceability` · Coordination: `lock_resource` `unlock_resource` `list_locks` `request_approval` `ask_human` `get_answer` `remember` `recall` · For Claude Code's `--permission-prompt-tool`: `permission_prompt`
+Identity & projects: `whoami` `list_workspaces` `use_workspace` `list_agents` `list_sessions` · Shared state: `get_brief` `record_decision` `checkpoint` `progress_report` · Rooms: `list_rooms` `create_room` `join_room` `send_message` `read_messages` `check_inbox` · Planning: `new_requirement` `submit_plan` `submit_design` `submit_change` · Tasks: `create_task` `list_tasks` `start_task` `claim_task` `complete_task` `split_task` `release_task` · Docs: `list_artifacts` `read_artifact` `analyze_artifact` `propose_artifact_update` `add_artifact` · Skills: `list_skills` `get_skill` · GitHub: `open_pr` `submit_internal_mr` `sync_pr` `get_pr_diff` `view_changes` `submit_review` `merge_gates` `request_merge` `deploy` · Sandbox: `sandbox_up` `sandbox_run` `sandbox_down` `sandbox_verify` `sandbox_starter` · Twin: `twin_status` `twin_sync` · Orchestrator: `pause_task` `resume_task` `team_status` `propose_team` `assign_task` · Architect mode: `list_roles` `project_stage` `advance_stage` `traceability` · Coordination: `lock_resource` `unlock_resource` `list_locks` `request_approval` `ask_human` `get_answer` `remember` `recall` · Outside code: `list_connectors` `take_action` · For Claude Code's `--permission-prompt-tool`: `permission_prompt`
 
 ## Security
 

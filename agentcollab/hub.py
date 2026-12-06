@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import collections
 import contextlib
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -14,18 +16,19 @@ import time
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
-from . import __version__, alerts, design, gitutil, metrics, permissions, plainly, skills
+from . import __version__, alerts, connectors, design, gitutil, metrics, permissions, plainly, skills
 from . import sandbox as sandboxes
 from .atlassian import Confluence, Jira
 from .db import DatabaseUnavailable, is_postgres
 from .github import GitHub, GitHubError, verify_signature
 from .limits import Failures, Gate, Rate, retry_after
 from .people import decides, is_admin, is_person, may_decide, may_run, owns, trusted, who_decides
-from .signin import Google
+from .signin import OIDC, Google
 from .staffing import MAX_RUNNING, Staffing, check_team, team_for
 from .staffing import words as team_words
 from .store import IN_PROGRESS, MAX_BUDGET, SETTLED, Store, StoreError, check_name
@@ -142,6 +145,27 @@ class OwnerIn(BaseModel):
 
 class AccessIn(BaseModel):
     access: str                                          # developer | lead | admin
+
+
+class ActionIn(BaseModel):
+    room: str
+    kind: str                                            # email | slack | hubspot | webhook
+    payload: dict = Field(default_factory=dict)
+    task_id: int | None = None
+
+
+class HookIn(BaseModel):
+    url: str = Field(default="", max_length=2000)        # '' takes the address away
+
+
+class HookReplyIn(BaseModel):
+    result: str = Field(default="", max_length=200000)
+    status: str = "done"                                 # done | failed | blocked | working (a note, still at it)
+    note: str = Field(default="", max_length=4000)
+
+
+class ProjectsIn(BaseModel):
+    projects: list[str] = Field(default_factory=list, max_length=200)    # none: every project
 
 
 class InviteIn(BaseModel):
@@ -585,7 +609,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                files_dir: str | None = None, jira: Jira | None = None, confluence: Confluence | None = None,
                jira_webhook_secret: str | None = None, twin_interval: float | None = None,
                rate_limit: int | None = None, auth_failures: int | None = None, max_body_mb: int | None = None,
-               metrics_token: str | None = None, google: Google | None = None) -> FastAPI:
+               metrics_token: str | None = None, google: Google | None = None, sso: OIDC | None = None) -> FastAPI:
     # a postgresql:// URL, or a SQLite file path (the zero-setup default)
     db_path = (db_path or os.environ.get("AGENTCOLLAB_DATABASE_URL")
                or os.environ.get("AGENTCOLLAB_DB", "agentcollab.db"))
@@ -876,6 +900,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 await tend_projects()
                 await hand_to_people()
                 await alert_once()
+                await tend_hooks()
                 if loop.time() - last_reconcile > reconcile_interval:
                     last_reconcile = loop.time()
                     await asyncio.to_thread(lambda: None)
@@ -918,6 +943,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     app.state.github = gh
     app.state.jira, app.state.confluence = jira, confluence
     app.state.google = google or Google()     # sign-in with Google, when the operator set it up
+    app.state.sso = sso or OIDC()             # and with the company's own (Okta, Entra ID, Auth0...)
 
     @app.exception_handler(StoreError)
     async def store_error(_: Request, exc: StoreError):
@@ -1021,6 +1047,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if type_ == "audit":        # its target may name anything: it sees what it did itself, as in /api/audit
             return isinstance(data, dict) and data.get("actor") == who["name"]
         fresh = store.get_agent(who["name"]) or who      # its allow-list as it is now
+        if fresh.get("kind") == "human" and is_admin(fresh):
+            return True
         return all(may_enter(fresh, w) for w in event_workspaces(type_, data))
     events.allows = allows
 
@@ -1070,6 +1098,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             store.require_workspace(agent["scope"])
             if agent["workspaces"] and agent["scope"] not in agent["workspaces"]:
                 raise HTTPException(403, f"{agent['name']} is not allowed in workspace {agent['scope']}")
+        if agent["kind"] == "human" and is_admin(agent):
+            agent["workspaces"] = []        # an admin sees every project, whatever list was kept for them
         if agent["workspaces"]:     # whatever the request names (a room, a task, a document) is in its projects
             fence(agent, *workspace_of(request.url.path, request.path_params, request.query_params))
         agent["instance"] = x_instance[:64] if x_instance else None
@@ -1956,6 +1986,100 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await events.emit("agent", a)
         return a
 
+    def hook_me(name: str) -> dict:
+        """An agent that is a web address, as the hub's own calls on its behalf see it."""
+        a = store.get_agent(name) or {}
+        return {**a, "scoped": False, "scope": None, "instance": "webhook", "client": "webhook", "version": ""}
+
+    def hook_base() -> str:
+        return (os.environ.get("AGENTCOLLAB_PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+
+    def hook_post(url: str, body: bytes, headers: dict) -> int:
+        return httpx.post(url, content=body, headers=headers, timeout=20).status_code
+
+    @app.put("/api/agents/{name}/hook")
+    async def set_hook(name: str, body: HookIn, me: dict = Depends(human)):
+        """Make an agent a web address: n8n, Zapier, Make, a service of yours. The hub hands it the agent's work by
+        POST and it answers on the link the call carries. The secret that signs each call is shown this once."""
+        its_manager(me, name)
+        url = body.url.strip()
+        local = re.match(r"^http://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?/", url)
+        if url and not (url.startswith("https://") or local):
+            raise HTTPException(422, "the address starts with https:// (http:// only for this machine)")
+        secret = secrets.token_urlsafe(32) if url else ""
+        store.set_hook(name, url, secret, me["name"], time.time())
+        await log(me["name"], "agent.hook", name, {"set": bool(url)})
+        return {"agent": name, "url": url, "secret": secret or None}
+
+    @app.post("/api/hooks/reply/{secret}")
+    async def hook_reply(secret: str, body: HookReplyIn):
+        """A web-address agent answers the task it was handed: with its result, or a note that it is still at it.
+        The link's secret is all it needs: it says which task, and that the call came from the hub."""
+        key = hashlib.sha256(secret.encode()).hexdigest()
+        call = store.hook_call(key)
+        if not call or call["answered"]:
+            raise HTTPException(404, "no task waits on this link")
+        me, tid = hook_me(call["agent"]), call["task_id"]
+        if body.status == "working":
+            store.renew_lease(tid, me["name"], "webhook", body.note[:4000] or "still working")
+            await task_changed(store.require_task(tid))
+            return {"ok": True, "task": tid}
+        if body.status not in ("done", "failed", "blocked"):
+            raise HTTPException(422, "status is done, failed, blocked or working")
+        store.answer_hook_call(key, time.time())
+        t = await complete(tid, CompleteIn(result=body.result, status=body.status), me)
+        return {"ok": True, "task": tid, "status": t["status"] if isinstance(t, dict) else body.status}
+
+    async def tend_hooks() -> None:
+        """Hand each web-address agent its next task, keep what it is on alive while it works, and give up on a
+        call nobody answered (AGENTCOLLAB_HOOK_WAIT seconds, an hour by default)."""
+        wait = float(os.environ.get("AGENTCOLLAB_HOOK_WAIT", "3600"))
+        for h in store.hooks():
+            a = store.get_agent(h["agent"])
+            if not a or a.get("disabled"):
+                continue
+            me, now = hook_me(a["name"]), time.time()
+            pending = store.open_hook_calls(a["name"])
+            for c in pending:
+                t = store.get_task(c["task_id"])
+                if not t or t["status"] != "claimed" or t["claimed_by"] != a["name"]:
+                    store.answer_hook_call(c["secret"], now)        # taken back, or finished some other way
+                elif now - c["at"] > wait:
+                    store.answer_hook_call(c["secret"], now)
+                    await complete(t["id"], CompleteIn(status="blocked", result=(
+                        f"{a['name']} is a web address and did not answer in {wait / 60:.0f} minutes: is the "
+                        "service up? Resume the task to hand it over again.")), me)
+                else:
+                    store.renew_lease(t["id"], a["name"], "webhook", None)
+            if any(store.get_task(c["task_id"]) for c in store.open_hook_calls(a["name"])):
+                continue                                             # one task at a time
+            t = await claim(ClaimIn(), me)
+            if not t:
+                continue
+            link = secrets.token_urlsafe(32)
+            store.add_hook_call(hashlib.sha256(link.encode()).hexdigest(), t["id"], a["name"], now)
+            path = f"/api/hooks/reply/{link}"
+            body = json.dumps({
+                "agent": a["name"], "hub": hook_base(),
+                "task": {k: t.get(k) for k in ("id", "title", "detail", "kind", "room", "workspace", "branch")},
+                "brief": brief(t["workspace"], t), "reply_url": hook_base() + path, "reply_path": path,
+                "answer": 'POST {"result": "...", "status": "done"} to reply_url; status may be done, failed, '
+                          'blocked, or working with a "note" while you are still at it'}).encode()
+            sign = "sha256=" + hmac.new(h["secret"].encode(), body, hashlib.sha256).hexdigest()
+            try:
+                status = await asyncio.to_thread(app.state.hook_post, h["url"], body, {
+                    "Content-Type": "application/json", "X-AgentCollab-Signature": sign,
+                    "X-AgentCollab-Event": "task", "User-Agent": f"AgentCollab/{__version__}"})
+            except httpx.HTTPError as e:
+                status = type(e).__name__
+            if not isinstance(status, int) or status >= 300:
+                store.answer_hook_call(hashlib.sha256(link.encode()).hexdigest(), time.time())
+                await complete(t["id"], CompleteIn(status="open", result=(
+                    f"{a['name']}'s web address did not take the task ({status}); it is offered again.")), me)
+            else:
+                store.note(t["id"], f"handed to {a['name']} at its web address")
+                await task_changed(store.require_task(t["id"]))
+
     @app.get("/api/sessions")
     async def sessions(me: dict = Depends(principal)):
         """Running instances: which copy of which agent is working in which project."""
@@ -1977,6 +2101,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         out = {"name": p["name"], "access": p["access"], "disabled": p["disabled"], "waiting": bool(p.get("waiting")),
                "status": p["status"],
                "last_seen": p["last_seen"], "operator": p["name"] == human_name,
+               "projects": [] if is_admin(p) else list(p.get("workspaces") or []),
                "agents": sorted(a["name"] for a in store.list_agents() if a["owner"] == p["name"]),
                "laptops": sorted(m["name"] for m in store.list_machines() if m["owner"] == p["name"])}
         if is_admin(me) or p["name"] == me["name"]:      # an address is its owner's business, and an admin's
@@ -2023,6 +2148,18 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await events.emit("agent", p)
         return person_view(p, me)
 
+    @app.put("/api/people/{name}/projects")
+    async def set_projects(name: str, body: ProjectsIn, me: dict = Depends(admin)):
+        """The projects a person sees and works in. None listed: every project. An admin always sees every one."""
+        p = store.require_person(name)
+        try:
+            p = store.update_workspaces(name, body.projects)
+        except StoreError as e:
+            raise HTTPException(404, str(e)) from e
+        await log(me["name"], "person.projects", name, {"projects": p["workspaces"]})
+        await events.emit("agent", p)
+        return person_view(p, me)
+
     @app.delete("/api/people/{name}")
     async def remove_person(name: str, me: dict = Depends(admin)):
         """Nothing the person holds works any more; their agents stay, without a working token."""
@@ -2041,7 +2178,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         fixed = [{"email": e, "name": n or "", "access": "developer", "fixed": True} for e, n in
                  sorted(google.people.items())] + [{"email": "@" + d, "name": "", "access": "developer",
                                                     "fixed": True} for d in sorted(google.domains)]
-        return {"google": google.enabled, "invites": store.list_invites(), "fixed": fixed}
+        return {"google": google.enabled or app.state.sso.enabled, "invites": store.list_invites(), "fixed": fixed}
 
     @app.post("/api/invites")
     async def invite(body: InviteIn, me: dict = Depends(admin)):
@@ -2150,8 +2287,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
 
     # ---------- workspaces ----------
     @app.get("/api/workspaces")
-    async def workspaces(_: dict = Depends(principal)):
-        return store.list_workspaces()
+    async def workspaces(me: dict = Depends(principal)):
+        return [w for w in store.list_workspaces() if may_enter(me, w["name"])]
 
     @app.post("/api/workspaces")
     async def create_workspace(body: WorkspaceIn, me: dict = Depends(lead)):
@@ -2159,6 +2296,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                                     body.review_required, body.merge_method, body.required_checks, body.rules,
                                     body.policy)
         await log(me["name"], "workspace.create", body.name, {"repo": body.repo})
+        if me.get("workspaces"):        # a lead kept to some projects sees the one they made
+            store.update_workspaces(me["name"], [*me["workspaces"], body.name])
         store.join_room(body.name, me["name"])
         await events.emit("workspace", ws)
         await events.emit("room", store.get_room(body.name))
@@ -4274,8 +4413,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         return {"workspace": ws, "brief": brief(ws, t)}
 
     @app.get("/api/decisions")
-    async def decisions(workspace: str | None = None, _: dict = Depends(principal)):
-        return store.list_decisions(workspace)
+    async def decisions(workspace: str | None = None, me: dict = Depends(principal)):
+        fence(me, workspace)
+        return [d for d in store.list_decisions(workspace) if may_enter(me, d.get("workspace"))]
 
     @app.post("/api/decisions")
     async def add_decision(body: DecisionIn, me: dict = Depends(principal)):
@@ -4554,6 +4694,29 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await say(body.room, f"🛂 Approval #{a['id']} needed @here: {body.action}", sender=me["name"])
         return a
 
+    @app.get("/api/connectors")
+    async def connectors_(_: dict = Depends(principal)):
+        """What agents may ask to do outside code here (each waits for a person), never an address or a key."""
+        return app.state.connectors.available()
+
+    @app.post("/api/actions")
+    async def take_action(body: ActionIn, me: dict = Depends(principal)):
+        """An agent asks to act outside code: send an email, post to Slack, update the CRM, call a web address.
+        A lead or an admin sees exactly what would be sent; the hub does it only once they approve."""
+        fence(me, workspace_of_room(body.room))
+        if body.task_id is not None:
+            store.require_task(body.task_id)
+        try:
+            line, whole = app.state.connectors.check(body.kind, body.payload)
+        except connectors.ActionError as e:
+            raise HTTPException(422, str(e)) from e
+        a = store.request_approval(body.room, me["name"], line, whole[:20000], kind="action", task_id=body.task_id,
+                                   ref=json.dumps({"kind": body.kind, "payload": body.payload})[:100000])
+        await log(me["name"], "action.request", f"approval:{a['id']}", {"kind": body.kind})
+        await events.emit("approval", a)
+        await say(body.room, f"🧩 Action #{a['id']} waits for a lead or an admin: {line}", sender=me["name"])
+        return a
+
     @app.post("/api/questions")
     async def ask(body: QuestionIn, me: dict = Depends(principal)):
         """An agent asks the people in a room something it cannot decide: it waits in 'Needs your response'."""
@@ -4816,6 +4979,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     app.state.permissions_again = permissions_again
     app.state.merge_wait, app.state.stalled = merge_wait, stalled
     app.state.alerter, app.state.alert_once = alerts.Alerter.from_env(), alert_once
+    app.state.hook_post, app.state.tend_hooks = hook_post, tend_hooks
+    app.state.connectors = connectors.Connectors.from_env()
 
     @app.get("/api/permissions/replay")
     async def permission_replay(room: str | None = None, me: dict = Depends(human)):
@@ -4915,8 +5080,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         return {**a, "rule": rule}
 
     @app.get("/api/permissions/rules")
-    async def permission_rules(_: dict = Depends(principal)):
-        return store.list_rules()
+    async def permission_rules(me: dict = Depends(principal)):
+        return [r for r in store.list_rules() if may_enter(me, workspace_of_room(r["room"]))]
 
     @app.delete("/api/permissions/rules/{rid}")
     async def remove_permission_rule(rid: int, me: dict = Depends(human)):
@@ -5025,6 +5190,21 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                         await run_deploy(a["ref"], "staging", me["name"])
                     elif st["next"] == "operate":    # the go-live gate is the production approval
                         await run_deploy(a["ref"], "production", me["name"])
+        if a["kind"] == "action" and body.approve and a["ref"]:
+            asked = json.loads(a["ref"])
+            try:
+                done = await asyncio.to_thread(app.state.connectors.run, asked["kind"], asked["payload"])
+                said, ok = f"✅ Action #{aid} done: {done}", True
+            except connectors.ActionError as e:
+                done, said, ok = str(e), f"❌ Action #{aid} {e}", False
+            store.set_approval_options(aid, [("done: " if ok else "failed: ") + done])
+            await log(me["name"], "action.done" if ok else "action.failed", f"approval:{aid}",
+                      {"kind": asked["kind"], "outcome": done})
+            if a.get("task_id"):
+                store.note(a["task_id"], said)
+            await say(a["room"], f"{said} @{a['requester']}")
+            a = store.get_approval(aid)
+            await events.emit("approval", a)
         if a["kind"] == "policy":
             await settle_policy(a, body.approve, me["name"], body.reason)
         if a["kind"] == "team" and a["ref"]:

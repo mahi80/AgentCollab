@@ -16,20 +16,22 @@
   {% if waiting %}
   <h2>You're in the queue</h2>
   <div class="alert wait" role="status">Signed in as <b>{{ waiting }}</b>. An admin of this hub lets new people in, and has been told you are here. Come back after they have: sign in the same way.</div>
-  <a class="google" href="/ui/login/google">{% include "google_g.svg" %}Check again with Google</a>
+  {% if google %}<a class="google" href="/ui/login/google">{% include "google_g.svg" %}Check again with Google</a>{% endif %}
+  {% if sso %}<a class="google sso" href="/ui/login/sso">Check again with {{ sso }}</a>{% endif %}
   {% else %}
   <h2>Sign in</h2>
-  <p class="lede">{% if open %}Any Google account can sign in. New people wait until an admin of this hub lets them in.{% elif google %}With the Google account this hub knows you by.{% else %}With the token you were given.{% endif %}</p>
+  <p class="lede">{% if sso and not google %}With your {{ sso }} account.{% elif open %}Any Google account can sign in. New people wait until an admin of this hub lets them in.{% elif google %}With the Google account this hub knows you by.{% else %}With the token you were given.{% endif %}</p>
   {% if error %}<div class="alert bad" role="alert">{{ error }}</div>{% endif %}
-  {% if google %}<a class="google" href="/ui/login/google">{% include "google_g.svg" %}Continue with Google</a>
-  <p class="note">The hub never sees your Google password.</p>
+  {% if sso %}<a class="google sso" href="/ui/login/sso">Continue with {{ sso }}</a>{% endif %}
+  {% if google %}<a class="google" href="/ui/login/google">{% include "google_g.svg" %}Continue with Google</a>{% endif %}
+  {% if google or sso %}<p class="note">The hub never sees your password.</p>
   <details{% if error %} open{% endif %}><summary>Sign in with a token instead</summary>{% endif %}
   <form method="post" action="/ui/login">
     <label for="token">Your token: the admin token the hub printed when it started, or one an admin gave you</label>
-    <input id="token" name="token" type="password" autocomplete="current-password" placeholder="ac_…" required{% if not google %} autofocus{% endif %}>
+    <input id="token" name="token" type="password" autocomplete="current-password" placeholder="ac_…" required{% if not google and not sso %} autofocus{% endif %}>
     <button class="go">Sign in</button>
   </form>
-  {% if google %}</details>{% endif %}
+  {% if google or sso %}</details>{% endif %}
   {% endif %}
 </div></main>
 {% endblock %}

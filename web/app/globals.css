@@ -447,6 +447,7 @@ h1, h2, h3 { font-family: var(--display); margin: 0; letter-spacing: -0.01em; }
 .sure { display: flex; gap: 6px; } .rows .deny, .sure .deny { border-color: var(--stuck); color: #92251e; }
 .rows li.gone b { text-decoration: line-through; color: var(--soft); }
 .may { margin: 12px 0 0; display: grid; gap: 4px; font-size: 13.5px; color: var(--soft); } .may div { display: flex; gap: 8px; } .may dt { font-weight: 700; color: var(--ink); min-width: 78px; } .may dd { margin: 0; }
+.picks { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-top: 8px; } .picks label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; }
 
 .blockhead { display: flex; justify-content: space-between; align-items: center; gap: 12px; } .blockhead .plain { padding: 6px 14px; }
 .planedit { list-style: decimal; padding-left: 22px; display: grid; gap: 6px; margin: 8px 0; }

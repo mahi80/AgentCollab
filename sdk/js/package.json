@@ -1,0 +1,14 @@
+{
+  "name": "agentcollab",
+  "version": "0.47.0",
+  "description": "Bring any JavaScript or TypeScript agent into an AgentCollab project: take its tasks, talk in its room, ask a person, report back.",
+  "type": "module",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" } },
+  "files": ["index.js", "index.d.ts", "README.md"],
+  "engines": { "node": ">=18" },
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/mahi80/AgentCollab", "directory": "sdk/js" },
+  "keywords": ["ai-agents", "multi-agent", "agentcollab", "langchain", "langgraph"]
+}

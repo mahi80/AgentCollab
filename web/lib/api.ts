@@ -176,6 +176,8 @@ export const setProject = (room: string, part: Record<string, string | number | 
   change("/app/data/settings", { room, ...part }) as Promise<{ ok: boolean }>;
 export const runAgent = (name: string, action: "start" | "stop", on = "") =>
   change(`/app/data/agent/${encodeURIComponent(name)}/${action}`, { on }) as Promise<{ ok: boolean; machine: string }>;
+export const setHook = (name: string, url: string) =>
+  change(`/app/data/agent/${encodeURIComponent(name)}/hook`, { url }) as Promise<{ ok: boolean; secret: string | null }>;
 export const advance = (room: string) => change("/app/data/stage/advance", { room }) as Promise<{ ok: boolean }>;
 
 /* ---- changes: a document's versions, a task's work ---- */
@@ -206,7 +208,8 @@ export type Account = {
   me: { name: string; access: string; admin: boolean }; url: string; access: string[];
   tokens: { id: number; name: string; made: number; used: number | null }[];
   laptops: { name: string; online: boolean; seen: number | null }[];
-  people: { name: string; access: string; emails: string[]; agents: number; laptops: string[]; operator: boolean; gone: boolean; waiting?: boolean }[];
+  people: { name: string; access: string; emails: string[]; agents: number; laptops: string[]; operator: boolean; gone: boolean; waiting?: boolean; projects?: string[] }[];
+  projects?: string[];
   alerts?: null | { slack: boolean; teams: boolean; email: boolean };
   invites: null | { google: boolean; list: { id: number; email: string; access: string; by: string; at: number; as: string; open: boolean }[] };
 };

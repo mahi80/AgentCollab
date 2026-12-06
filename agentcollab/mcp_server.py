@@ -565,6 +565,23 @@ def build(client: Client | None = None, local: Local | None = None) -> _Server:
         a = c().request_approval(room, action, detail)
         return out(c().wait_for_approval(a["id"], wait_seconds))
 
+    @tool
+    def list_connectors() -> str:
+        """What you may ask to do outside code on this hub: send email, post to Slack, update the HubSpot CRM, or
+        send to a named web address (a Zapier or n8n flow: LinkedIn, a sheet, a calendar). Each waits for a person."""
+        return out(c().connectors())
+
+    @tool
+    def take_action(room: str, kind: str, payload: dict, task_id: int | None = None, wait_seconds: float = 300) -> str:
+        """Ask to do something outside code. kind and payload:
+        email: {"to": ["ann@x.com"], "subject": "...", "body": "..."};  slack: {"text": "..."};
+        hubspot: {"object": "contacts|companies|deals|notes|tasks", "properties": {...}};
+        webhook: {"name": "<one of list_connectors' webhooks>", "payload": {...}, "summary": "one line"}.
+        A lead or an admin sees exactly what would be sent and approves it; the hub then does it (you never hold
+        the keys). Waits up to wait_seconds: status 'approved' with options ['done: ...'] means it was done."""
+        a = c().take_action(room, kind, payload, task_id)
+        return out(c().wait_for_approval(a["id"], wait_seconds))
+
     def asked(a: dict) -> str:
         if a["kind"] != "question":
             raise HubError(f"#{a['id']} is not a question")
