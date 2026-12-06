@@ -19,6 +19,9 @@ from .test_ui_home import signed_in
     ("Bash: look at the code, then run scripts/train.py", "Wants to look at the code, then run scripts/train.py"),
     ("Bash: sed -i 's/a/b/' x.py", "Wants to edit a file in place"),
     ("Bash: frobnicate --all", "Wants to run frobnicate"),
+    ("Bash: look at the code, then for f in a b; do grep -c x $f; done; M=1 python t.py && ls && pytest && ruff check",
+     "Wants to look at the code, then run a loop of commands, then read files and more"),
+    ("PowerShell: Get-ChildItem src", "Wants to run Get-ChildItem"),
     ("Edit: src/a.py", "Wants to change the file src/a.py"),
     ("mcp__github__create_issue: x", "Wants to use github: create_issue"),
 ])
@@ -31,6 +34,10 @@ def test_what_is_not_a_command_is_left_as_it_was_written():
     assert plainly.rule("allow", "Bash", "pip wheel") == "May always install packages"
     assert plainly.rule("deny", "Edit", ".env") == "May never change the file .env"
     assert plainly.rule("allow", "Bash", "") == "May always run commands"
+    assert plainly.rule("allow", "Read", "") == "May always read files"
+    assert plainly.rule("deny", "Edit", "") == "May never change files"
+    assert plainly.rule("allow", "Bash", "cd") == "May always move between folders"
+    assert plainly.rule("allow", "Bash", "rtk") == "May always run commands through rtk"
     assert plainly.record("permission.architect_allow").startswith("the forward deployed engineer or tech lead")
     assert plainly.record("something.never_seen") == "something: never seen"
 

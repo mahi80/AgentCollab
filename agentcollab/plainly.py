@@ -76,7 +76,13 @@ _RECORD = {
 
 
 def _one(part: str) -> str:
-    part = re.sub(r"^(cd \S+|[A-Z_][A-Z0-9_]*=\S+|sudo|time|rtk|env)\s+", "", part.strip())
+    part = part.strip()
+    for _ in range(4):          # what stands in front of the program: a loop's words, a variable, a wrapper
+        part = re.sub(r"^(cd \S+|[A-Za-z_][A-Za-z0-9_]*=\S*|sudo|time|rtk|proxy|env|do|then|else|\(|\{)\s+", "", part)
+    if re.match(r"(for|while|until|if|elif|case|select)\b", part):
+        return "run a loop of commands" if re.match(r"(for|while|until)\b", part) else "run a command"
+    if part in ("cd", "rtk", "proxy", "env"):
+        return {"cd": "move between folders"}.get(part, f"run commands through {part}")
     for pattern, does in _DOES:
         if re.match(pattern, part):
             return does
@@ -88,7 +94,7 @@ def command(text: str) -> str:
     """What a shell command does, in a few words: its parts (&&, ;, |) each named once, in their order."""
     said: list[str] = []
     for part in re.split(r"\s*(?:&&|\|\||;|\|)\s*", text or ""):
-        if part.strip() and not re.fullmatch(r"cd \S+", part.strip()):
+        if part.strip() and not re.fullmatch(r"cd \S+|done|fi|esac|\)|\}|[A-Z_][A-Z0-9_]*", part.strip()):
             does = _one(part)
             if does not in said:
                 said.append(does)
@@ -109,16 +115,18 @@ def request(action: str, kind: str = "permission") -> str:
                 continue
             if piece.split()[0] in _VERBS:
                 does = piece if len(piece) <= 80 else piece[:78] + "…"
+                steps = [does]
             else:
-                does = command(piece)
-            if does not in said:
-                said.append(does)
+                steps = command(piece).removesuffix(" and more").split(", then ")
+            said.extend(x for x in steps if x not in said)
         return "Wants to " + (", then ".join(said[:3]) + (" and more" if len(said) > 3 else "") if said
                               else "run a command")
     if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         return f"Wants to change the file {what.split()[0]}" if what else "Wants to change a file"
     if tool in ("Read", "Glob", "Grep"):
         return "Wants to read files"
+    if tool in ("PowerShell", "Shell", "Cmd"):
+        return "Wants to " + command(what)
     if tool in ("WebFetch", "WebSearch"):
         return "Wants to look something up on the web"
     return f"Wants to use {tool.replace('mcp__', '').replace('__', ': ')}"
@@ -129,7 +137,7 @@ def rule(behavior: str, tool: str, pattern: str) -> str:
     may = "May always" if behavior == "allow" else "May never"
     if tool == "Bash":
         return f"{may} {command(pattern)}" if pattern else f"{may} run commands"
-    return f"{may} {request(f'{tool}: {pattern}')[9:]}" if pattern else f"{may} use {tool}"
+    return f"{may} {request(f'{tool}: {pattern or chr(42)}')[9:]}".replace("change the file *", "change files")
 
 
 def record(action: str) -> str:
