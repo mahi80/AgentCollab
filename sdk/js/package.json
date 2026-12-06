@@ -1,6 +1,6 @@
 {
   "name": "agentcollab",
-  "version": "0.48.0",
+  "version": "0.48.1",
   "description": "Bring any JavaScript or TypeScript agent into an AgentCollab project: take its tasks, talk in its room, ask a person, report back.",
   "type": "module",
   "main": "index.js",

@@ -1,7 +1,6 @@
 # Publishes the JavaScript/TypeScript SDK (sdk/js) to npm as `agentcollab` when its version changes on main.
 # It publishes through npm trusted publishing (OIDC): npmjs.com → agentcollab → Settings → Trusted Publisher →
-# GitHub Actions, mahi80 / AgentCollab / npm.yml. No npm token is needed then; an NPM_TOKEN secret, while there
-# is one, is used instead.
+# GitHub Actions, mahi80 / AgentCollab / npm.yml. No npm token is used or kept anywhere.
 name: npm
 
 on:
@@ -31,8 +30,6 @@ jobs:
       - name: An npm that publishes through OIDC
         run: npm install -g npm@^11.5.1
       - name: Publish if this version is new
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           version=$(node -p "require('./package.json').version")
           if npm view "agentcollab@$version" version >/dev/null 2>&1; then
