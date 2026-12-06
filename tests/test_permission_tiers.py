@@ -218,11 +218,9 @@ def test_people_see_routine_requests_only_if_the_architect_does_not_answer(hub, 
     a = be.request_permission("Bash", {"command": "mkdir src/cardflow/db"}, task_id=t["id"])
     assert a["action"] == "Bash: create folder src/cardflow/db" and a["detail"].startswith("routine: ")
     crit = be.request_permission("Bash", {"command": "git push origin main"}, task_id=t["id"])
-    ui = signed_in(hub)
-    home = ui.get("/ui/home").text
-    assert f"Approval #{crit['id']}" in home or f"#{crit['id']}" in home
-    assert "create folder src/cardflow/db" not in home                       # the forward deployed engineer has it
-    assert "Critical" in home and "push main to origin" in home and "The exact command" in home
+    needs = signed_in(hub).get("/app/data/home").json()["needs"]
+    assert [n["id"] for n in needs] == [crit["id"]]                         # the routine one is the FDE's
+    assert needs[0]["says"] == "Wants to push main to origin" and "critical" in needs[0]["why"]
     arch.architect_permission(a["id"], True, "a folder for the database layer")
     task = [x for x in admin.tasks(room="cardflow") if x["kind"] == "permission"][0]
     assert admin.task(task["id"])["status"] == "done"

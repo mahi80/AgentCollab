@@ -20,7 +20,7 @@ from agentcollab.daemon import Daemon
 from agentcollab.sdk import Client, HubAway, HubError
 from agentcollab.selfupdate import UpdateError, Updater
 
-from .test_ui_home import HX, signed_in
+from .test_ui_home import signed_in
 
 HUB = __version__                               # what the hub under test runs
 _major, _minor, _patch = (int(x) for x in HUB.split("."))
@@ -110,8 +110,9 @@ def said(admin, room="shop"):
 
 
 def listed(hub) -> str:
-    """Tokens and laptops, as the laptop's owner sees it."""
-    return signed_in(hub).get("/ui/modal/tokens", headers=HX).text
+    """The laptops, as Activity shows them: each one's name and what it runs and how it keeps up with the hub."""
+    got = signed_in(hub).get("/app/data/activity", params={"room": "general"}).json()
+    return "\n".join(f"{m['name']}: {m['says']}" for m in got["laptops"])
 
 
 def test_a_laptop_keeps_itself_on_the_hubs_version(laptop, admin, agent):
@@ -151,8 +152,7 @@ def test_it_waits_until_no_agent_on_the_laptop_is_working(laptop, hub, admin, ag
     assert d.src.kinds() == ["ls-remote", "aside"] and not d.restarts       # found, and kept for later
     assert d.update_note == f"is on {OLD}; it installs the hub's {HUB} once none of its agents is working"
     d.step()
-    assert f"↻ it is on {OLD}; it installs the hub’s {HUB} once none of its agents is working".replace("’", "&#39;") \
-        in listed(hub)
+    assert f"↻ it is on {OLD}; it installs the hub's {HUB} once none of its agents is working" in listed(hub)
     assert said(admin) == []                    # its owner reads that; the project's room hears what it did
     qwen.complete(t["id"], "done")
     qwen.set_status("busy")                     # answering somebody in the room is work too
@@ -462,9 +462,6 @@ def test_only_where_its_owner_said_so(laptop, hub, admin, monkeypatch):
     mine.src.versions[NEW] = "99.0.0"           # ... unless it stays behind: then the hub says so, with its reason
     mine.step()
     assert not [t for t in said(admin) if "desk" in t] and "desk" in listed(hub)
-    admin.set_staffing("shop", max_agents=2)    # the team's view of the two laptops says the same
-    team = signed_in(hub).get("/ui/panel/work?room=shop", headers=HX).text
-    assert team.count("⚠️ upgrade this laptop") == 1 and team.count("⏳ updates itself when its agents are idle") == 1
     monkeypatch.setattr(hubs, "LAPTOP_LAG", 0)
     mine.step()
     assert said(admin)[-1] == (

@@ -31,6 +31,10 @@ services:
       AGENTCOLLAB_DATABASE_URL: postgresql://agentcollab@postgres:5432/agentcollab
       PGPASSWORD: ${POSTGRES_PASSWORD:-agentcollab-local}   # kept out of the URL, so it never needs URL-encoding
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      # launch simulations (and a builder's fallback): a small open model in the ollama service below
+      AGENTCOLLAB_SWARM_URL: ${AGENTCOLLAB_SWARM_URL:-http://ollama:11434/v1}
+      AGENTCOLLAB_SWARM_MODEL: ${AGENTCOLLAB_SWARM_MODEL:-qwen2.5:3b}
+      AGENTCOLLAB_SWARM_KEY: ${AGENTCOLLAB_SWARM_KEY:-}
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
     ports:
       - "127.0.0.1:8765:8765"
@@ -41,6 +45,24 @@ services:
       interval: 10s
       timeout: 5s
       retries: 6
+  # The model the hub's launch simulations run on, pulled the first time the stack starts (about 2 GB for the
+  # default, in the background: the hub starts without waiting for it). A bigger one:
+  # AGENTCOLLAB_SWARM_MODEL=qwen2.5:14b (about 9 GB, wants 16 GB of RAM). Not wanted: add --scale ollama=0 and
+  # AGENTCOLLAB_SWARM_URL=off.
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    environment:
+      AGENTCOLLAB_SWARM_MODEL: ${AGENTCOLLAB_SWARM_MODEL:-qwen2.5:3b}
+    entrypoint: ["/bin/sh", "-c", "ollama serve & sleep 4; ollama pull \"$$AGENTCOLLAB_SWARM_MODEL\"; wait"]
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
 volumes:
   postgres-data:
   agentcollab-files:
+  ollama-models:

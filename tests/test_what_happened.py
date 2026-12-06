@@ -4,8 +4,6 @@ import time
 
 from agentcollab.hub import Kept
 
-from .test_ui_home import signed_in
-
 HX = {"HX-Request": "true"}
 
 
@@ -41,32 +39,6 @@ def test_an_agent_that_stopped_answering_leaves_one_too(admin, agent, hub_app):
     store.update_task(t["id"], lease_expires=time.time() - 5)
     admin.run_recovery()
     assert "handover from shop-backend (it stopped responding)" in admin.task(t["id"])["progress"]
-
-
-def test_what_happened_to_a_task_is_one_page(admin, agent, hub):
-    be, t = _worked(admin, agent)
-    admin.pause(t["id"], "hold it")
-    admin.resume_task(t["id"], "go on")
-    h = admin._call("GET", f"/api/tasks/{t['id']}/history")
-    assert h["runs"] == 2 and h["failed"] == 1 and h["tokens"] == 1700
-    assert h["agents"] == {"shop-backend": {"runs": 2, "failed": 1, "tokens": 1700}}
-    what = [e["what"] for e in h["events"]]
-    assert "run (work) finished" in what and "run (checks-fix) failed" in what and "task.pause" in what
-    assert [e["at"] for e in h["events"]] == sorted(e["at"] for e in h["events"])
-    c = signed_in(hub)
-    page = c.get(f"/ui/task/{t['id']}/history?room=shop", headers=HX).text
-    assert "what happened" in page and "1,700 tokens" in page and "shop-backend" in page and "task.pause" in page
-    assert "🧾 What happened" in c.get(f"/ui/task/{t['id']}?room=shop", headers=HX).text
-
-
-def test_the_overview_says_whether_github_ever_told_the_hub_anything(admin, agent, hub, hub_app):
-    _worked(admin, agent)
-    c = signed_in(hub)
-    assert "GitHub has never told this hub anything about mahi80/shop" in c.get(
-        "/ui/panel/overview?room=shop", headers=HX).text
-    hub_app.state.store.remember("agentcollab", "webhook:mahi80/shop", str(time.time() - 120))
-    assert "GitHub last told the hub about mahi80/shop 2 min ago" in c.get(
-        "/ui/panel/overview?room=shop", headers=HX).text
 
 
 def test_what_the_hub_keeps_survives_a_restart(hub_app):

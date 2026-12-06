@@ -2,13 +2,11 @@
 
 import json
 
-import httpx
 import pytest
 
 from agentcollab.sdk import Client, HubError
 from agentcollab.worker import Worker
 
-from .conftest import ADMIN
 from .test_staffing import stand_in
 
 BRD1 = "# Shop\n\n- Export orders as CSV\n- Minimum order 100\n"
@@ -204,31 +202,6 @@ def test_the_architect_is_asked_with_the_work_and_the_diff(admin, agent, hub, tm
     assert f"#{made['CSV export']['id']} [open] CSV export" in prompt and "+- Audit every export" in prompt
     assert '"op": "follow_up"' in prompt
     assert admin.task(change_task(admin)["id"])["status"] == "review"
-
-
-def test_the_review_page_shows_what_each_change_touches(admin, agent, hub):
-    made, brd, arch = planned(admin, agent, TASKS)
-    dev = agent("dev", "qwen-code", ["code"], workspaces=["shop"])
-    dev.claim(task_id=made["CSV export"]["id"])
-    admin.propose_version(brd["id"], text=BRD2)
-    ct = change_task(admin)
-    arch.claim(task_id=ct["id"])
-    arch.submit_change(ct["id"], "v2", [
-        {"op": "change", "task": made["CSV export"]["id"], "detail": "CSV and PDF", "why": "PDF"},
-        {"op": "drop", "task": made["Minimum order"]["id"], "why": "moves"},
-        {"op": "add", "title": "CI for audit", "paths": [".github/workflows/audit.yml"], "budget": 20}])
-    aid = next(a for a in admin.approvals("pending") if a["kind"] == "change")["id"]
-    with httpx.Client(base_url=hub) as web:
-        web.post("/ui/login", data={"token": ADMIN})
-        assert "Review changes" in web.get("/ui/panel/work?room=shop").text
-        page = web.get(f"/ui/modal/plan-review/{aid}?room=shop").text
-        assert "What does it change?" in web.get("/ui/panel/docs?room=shop").text
-    assert "Change request: Shop BRD v2" not in page and "Shop BRD v2" in page
-    assert f"#{made['CSV export']['id']} is claimed (dev): approving changes its work mid-way" in page
-    assert "Receipts waits for it: it will go on without it" in page
-    assert "Changes .github/workflows/audit.yml, a protected path" in page
-    assert '<div class="add">+ - Audit every export</div>' in page or "Audit every export" in page
-    assert 'class="del"' in page and "Approve changes" in page
 
 
 def test_a_dropped_task_is_finished_on_the_board_and_in_jira():

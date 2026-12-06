@@ -1,9 +1,0 @@
-<h3 style="margin-top:0">#{{ h.task.id }} {{ h.task.title }}: what happened</h3>
-<p class="sub">{{ h.runs }} agent run{{ '' if h.runs == 1 else 's' }}{% if h.failed %} ({{ h.failed }} failed){% endif %} · {{ '{:,}'.format(h.tokens) }} tokens · {{ h.reviews }} review{{ '' if h.reviews == 1 else 's' }} · {{ h.fixes }} fix{{ '' if h.fixes == 1 else 'es' }}</p>
-{% if h.agents %}<table class="ov-roles"><thead><tr><th>Who worked on it</th><th>Runs</th><th>Failed</th><th>Tokens</th></tr></thead><tbody>
-{% for name, a in h.agents.items() %}<tr><td>{{ name }}</td><td>{{ a.runs }}</td><td>{{ a.failed }}</td><td>{{ '{:,}'.format(a.tokens) }}</td></tr>{% endfor %}</tbody></table>{% endif %}
-<h4>In order</h4>
-{% if not h.events %}<p class="sub">Nothing is on record yet.</p>{% endif %}
-<ol class="hist">{% for e in h.events %}<li><span class="sub">{{ e.at|ago }}</span> <b>{{ e.who }}</b> {{ e.what }}{% if e.of %} <span class="pill">{{ e.of }}</span>{% endif %}{% if e.detail %}<div class="sub">{{ e.detail }}</div>{% endif %}</li>{% endfor %}</ol>
-{% if h.notes %}<h4>Notes and handovers</h4><pre style="white-space:pre-wrap">{{ h.notes }}</pre>{% endif %}
-<div class="row"><button hx-get="/ui/task/{{ h.task.id }}?room={{ room|urlencode }}&amp;back={{ back }}" hx-target="#modal-body">Back to the task</button></div>

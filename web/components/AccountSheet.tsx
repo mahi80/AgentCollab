@@ -100,7 +100,7 @@ export default function AccountSheet({ onClose }: { onClose: () => void }) {
               <li key={p.name} className={p.gone ? "gone" : ""}>
                 <span className="grow"><b>{p.name}</b>{p.name === a.me.name ? <span className="quiet"> you</span> : null}{p.operator ? <span className="quiet"> operator</span> : null}
                   <span className="because">{p.emails.join(", ")}{p.emails.length ? ". " : ""}{p.agents} agent{p.agents === 1 ? "" : "s"}{p.laptops.length ? `, laptops: ${p.laptops.join(", ")}` : ""}</span></span>
-                {p.gone ? (a.me.admin ? <button disabled={busy} onClick={() => void doing("access", { name: p.name, access: p.access }, `${p.name} is let back in.`)}>Let back in</button> : <span className="state failing">Removed</span>)
+                {p.gone ? (a.me.admin ? <button className={p.waiting ? "go" : ""} disabled={busy} onClick={() => void doing("access", { name: p.name, access: p.access }, p.waiting ? `${p.name} is let in, as a ${p.access}.` : `${p.name} is let back in.`)}>{p.waiting ? "Let in" : "Let back in"}</button> : <span className={`state ${p.waiting ? "working" : "failing"}`}>{p.waiting ? "Waits to be let in" : "Removed"}</span>)
                   : a.me.admin && !p.operator && p.name !== a.me.name ? (<>
                     <label className="sr" htmlFor={`acc-${p.name}`}>What {p.name} may do</label>
                     <select id={`acc-${p.name}`} value={p.access} disabled={busy} onChange={(e) => void doing("access", { name: p.name, access: e.target.value }, `${p.name} is a ${e.target.value} now.`)}>

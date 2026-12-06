@@ -1,11 +1,8 @@
 """The plan review: what pauses for a person, what is worth a look, the order work runs in."""
 
-import httpx
 
 from agentcollab.planreview import architect_risks, review, waves
 from agentcollab.policy import DEFAULT_POLICY
-
-from .conftest import ADMIN
 
 PLAN = {
     "summary": "Two steps.\n\nRisks and open questions:\n(1) CI needs a person.\n(2) No OCR.",
@@ -49,19 +46,3 @@ def test_the_architects_own_risks_are_listed_one_by_one():
     assert architect_risks("No risks here.") == ("No risks here.", [])
 
 
-def test_the_review_page_shows_a_plan_waiting_for_approval(admin, agent, hub):
-    admin.create_workspace("app", "mahi80/app", ci_required=False)
-    planner = agent("arch", "claude-code", ["plan"], workspaces=["app"])
-    t = admin.new_requirement("app", "Build the app", "from the BRD", workspace="app")
-    planner.claim(task_id=t["id"])
-    planner.submit_plan(t["id"], PLAN["summary"], PLAN["tasks"])
-    aid = next(a for a in admin.approvals("pending") if a["kind"] == "plan")["id"]
-    with httpx.Client(base_url=hub) as web:
-        web.post("/ui/login", data={"token": ADMIN})
-        assert "Review plan" in web.get("/ui/panel/work?room=app").text
-        page = web.get(f"/ui/modal/plan-review/{aid}?room=app").text
-    assert "Build the app" in page and "<b>4</b> waves of work" in page
-    assert 'class="flag red"><b>t1</b> Changes .github/workflows/ci.yml' in page
-    assert "The forward deployed engineer&#39;s own risks and notes (2)" in page or "The architect's own risks and notes (2)" in page  # noqa: E501
-    assert 'Approve<span class="more"> plan</span>' in page and "Send back" in page
-    assert "No design came with this plan: no architecture, no tech stack, no low-level design." in page

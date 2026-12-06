@@ -24,7 +24,6 @@ from agentcollab.worker import mcp_config_path
 from .conftest import Background
 from .test_acp import agent_cmd, env_for
 from .test_permission_tiers import OTHERS, REAL
-from .test_ui_home import signed_in
 
 HX = {"HX-Request": "true"}
 OWN = "C:/Users/msb80/code/.cardflow-worktrees/agent__cardflow-backend__t5-skeleton"
@@ -148,8 +147,6 @@ def test_what_a_laptop_allowed_is_on_the_hubs_record(hub, admin, agent):
         ("cardflow-backend", "room:cardflow", "Bash: run the tests", "the project's own checks", 1)}
     assert all(e["detail"]["task"] == t["id"] for e in rows)
     be.request_permission("Bash", {"command": "git diff --stat"}, task_id=t["id"])      # one the hub answered
-    page = signed_in(hub).get("/ui/panel/overview?room=cardflow", headers=HX).text
-    assert "5 safe requests were allowed without asking you (4 of them on the agent's laptop)" in page
     with pytest.raises(HubError, match="422"):
         be.permission_log("cardflow", t["id"], [{"what": "x", "why": "y", "n": 1}] * 201)
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import secrets
 import threading
@@ -94,7 +95,8 @@ create table if not exists agents(
     access text not null default '',              -- a person: developer | lead | admin
     old_token text,                               -- the hash of the token it had before its newest one
     old_token_until real,                         -- till then, a copy using it is told to stop: no guess
-    disabled integer not null default 0           -- a person who was removed: no sign-in, no token works
+    disabled integer not null default 0,          -- a person who was removed: no sign-in, no token works
+    waiting integer not null default 0            -- signed in where sign-in is open, and not let in yet
 );
 create table if not exists person_tokens(       -- a person's own tokens, for a terminal: made and revoked by them
     id integer primary key,
@@ -327,6 +329,11 @@ create table if not exists artifact_versions(
     task_id integer,
     created_at real not null,
     unique(artifact_id, version)
+);
+create table if not exists artifact_blobs(        -- each version's original file, in the database itself: a host
+    version_id integer not null,                  -- with no disk (Render's free plan) keeps it across restarts
+    data blob not null,
+    unique(version_id)
 );
 create table if not exists artifact_notes(        -- agents' analysis and humans' comments on a document
     id integer primary key,
@@ -646,7 +653,15 @@ class Store:
         if access not in ACCESS:
             raise StoreError(f"access must be one of {', '.join(ACCESS)}")
         self.require_person(name)
-        self._x("update agents set access=?, disabled=0 where name=?", (access, name))
+        self._x("update agents set access=?, disabled=0, waiting=0 where name=?", (access, name))
+        return self.get_agent(name)
+
+    def hold_person(self, name: str) -> dict:
+        """Somebody who signed in where any Google account may: here, and let in by nobody yet. Nothing of theirs
+        works until an admin gives them access (People)."""
+        self.require_person(name)
+        self._x("update agents set disabled=1, waiting=1, token=? where name=?",
+                (_kept("ac_" + secrets.token_urlsafe(24)), name))
         return self.get_agent(name)
 
     def upgrade_people(self, operator: str) -> None:
@@ -1053,6 +1068,20 @@ class Store:
 
     def set_version_path(self, version_id: int, path: str) -> None:
         self._x("update artifact_versions set path=? where id=?", (path, version_id))
+
+    def put_blob(self, version_id: int, data: bytes) -> bool:
+        """Keep a version's original file in the database. False when it is over the limit kept there
+        (AGENTCOLLAB_DB_FILE_MB, 25 by default): then only the copy on disk has it."""
+        if len(data) > float(os.environ.get("AGENTCOLLAB_DB_FILE_MB", "25")) * 1024 * 1024:
+            return False
+        with self._lock:
+            self._x("delete from artifact_blobs where version_id=?", (version_id,))
+            self._x("insert into artifact_blobs(version_id, data) values(?,?)", (version_id, bytes(data)))
+        return True
+
+    def get_blob(self, version_id: int) -> bytes | None:
+        r = self._q("select data from artifact_blobs where version_id=?", (version_id,))
+        return bytes(r[0]["data"]) if r else None
 
     def _task_columns(self) -> set[str]:
         if self._cols is None:

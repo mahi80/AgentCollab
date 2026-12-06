@@ -16,6 +16,7 @@ from agentcollab.worker import PRESETS, Worker
 from .conftest import ADMIN, Background
 
 HX = {"HX-Request": "true"}
+APP = {"X-AgentCollab": "app"}
 
 
 def test_what_always_reaches():
@@ -227,20 +228,15 @@ def test_permissions_in_the_ui_and_the_terminal(hub, admin, agent, capsys):
     a = qwen.request_permission("Bash", {"command": "npm run build"}, "general")
     c = httpx.Client(base_url=hub, follow_redirects=False)
     assert c.post("/ui/login", data={"token": ADMIN}).status_code == 303
-    page = c.get("/").text
-    assert "🔐 Permission" in page and "Bash: npm run build" in page
-    for word in ("Allow once", "Allow always", ">Deny<", "Deny always"):
-        assert word in page, word
-    assert "Always: every “npm run” by qwen in #general." in page
-    assert c.post(f"/ui/permission/{a['id']}/decide?decision=allow_always&room=general&back=home").status_code == 403
-    r = c.post(f"/ui/permission/{a['id']}/decide?decision=allow_always&room=general&back=home", headers=HX)
-    assert r.text.startswith('<div id="home"') and "npm run build" not in r.text
+    assert "npm run build" in c.get("/app/data/home?room=general").text
+    decide = {"decision": "allow_always"}
+    assert c.post(f"/app/data/decide/{a['id']}", json=decide).status_code == 403      # not from another page
+    assert c.post(f"/app/data/decide/{a['id']}", json=decide, headers=APP).status_code == 200
+    assert "npm run build" not in c.get("/app/data/home?room=general").text
     assert qwen.request_permission("Bash", {"command": "npm run test"}, "general")["status"] == "approved"
-    tab = c.get("/ui/panel/approvals?room=general").text
-    assert "Standing answers to permission requests (1)" in tab and "“npm run”" in tab and "Remove" in tab
     rid = admin.permission_rules()[0]["id"]
-    r = c.post(f"/ui/permission/rule/{rid}/remove?room=general", headers=HX)
-    assert 'class="panel approvals"' in r.text and "Standing answers" not in r.text
+    assert c.post(f"/app/data/rule/{rid}/remove", headers=APP).status_code == 200
+    assert admin.permission_rules() == []
 
     b = qwen.request_permission("Bash", {"command": "docker compose up -d"}, "general")
     cli.main(["--url", hub, "--token", ADMIN, "approvals"])

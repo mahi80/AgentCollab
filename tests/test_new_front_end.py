@@ -71,12 +71,6 @@ def test_an_answer_from_the_app_needs_the_apps_header(admin, agent, hub):
     assert policy["id"]
 
 
-def test_the_classic_view_links_to_the_new_one(admin, agent, hub):
-    _seeded(admin, agent)
-    page = signed_in(hub).get("/ui/panel/overview?room=shop", headers={"HX-Request": "true"}).text
-    assert 'href="/app/?room=shop"' in page
-
-
 def test_the_room_and_the_documents_in_the_app(admin, agent, hub):
     be, first, _ = _seeded(admin, agent)
     be.say("shop", "@mahi the models are in")
@@ -520,20 +514,15 @@ def test_rooms_changes_signing_out_and_the_view_that_opens(hub, admin, agent):
     assert [(t["id"], t["who"], t["live"]) for t in chg["tasks"]] == [(first["id"], "shop-backend", True)]
     assert chg["docs"] == [] and c.get("/app/data/changes", params={"room": "nowhere"}).status_code == 404
 
-    plain = c.get("/", follow_redirects=False)                 # nobody chose the new view yet: the classic one
-    assert plain.status_code == 200 and "<html" in plain.text
-    c.cookies.set("ac_view", "app")
-    assert c.get("/", follow_redirects=False).headers["location"] == "/app/"
-    assert c.get("/", params={"room": "shop"}, follow_redirects=False).status_code == 200     # asked for by name
-    back = c.get("/", params={"view": "classic", "room": "shop", "tab": "docs"}, follow_redirects=False)
-    assert back.status_code == 303 and back.headers["location"] == "/?room=shop&tab=docs"
-    assert "ac_view=classic" in back.headers["set-cookie"]
+    assert c.get("/", follow_redirects=False).headers["location"] == "/app/"       # the one view there is
+    old = c.get("/", params={"room": "shop", "tab": "docs"}, follow_redirects=False)      # an old link still lands
+    assert old.status_code == 303 and old.headers["location"] == "/app/?room=shop&tab=docs"
 
     assert c.post("/app/data/signout", json={}).status_code == 403
     assert c.post("/app/data/signout", json={}, headers=app).json() == {"ok": True}
     assert c.get("/app/data/home").status_code == 401
     built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
-    for words in ("Sign out", "New room", "Being changed now", "Find: words", "ac_view=app"):
+    for words in ("Sign out", "New room", "Being changed now", "Find: words"):
         assert words in built
 
 

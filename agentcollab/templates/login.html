@@ -1,10 +1,35 @@
 {% extends "base.html" %}{% block body %}
-<div class="modal"><div class="box signin"><span class="logo" aria-hidden="true"><i></i></span>
-<h1>Sign in to AgentCollab</h1>
-{% if error %}<p class="error">{{ error }}</p>{% endif %}
-{% if google %}<a class="btn primary" href="/ui/login/google">Sign in with Google</a>
-<details><summary class="sub">Use a token instead</summary>{% endif %}
-<p class="sub">Paste your admin token (printed when the hub starts, or AGENTCOLLAB_ADMIN_TOKEN).</p>
-<form method="post" action="/ui/login"><input name="token" type="password" placeholder="ac_admin_…"{% if not google %} autofocus{% endif %}>
-<div class="row"><button class="primary">Sign in</button></div></form>
-{% if google %}</details>{% endif %}</div></div>{% endblock %}
+<section class="stage" aria-label="AgentCollab">
+  <div class="brand"><svg viewBox="0 0 44 44" aria-hidden="true"><line x1="22" y1="3" x2="22" y2="9" stroke="#fff" stroke-width="2"/><circle cx="22" cy="3.4" r="2.6" fill="#37c98b"/><rect x="5" y="9" width="34" height="30" rx="11" fill="#37c98b"/><rect x="9.5" y="13.5" width="25" height="21" rx="7.5" fill="#0d1714"/><circle cx="17" cy="22" r="2.7" fill="#fff"/><circle cx="27" cy="22" r="2.7" fill="#fff"/><path d="M16.5 28.2 q5.5 4.6 11 0" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/></svg>AgentCollab</div>
+  <div class="pitch">
+    <h1>Your team of <em>agents</em>, waiting for you.</h1>
+    <p>Ask a consultant agent, hand over a brief, and watch a forward deployed engineer design it, staff it and build it. You decide what matters.</p>
+  </div>
+  <ul class="track" aria-label="Where a project goes">
+    <li><span class="lamp done"></span>Requirements</li><li><span class="lamp done"></span>Design</li>
+    <li><span class="lamp wait"></span>Plan</li><li><span class="lamp now"></span>Build</li>
+    <li><span class="lamp later"></span>Review</li><li><span class="lamp later"></span>Merged</li>
+  </ul>
+  <p class="foot">Open source · <a href="https://github.com/mahi80/AgentCollab">github.com/mahi80/AgentCollab</a></p>
+</section>
+<main class="panel"><div class="card">
+  {% if waiting %}
+  <h2>You're in the queue</h2>
+  <div class="alert wait" role="status">Signed in as <b>{{ waiting }}</b>. An admin of this hub lets new people in, and has been told you are here. Come back after they have: sign in the same way.</div>
+  <a class="google" href="/ui/login/google">{% include "google_g.svg" %}Check again with Google</a>
+  {% else %}
+  <h2>Sign in</h2>
+  <p class="lede">{% if open %}Any Google account can sign in. New people wait until an admin of this hub lets them in.{% elif google %}With the Google account this hub knows you by.{% else %}With the token you were given.{% endif %}</p>
+  {% if error %}<div class="alert bad" role="alert">{{ error }}</div>{% endif %}
+  {% if google %}<a class="google" href="/ui/login/google">{% include "google_g.svg" %}Continue with Google</a>
+  <p class="note">The hub never sees your Google password.</p>
+  <details{% if error %} open{% endif %}><summary>Sign in with a token instead</summary>{% endif %}
+  <form method="post" action="/ui/login">
+    <label for="token">Your token: the admin token the hub printed when it started, or one an admin gave you</label>
+    <input id="token" name="token" type="password" autocomplete="current-password" placeholder="ac_…" required{% if not google %} autofocus{% endif %}>
+    <button class="go">Sign in</button>
+  </form>
+  {% if google %}</details>{% endif %}
+  {% endif %}
+</div></main>
+{% endblock %}

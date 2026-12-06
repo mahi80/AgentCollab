@@ -68,6 +68,24 @@ def _text(x: str | bytes) -> str:
     return x.decode("utf-8", "replace") if isinstance(x, bytes) else x
 
 
+def fallback_name(command: list[str] | None) -> str:
+    return (command or ["none"])[0].rsplit("/", 1)[-1]
+
+
+def fallback_env(env=None) -> dict:
+    """What the fallback CLI is told about its model: an OpenAI-compatible endpoint, from AGENTCOLLAB_FALLBACK_URL,
+    _MODEL and _KEY, or the swarm's when those are not set (Qwen Code, opencode and others read OPENAI_*)."""
+    env = os.environ if env is None else env
+    url = env.get("AGENTCOLLAB_FALLBACK_URL") or env.get("AGENTCOLLAB_SWARM_URL") or ""
+    model = env.get("AGENTCOLLAB_FALLBACK_MODEL") or env.get("AGENTCOLLAB_SWARM_MODEL") or ""
+    if not url and env.get("AGENTCOLLAB_FALLBACK"):       # a local Ollama, when one is running here
+        from . import swarm
+        found = swarm.detect(env)
+        url, model = (found["url"], found["model"]) if found else ("", "")
+    key = env.get("AGENTCOLLAB_FALLBACK_KEY") or env.get("AGENTCOLLAB_SWARM_KEY") or ("ollama" if url else "")
+    return {k: v for k, v in {"OPENAI_BASE_URL": url, "OPENAI_MODEL": model, "OPENAI_API_KEY": key}.items() if v}
+
+
 def edit_flags(command: list[str]) -> list[str]:
     """The flags that let this command's CLI edit files unattended. None for a program the worker does not know,
     and none when the command already says how far the CLI may go."""
@@ -85,6 +103,10 @@ REPLACED = "was replaced by a newer one"     # the hub's answer to a token a res
 LOG = logging.getLogger(__name__)
 
 # SonarQube-style maintainability and security rules given to coding agents and reviewers.
+# What a CLI prints when its model, not the task, stopped it: out of tokens or calls for now. A worker with a
+# fallback runs the same prompt again on it.
+LIMITED = re.compile(r"usage limit|rate.?limit|quota|credit balance|too many requests|\b429\b|overloaded|"
+                     r"limit reached|out of credits?|tokens? (?:limit|exhausted)", re.I)
 PAUSED = 75   # internal result code: the hub took the task away while we worked (orchestrator pause)
 TAKEN_BACK = {"blocked": "held or paused", "dropped": "dropped", "open": "open again, to be read anew"}
 
@@ -330,6 +352,7 @@ class Worker:
     check_again: float = 30          # a live check that failed is run once more after this long, before it is said
     stdin_prompt: bool | None = None  # a prompt too long for a command line goes to the CLI on stdin (None: when
     #                                   the CLI is one that is known to read it there)
+    fallback: list[str] | None = None  # a CLI to run a builder's prompt on when its own is out of tokens or calls
     name: str = ""
     log: callable = print
 
@@ -451,6 +474,16 @@ class Worker:
                                                     run_id=f"ac-t{task_id}-{int(time.time())}" if task_id else "")
             else:
                 code, raw = self._run_cli(prompt, cwd, edits, on_stdin, halt if task_id is not None else None)
+                if code not in (0, PAUSED) and LIMITED.search(raw[-4000:]) and self.may_fall_back(purpose):
+                    self.log(f"[{self.name}] its CLI is out of tokens or calls: the run goes to the fallback")
+                    if task_id is not None:
+                        try:
+                            self.client.heartbeat(task_id, f"its CLI hit a usage or rate limit; this run goes to the "
+                                                           f"fallback {fallback_name(self.fallback)}")
+                        except HubError:
+                            pass
+                    code, raw = self._run_cli(prompt, cwd, edits, False, halt if task_id is not None else None,
+                                              command=self.fallback, env_more=fallback_env())
             if code == PAUSED:
                 return code, f"stopped: {why[0] or 'the hub took the task back'}"
             out = result_text(raw)
@@ -483,18 +516,20 @@ class Worker:
                 "AGENTCOLLAB_OWN": "1" if edits else "0", **self._task_env.get(cwd or "", {})}
 
     def _run_cli(self, prompt: str, cwd: str | None = None, edits: bool = False,
-                 on_stdin: bool = False, halt: threading.Event | None = None) -> tuple[int, str]:
+                 on_stdin: bool = False, halt: threading.Event | None = None,
+                 command: list[str] | None = None, env_more: dict | None = None) -> tuple[int, str]:
         """`on_stdin`: the prompt is too long for a command line, and this CLI reads it from standard input
-        when it gets none as an argument."""
+        when it gets none as an argument. `command`: another CLI than this worker's own (its fallback)."""
+        cmd = command or self.command
         if on_stdin:
-            argv = [a for a in self.command if a != "{prompt}"]
-        elif any("{prompt}" in a for a in self.command):
-            argv = [a.replace("{prompt}", prompt) for a in self.command]
+            argv = [a for a in cmd if a != "{prompt}"]
+        elif any("{prompt}" in a for a in cmd):
+            argv = [a.replace("{prompt}", prompt) for a in cmd]
         else:
-            argv = self.command + [prompt]
+            argv = cmd + [prompt]
         if edits:
-            argv += edit_flags(self.command)
-        env = self._env(cwd, edits)
+            argv += edit_flags(cmd)
+        env = {**self._env(cwd, edits), **(env_more or {})}
         why = batch_file(argv[0])
         if why:
             return 126, why
@@ -521,6 +556,20 @@ class Worker:
         if p.returncode != 0:
             out = (out + "\n" + (p.stderr or "").strip()).strip()
         return p.returncode, out or "(no output)"
+
+    def may_fall_back(self, purpose: str) -> bool:
+        """Only building goes to a fallback model: a plan, a design, a review or a consulting answer is worth
+        waiting for the strong one, and an agent that plans or reviews keeps its own CLI whatever it does."""
+        if not self.fallback or purpose not in ("work", "fix", "doc"):
+            return False
+        if getattr(self, "_strong", None) is None:
+            try:
+                me = next((a for a in self.client.agents() if a["name"] == self.name), {})
+                caps = set(me.get("capabilities") or [])
+                self._strong = bool(caps & {"plan", "review", "orchestrate", "role:techlead", "role:architect"})
+            except HubError:
+                return False
+        return not self._strong
 
     def room_context(self, room: str) -> str:
         msgs = self.client.messages(room, limit=self.context_messages)
@@ -1087,9 +1136,14 @@ class Worker:
         for four rounds. "" when there is no such model or the setting up did not come out: the caller falls back
         to one agent playing every part."""
         from . import swarm
-        cfg = swarm.config()
+        cfg = swarm.detect()
         if not cfg:
-            return ""
+            try:
+                on_hub = self.client.swarm().get("ready")
+            except HubError:
+                on_hub = False
+            if not on_hub:
+                return ""
         try:
             ask, _ = self.with_documents(
                 t, lambda docs: head + ("\nProject documents:" + docs if docs else "") + "\n\n" + swarm.PEOPLE)
@@ -1103,6 +1157,8 @@ class Worker:
                     self.client.heartbeat(t["id"], f"simulation: {len(cast)} agents, round {n + 1} of 4")
                 except HubError:
                     pass
+            if not cfg:                     # the hub has the model: it plays the rounds
+                return self.client.play_swarm(t["id"], world, cast)["document"]
             rounds = swarm.run(cfg, world, cast, each_round=alive)
             return swarm.report(t["title"].split(": ", 1)[-1], world, cast, rounds, cfg)
         except Exception as e:      # a rehearsal that fails must not take the answer with it

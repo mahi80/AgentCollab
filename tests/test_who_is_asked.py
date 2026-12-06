@@ -31,10 +31,8 @@ def _tasks(admin):
 
 
 def _mine(hub):
-    """How many things the Overview says wait for the signed-in person."""
-    import re
-    page = re.sub(r"<[^>]+>", " ", signed_in(hub).get("/ui/panel/overview?room=shop", headers=HX).text)
-    return int(re.search(r"Waiting for you\s*(\d+)", page).group(1))
+    """How many things wait for the signed-in person in shop, as the app's front page counts them."""
+    return sum(1 for n in signed_in(hub).get("/app/data/home").json()["needs"] if n["room"] == "shop")
 
 
 @pytest.mark.parametrize("why, persons", [

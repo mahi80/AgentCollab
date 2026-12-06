@@ -597,26 +597,6 @@ def test_twin_from_the_terminal(hub, admin, atlassian, capsys):
         cli.main([*base, "twin", "nope"])
 
 
-def test_twin_tab_in_the_ui(hub, admin, project, atlassian):
-    c = httpx.Client(base_url=hub)
-    c.post("/ui/login", data={"token": ADMIN})
-    hx = {"HX-Request": "true"}
-    t = admin.create_task("app", "Add <b>CSV</b> export")
-    admin.add_artifact("BRD", "brd", "app", text=BRD)
-    assert c.post("/ui/workspace/app/twin/sync?room=app").status_code == 403           # CSRF guard
-    page = c.post("/ui/workspace/app/twin/sync?room=app", headers=hx).text
-    assert "https://acme.atlassian.net/browse/APP-1" in page and ">APP-1</a>" in page
-    assert f"task #{t['id']}: Add &lt;b&gt;CSV&lt;/b&gt; export" in page and "BRD “BRD”" in page
-    assert "project <b>APP</b>" in page and "space <b>ENG</b>" in page and "Last sync" in page
-    assert "Jira APP-1" in c.get("/ui/panel/tasks?room=app").text                      # the key is on the task card
-    page = c.post("/ui/workspace/app/twin?room=app", headers=hx,
-                  data={"jira_project": "ops", "import_label": "", "space": "ENG", "parent": "77"}).text
-    assert "project <b>OPS</b>" in page and admin.workspaces()[0]["twin"]["jira"]["import_label"] == ""
-    bad = c.post("/ui/workspace/app/twin?room=app", headers=hx, data={"jira_project": "not a key!"}).text
-    assert "must be a Jira project key" in bad
-    assert "Open a project room" in c.get("/ui/panel/twin?room=general").text
-
-
 # ---------------------------------------------------------------- Data Center flavour and the clients themselves
 @pytest.mark.parametrize("cloud", [True, False])
 def test_both_atlassian_flavours(cloud):

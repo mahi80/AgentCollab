@@ -1,14 +1,11 @@
-"""HTMX web UI: server-rendered partials, live updates over SSE (htmx sse extension), no SPA.
+"""The hub's web side: the sign-in page, and the JSON the web app (web/, built into static/app, served at /app)
+reads and writes under /app/data, with its live updates on /app/events. Also the frame diagrams are drawn in
+(/ui/diagram-frame) and the assistant's answers (/ui/q/ask).
 
-Three places: Home (every room as a card, and everything that waits for a person), a room's Work tab (what
-needs a response, the board, who is doing what, the plan) and its Chat tab; the detailed tabs follow them.
-Who somebody is shows as a face: an emoji on the tint of their role (FACES), the same wherever they appear.
-
-Reads come straight from the store; every action goes through the JSON API (in-process), so the UI follows
-exactly the same rules as agents and the CLI. Auth: the operator's token in an HttpOnly SameSite=Strict
-cookie; state-changing requests must also carry htmx's HX-Request header.
+Reads come straight from the store; every action goes through the JSON API (in-process), so the app follows
+exactly the same rules as agents and the CLI. Auth: the person's token in an HttpOnly SameSite=Strict cookie;
+the app's writes also carry its own header (X-AgentCollab: app).
 """
-
 from __future__ import annotations
 
 import asyncio
@@ -22,37 +19,24 @@ from pathlib import Path
 from urllib.parse import quote
 
 import httpx
-from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from jinja2 import Environment, FileSystemLoader, pass_context
 from markupsafe import Markup, escape
 
 from . import __version__, agentq, consult, flowmap, plainly
-from . import tree as treeview
-from .people import ACCESS, TRUSTED, decides, is_admin, may_run, who_decides
-from .policy import merged_policy, over_budget, parse_diff
+from .people import ACCESS, decides, is_admin, who_decides
+from .policy import merged_policy
 from .signin import CALLBACK, NotListed, SignInError
 
 COOKIE = "ac_token"
 SIGNIN_COOKIE = "ac_signin"     # what a sign-in remembers while the browser is away at Google
-# hub event type -> tabs whose content it changes
-TAB_EVENTS = {
-    "task": ("overview", "map", "work", "tasks", "changes", "progress", "twin"),
-    "approval": ("overview", "work", "approvals", "progress"),
-    "artifact": ("docs", "changes", "approvals", "twin"), "diff": ("changes",),
-    "agent": ("live", "work", "overview"), "locks": ("locks",), "audit": ("audit",), "deploy": ("progress",),
-    "workspace": ("overview", "work", "progress", "twin"),
-}
-HOME_EVENTS = ("task", "approval", "room", "workspace", "message")     # what changes a card on the front page
-TABS = ["overview", "map", "work", "chat", "changes", "docs", "progress", "tasks", "approvals", "twin", "live", "locks",
-        "audit"]
 # The board: its columns, which column a task's status puts it in, and how many tasks a column shows.
 BOARD = (("todo", "To do"), ("doing", "In progress"), ("review", "In review"), ("blocked", "Blocked"),
          ("done", "Done"))
 LANE = {"open": "todo", "claimed": "doing", "mr_review": "review", "review": "review",
         "changes_requested": "review", "approved": "review", "blocked": "blocked", "failed": "blocked",
         "done": "done", "merged": "done", "dropped": "done"}
-SHOWN = {"done": 6}
 KIND_WORDS = {"question": "❓ Question", "merge": "🔀 Merge", "plan": "🗺️ Plan", "change": "✏️ Change request",
               "stage": "🚦 Stage gate",
               "policy": "⚠️ Policy", "artifact": "📄 Document", "generic": "🛂 Approval",
@@ -254,17 +238,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         return raw
     env.filters["exact_command"] = exact_command
 
-    def faces(everyone: list[dict]) -> dict[str, tuple[str, str]]:
-        return {a["name"]: face_of(a) for a in everyone}
 
-    def rail(ws: str | None) -> list[tuple[str, str]]:
-        """A project's stages as the header shows them: the ones behind it, the one it is at, the ones ahead."""
-        from .sdlc import STAGE_KEYS
-        at = ((store.get_workspace(ws) or {}).get("stage") or "") if ws else ""
-        if at not in STAGE_KEYS:
-            return []
-        i = STAGE_KEYS.index(at)
-        return [(k, "past" if n < i else "on" if n == i else "") for n, k in enumerate(STAGE_KEYS)]
 
     def render(name: str, **ctx) -> str:
         return env.get_template(name).render(**ctx)
@@ -292,11 +266,11 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             return fixed.rstrip("/")
         return f"{'https' if secure(request) else 'http'}://{request.headers.get('host') or request.url.netloc}"
 
-    def login_page(request: Request, error: str | None = None, status: int = 200) -> HTMLResponse:
-        return HTMLResponse(render("login.html", error=error, google=request.app.state.google.enabled),
-                            status_code=status)
+    def login_page(request: Request, error: str | None = None, status: int = 200, waiting: str = "") -> HTMLResponse:
+        google = request.app.state.google
+        return HTMLResponse(render("login.html", error=error, google=google.enabled, waiting=waiting,
+                                   open=bool(google.enabled and google.open)), status_code=status)
 
-    VIEW_COOKIE = "ac_view"          # "app" or "classic": which view the front door opens; not a secret
 
     def need(request: Request, mutate: bool = False) -> dict:
         me = user(request)
@@ -332,29 +306,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         """This person's laptops that are reporting now: where they can start a worker."""
         return [m for m in store.list_machines() if m["online"] and m["owner"] == me["name"]]
 
-    def side_ctx(me: dict, side_error: str | None = None) -> dict:
-        """What the list of agents shows beside each: whose it is, where it is asked to run and how that is
-        going, and whether this person may start or stop it. A worker is started on a laptop by its owner."""
-        view = store.fleet_view()
-        fleet_of = {f["agent"]: f for f in view["agents"]}
-        owner_of = {m["name"]: m["owner"] for m in view["machines"]}
-        mine = [m for m in view["machines"] if m["online"] and m["owner"] == me["name"]]
-        everyone = store.list_agents()
-        agents = [a for a in everyone if not a["disabled"]]                 # a removed person is not listed
-        for a in agents:
-            f = fleet_of.get(a["name"])
-            a["can_start"] = bool(mine) and may_run(me, a)
-            a["can_stop"] = bool(f) and (may_run(me, a) or me["decides"] or owner_of.get(f["machine"]) == me["name"])
-        from .sdlc import STAGES
-        tree = treeview.build(store.list_rooms(), store.list_workspaces(), store.list_tasks(), agents, waiting(me),
-                              {st["key"]: st["title"] for st in STAGES})
-        return {"fleet_of": fleet_of, "side_error": side_error, "machines_online": mine, "agents": agents,
-                "people": {p["name"]: p for p in store.people()}, "faces": faces(everyone),
-                "tree": tree, "faces_of": FACES}
 
-    def side(me: dict, room: str, side_error: str | None = None) -> HTMLResponse:
-        return HTMLResponse(render("sidebar.html", me=me, room=room, rooms=store.list_rooms(),
-                                   pending=len(waiting(me)), **side_ctx(me, side_error)))
 
     def waiting(me: dict, room: str | None = None, everything: bool = False) -> list[dict]:
         """What waits for this person, the longest wait first: the approvals, questions and permission requests
@@ -372,212 +324,27 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             a["who_decides"] = who_decides(a)
         return out if everything else [a for a in out if a["can_decide"]]
 
-    def home_ctx(me: dict, error: str | None = None) -> dict:
-        """The front page: one card per room, and one list of everything that waits for a person."""
-        needs = waiting(me)
-        by_room: dict[str, list[dict]] = {}
-        for t in store.list_tasks():
-            by_room.setdefault(t["room"], []).append(t)
-        stages = {w["name"]: w["stage"] for w in store.list_workspaces()}
-        rooms, cards = store.list_rooms(), []
-        for r in rooms:
-            tasks = by_room.get(r["name"], [])
-            lane = lanes(tasks)
-            last = store.list_messages(r["name"], limit=1)
-            cards.append({
-                "name": r["name"], "topic": r["topic"], "workspace": r["workspace"],
-                "stage": stages.get(r["workspace"]) or "", "waiting": sum(1 for a in needs if a["room"] == r["name"]),
-                "total": sum(len(v) for v in lane.values()), **{k: len(v) for k, v in lane.items()},
-                "agents": sorted({t["claimed_by"] for t in tasks if t["status"] == "claimed" and t["claimed_by"]}),
-                "last": last[-1] if last else None})
-        # a room where somebody waits for you comes first, then the one that moved last
-        cards.sort(key=lambda c: (-c["waiting"], -(c["last"]["created_at"] if c["last"] else 0), c["name"]))
-        return {"me": me, "home": True, "room": "", "error": error, "rooms": rooms, "cards": cards,
-                "waiting": needs, "pending": len(needs), **side_ctx(me)}
 
-    async def work_ctx(request: Request, me: dict, room: str, ws: str | None) -> dict:
-        tasks = store.list_tasks(room=room)
-        by_id = {t["id"]: t for t in tasks}
-        role_by = {a["name"]: treeview.role_of(a) for a in store.list_agents() if a["kind"] == "agent"}
-        for t in tasks:     # which roles a card is for: the board shows one role's cards when the tree asks
-            t["roles"] = ["architect"] if t["kind"] == "plan" else treeview.roles_of_task(
-                t, role_by.get(t.get("claimed_by") or "") or role_by.get(t.get("assignee") or ""))
-        for t in tasks:     # an open task that waits for another one says so on its strip
-            t["after"] = [d for d in t["depends_on"] if t["status"] == "open"
-                          and (by_id.get(d) or store.get_task(d) or {}).get("status") not in ("done", "merged")]
-        columns, lane = [], lanes(tasks)
-        for key, title in BOARD:
-            found = lane[key]
-            if found or key != "blocked":       # nothing blocked: no column for it
-                n = SHOWN.get(key, 12)
-                columns.append({"key": key, "title": title, "total": len(found), "tasks": found[:n],
-                                "more": max(0, len(found) - n)})
-        working = sorted((t for t in tasks if t["status"] == "claimed"), key=lambda t: -t["updated_at"])
-        pol = merged_policy((store.get_workspace(ws) or {}).get("policy") if ws else None)
-        for t in working:
-            t["steps"] = steps(t)
-            t["size"] = sum(f["changed"] for f in parse_diff(store.live_diff(t["id"])).values()) \
-                if t.get("has_live_diff") else 0
-            t["over"] = over_budget(t["size"], t["budget"], pol)
-        plans = [t for t in tasks if t["kind"] == "plan"]
-        return {"waiting": waiting(me, room), "columns": columns, "working": working, "any_tasks": bool(tasks),
-                "plan": plans[-1] if plans else None,
-                "stage": (await api(request, "GET", f"/api/workspaces/{ws}/stage"))[1] if ws else None,
-                "team": (await api(request, "GET", f"/api/workspaces/{ws}/team"))[1] if ws else None}
 
-    def answered_without_people(room: str) -> dict:
-        """How many of the room's recent permission requests nobody was asked about: the safe ones the hub
-        allowed, the safe ones the agents' laptops allowed by the hub's rules, and the architect's answers."""
-        out = {"hub": 0, "laptop": 0, "architect": 0}
-        for e in store.list_audit(limit=500):
-            if e["action"] == "permission.auto" and e["target"] == f"room:{room}":
-                out["hub"] += 1
-            elif e["action"] == "permission.local" and e["target"] == f"room:{room}":
-                out["laptop"] += int(e["detail"].get("n") or 1)
-            elif e["action"].startswith("permission.architect") and e["target"].startswith("approval:"):
-                a = store.get_approval(int(e["target"].split(":")[1]))
-                if a and a["room"] == room:
-                    out["architect"] += 1
-        return out
 
-    async def overview_ctx(request: Request, me: dict, room: str, ws: str | None) -> dict:
-        """A project at a glance, for whoever runs it: its stage and gate, how far it is, what waits for you,
-        what is stuck, each role's work, the last merges and what it has cost."""
-        if not ws:
-            raise HTTPException(404, "the overview is a project's: this room is not one")
-        from .sdlc import STAGES
-        tasks = store.list_tasks(room=room)
-        members = [a for a in store.list_agents() if a["kind"] == "agent" and ws in (a.get("workspaces") or [])]
-        needs = waiting(me, room)
-        p = treeview.project(store.require_room(room), store.require_workspace(ws), tasks, members, len(needs),
-                             {st["key"]: st["title"] for st in STAGES})
-        work = [t for t in tasks if t["kind"] != "review"]
-        merged = sorted((t for t in work if t["status"] in ("done", "merged")), key=lambda t: -t["updated_at"])
-        open_still = {t["id"]: why for t in work if (why := app.state.stalled(t))}     # approved, and nobody merges
-        stuck = [t for t in work if t["status"] in treeview.STUCK or t["id"] in open_still
-                 or (t.get("ci_status") == "failure" and t["status"] not in treeview.FINISHED)]
-        plans = [t for t in tasks if t["kind"] == "plan"]
-        mine = {m["name"] for m in my_laptops(me)}      # a worker is started on a laptop by its owner
-        away = [{**a, "run_on": [m for m in a["laptops"] if m in mine and m != a["machine"]] if a["agent"] else []}
-                for a in app.state.staffing.view(ws)["attention"] if a["kind"] == "away"]
-        return {"p": p, "needs": needs, "stuck": stuck, "merged": merged[:5], "plan": plans[-1] if plans else None,
-                "away": away, "open_still": open_still,
-                "routine_by": store.require_workspace(ws).get("routine_by") or "architect",
-                "safe_by": store.require_workspace(ws).get("safe_by") or "laptop",
-                "run_by": store.require_workspace(ws).get("run_by") or "ask",
-                "merge_by": store.require_workspace(ws).get("merge_by") or "agents",
-                "repo": store.require_workspace(ws).get("repo") or "",
-                "webhook_at": next((float(m["value"]) for m in store.recall(
-                    "agentcollab", f"webhook:{(store.require_workspace(ws).get('repo') or '').lower()}")), None),
-                "decided": answered_without_people(room),
-                "stage": (await api(request, "GET", f"/api/workspaces/{ws}/stage"))[1],
-                "tokens": store.token_report(ws), "faces_of": FACES}
 
-    async def panel_ctx(request: Request, me: dict, tab: str, room: str, error: str | None = None) -> dict:
-        ws = room_ws(room)
-        pending = waiting(me)       # what this person may answer: the numbers beside Work and Approvals
-        everyone = store.list_agents()
-        ctx: dict = {"me": me, "tab": tab, "tabs": TABS if ws else TABS[1:], "room": room, "error": error,
-                     "agents": everyone,
-                     "pending": len(pending), "here": sum(1 for a in pending if a["room"] == room), "ws": ws,
-                     "faces": faces(everyone), "rail": rail(ws)}
-        if tab == "overview":
-            ctx.update(await overview_ctx(request, me, room, ws))
-        elif tab == "work":
-            ctx.update(await work_ctx(request, me, room, ws))
-        elif tab == "map":
-            ctx["flow"] = flow_of(room)
-        elif tab == "chat":
-            ctx.update(room_obj=store.require_room(room), messages=store.list_messages(room, limit=200),
-                       kinds=kinds())
-        elif tab == "tasks":
-            ctx["tasks"] = [{**t, "wait": app.state.merge_wait(t)} for t in reversed(store.list_tasks(room=room))]
-        elif tab == "approvals":
-            ctx["rules"] = store.list_rules()
-            aps = store.list_approvals()
-            for a in aps:
-                a["artifact"] = store.version_for_approval(a["id"]) if a["kind"] == "artifact" else None
-                a["can_decide"] = app.state.can_decide(me, a)
-                a["who_decides"] = who_decides(a)
-            ctx["approvals"] = aps
-            ctx["again"] = app.state.permissions_again(room)        # what today's rules would do with them
-        elif tab == "changes":
-            _, ctx["changes"] = await api(request, "GET", "/api/changes", params={"workspace": ws} if ws else {})
-        elif tab == "docs":
-            from . import design
-            docs = store.list_artifacts(ws)
-            drawn = design.find(docs) if ws else {}
-            first = [drawn[k]["id"] for k in design.KEYS if k in drawn]
-            for a in docs:
-                a["design"] = a["id"] in first
-            ctx["docs"] = sorted(docs, key=lambda a: first.index(a["id"]) if a["id"] in first else len(first))
-            ctx["change_docs"] = ("brd", "spec", "email", "notes", "doc")
-            work = [t for t in store.list_tasks() if t["workspace"] == ws] if ws else []
-            ctx["planned"] = any(t["kind"] == "plan" and t["status"] == "done" for t in work)
-            ctx["ws"] = ws
-            ctx["design_missing"] = [design.NAMES[k] for k in design.REQUIRED if k not in drawn] if ws else []
-            ctx["design_task"] = next((t for t in work if t["kind"] == "design" and t["status"] in (
-                "open", "claimed", "review", "blocked")), None)
-        elif tab == "progress":
-            from .sdlc import STAGE_KEYS
-            ctx["p"] = store.progress(ws)
-            ctx["sandbox"] = store.sandbox_summary(ws)
-            ctx["stage_keys"] = STAGE_KEYS
-            ctx["stage"] = (await api(request, "GET", f"/api/workspaces/{ws}/stage"))[1] if ws else None
-            ctx["deploys"] = store.list_deployments(ws)[:8]
-        elif tab == "twin":
-            ctx["twin"] = (await api(request, "GET", f"/api/workspaces/{ws}/twin"))[1] if ws else None
-        elif tab == "live":
-            ctx["sessions"] = store.list_sessions()
-            ctx["machines"] = store.list_machines()
-        elif tab == "locks":
-            ctx["locks"] = store.list_locks()
-        elif tab == "audit":
-            ctx["audit"] = app.state.audit_for(me, store.list_audit(limit=100))
-        return ctx
 
-    async def panel(request: Request, me: dict, tab: str, room: str, error: str | None = None) -> HTMLResponse:
-        if tab not in TABS:
-            raise HTTPException(404, "no such tab")
-        return HTMLResponse(render("panel.html", **await panel_ctx(request, me, tab, room, error)))
 
-    async def back_to(request: Request, me: dict, back: str, room: str, error: str | None,
-                      otherwise: str) -> HTMLResponse:
-        """What to draw again after an action: the front page, or the tab the person was on."""
-        if back == "home":
-            return HTMLResponse(render("home.html", **home_ctx(me, error)))
-        return await panel(request, me, back if back in TABS else otherwise, room, error)
 
     # ---------- pages ----------
     @app.get("/", include_in_schema=False)
     async def index(request: Request, room: str = "", tab: str = "", view: str = ""):
+        """The front door: the sign-in page, or the app. An address of the old classic view (?room=, &tab=) opens
+        the same room in the app."""
         me = user(request)
         if not me:
             return login_page(request)
-        # The view a person last used opens when they come to the front door: the new one sets VIEW_COOKIE when it
-        # is opened, a link to the classic one (view=classic) sets it back. A room or a tab asked for by name is
-        # the classic view's own address and is served as it is.
-        if view == "classic":
-            resp = RedirectResponse("/" + (f"?room={quote(room, safe='')}" if room else "")
-                                    + (f"{'&' if room else '?'}tab={quote(tab, safe='')}" if tab else ""), 303)
-            resp.set_cookie(VIEW_COOKIE, "classic", samesite="lax", secure=secure(request), max_age=365 * 86400)
-            return resp
-        if not room and not tab and request.cookies.get(VIEW_COOKIE) == "app" \
-                and (static / "app" / "index.html").is_file():
-            return RedirectResponse("/app/", 303)
-        room_obj = store.get_room(room) if room else None
-        if not room_obj:                    # no room asked for, or one that is not there: the front page
-            return HTMLResponse(render("app.html", **home_ctx(me)))
-        if tab not in TABS:                 # a room opens on its work when there is any, else on its chat
-            busy = store.list_tasks(room=room) or any(a["room"] == room for a in store.list_approvals("pending"))
-            tab = "work" if busy else "chat"
-        ctx = await panel_ctx(request, me, tab, room)
-        ctx.update(rooms=store.list_rooms(), room_obj=room_obj, **side_ctx(me))
-        return HTMLResponse(render("app.html", **ctx))
-
-    @app.get("/ui/home", include_in_schema=False)
-    async def home(request: Request):
-        return HTMLResponse(render("home.html", **home_ctx(need(request))))
+        where = {"work": "board", "tasks": "board", "docs": "docs", "chat": "chat", "map": "map", "team": "team",
+                 "progress": "activity", "approvals": "activity", "audit": "activity", "live": "activity",
+                 "locks": "activity", "twin": "team", "changes": "activity", "overview": "map"}.get(tab, "")
+        query = "&".join(x for x in (f"room={quote(room, safe='')}" if room and store.get_room(room) else "",
+                                      f"tab={where}" if where and room else "") if x)
+        return RedirectResponse("/app/" + (f"?{query}" if query else ""), 303)
 
     @app.post("/ui/login", include_in_schema=False)
     async def login(request: Request, token: str = Form(...)):
@@ -636,7 +403,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             who = await asyncio.to_thread(google.finish, code, state, kept, False)
             # Who may come in: the operator's list, or somebody an admin invited (with the access they then get)
             invite = store.invite_for(who["email"], who["domain"])
-            if not who["listed"] and not invite:
+            stranger = not who["listed"] and not invite         # let in only because sign-in is open
+            if stranger and not google.open:
                 raise NotListed(who["email"])
             known = store.identity("google", who["subject"])
             person = store.get_agent(known["agent"]) if known else None
@@ -644,6 +412,20 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                 wanted = who["wanted"] or (invite["name"] if invite and not invite["email"].startswith("@") else "")
                 person = store.person_for(wanted or None, who["email"],
                                           access=invite["access"] if invite else "developer")
+                if stranger and google.open == "wait":
+                    store.link_identity("google", who["subject"], who["email"], person["name"])
+                    person = store.hold_person(person["name"])
+                    admins = " ".join(f"@{p['name']}" for p in store.people() if p["access"] == "admin"
+                                      and not p["disabled"])
+                    from .hub import HUB
+                    await events.emit("message", store.post_message(
+                        "general", HUB, f"🔔 {who['email']} signed in with Google and waits to be let in "
+                                        f"{admins}: Tokens, laptops and people → People.", kind="system"))
+                    store.audit("hub", "signin.waiting", who["email"], {"via": "google", "person": person["name"]})
+            if person.get("waiting"):
+                resp = login_page(request, None, 200, waiting=who["email"])
+                resp.delete_cookie(SIGNIN_COOKIE, path="/ui/login/google")
+                return resp
             if person["disabled"]:
                 raise NotListed(who["email"], f"{who['email']} was removed from this hub. An admin of it can let "
                                               "you back in.")
@@ -665,101 +447,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         resp.delete_cookie(SIGNIN_COOKIE, path="/ui/login/google")
         return resp
 
-    @app.get("/ui/sidebar", include_in_schema=False)
-    async def sidebar(request: Request, room: str = ""):
-        return side(need(request), room)
-
-    @app.post("/ui/fleet/{agent}/{action}", include_in_schema=False)
-    async def fleet_action(request: Request, agent: str, action: str, room: str = "", on: str = "",
-                           back: str = ""):
-        """Start or Stop beside an agent: ask a machine's daemon to run its worker, or to stop running it.
-        `back`: the tab it was pressed on, when that was not the list of agents."""
-        from .roles import PRESET_RUNTIME
-        me = need(request, mutate=True)
-
-        async def again(error: str | None = None) -> HTMLResponse:     # what is drawn again: where it was pressed
-            return await back_to(request, me, back, room, error, "overview") if back else side(me, room, error)
-        view = store.fleet_view()
-        row = next((f for f in view["agents"] if f["agent"] == agent), None)
-        who = store.get_agent(agent) or {}
-        online = [m["name"] for m in my_laptops(me)]        # a worker is started on a laptop by its owner
-        preset = (row or {}).get("preset") or next((p for p, r in PRESET_RUNTIME.items() if r == who.get("runtime")),
-                                                   None)
-        machine = (row["machine"] if row and (action == "stop" or row["machine"] in online)
-                   else (online or [""])[0])
-        if action == "start" and on:        # Start on a laptop of one's own that is online: moves the agent there
-            if on not in online:
-                return await again(f"{on} is not one of your laptops that is online now: "
-                                   + (", ".join(online) or "none is"))
-            machine = on
-        if action not in ("start", "stop"):
-            raise HTTPException(404, "unknown action")
-        if not preset:
-            return await again(f"{agent} runs on {who.get('runtime', 'a tool')} that a worker cannot start. "
-                               "Add it from the library to say which CLI it runs.")
-        if not machine:
-            return await again("None of your laptops runs the daemon. On the laptop with the code: "
-                               "agentcollab daemon --repo . (its token: 🔑 Tokens and laptops)")
-        status, body = await api(request, "PUT", f"/api/fleet/{quote(agent, safe='')}", json={
-            "machine": machine, "preset": preset, "desired": "run" if action == "start" else "stop",
-            "parallel": (row or {}).get("parallel", 1),
-            "ask_permission": row["ask_permission"] if row else preset == "claude"})
-        return await again(err(status, body))
-
-    @app.get("/ui/panel/{tab}", include_in_schema=False)
-    async def get_panel(request: Request, tab: str, room: str = "general"):
-        return await panel(request, need(request), tab, room)
-
     # ---------- actions (all through the API) ----------
-    @app.post("/ui/room/{room}/say", include_in_schema=False)
-    async def say(request: Request, room: str, text: str = Form(...)):
-        need(request, mutate=True)
-        status, body = await api(request, "POST", f"/api/rooms/{room}/messages", json={"text": text})
-        if status < 400:
-            return Response(status_code=204)
-        return HTMLResponse(str(escape(err(status, body))), status_code=status)
-
-    @app.post("/ui/tasks", include_in_schema=False)
-    async def new_task(request: Request, room: str = "", back: str = "tasks", title: str = Form(...),
-                       detail: str = Form(""), assignee: str = Form("any"), requires: str = Form(""),
-                       deps: str = Form(""), paths: str = Form(""), in_room: str = Form(""),
-                       how: str = Form("task"), budget: str = Form("")):
-        me = need(request, mutate=True)
-        def split(s: str) -> list[str]:
-            return [x for x in re.split(r"[ ,]+", s) if x]
-        room = room or in_room              # the front page's form says which room; a room's own form is in one
-        if not store.get_room(room):        # no page of a room to go back to: say it on the front page
-            return await back_to(request, me, "home", room,
-                                 f"There is no room “{room}”." if room else "Pick a room for it.", "tasks")
-        if how == "plan":                   # a requirement: an agent that can plan drafts the tasks, a person approves
-            status, body = await api(request, "POST", "/api/requirements", json={
-                "room": room, "title": title, "detail": detail, "planner": assignee, "workspace": room_ws(room)})
-        else:
-            status, body = await api(request, "POST", f"/api/rooms/{quote(room, safe='')}/tasks", json={
-                "title": title, "detail": detail, "assignee": assignee, "requires": split(requires),
-                "depends_on": [int(d) for d in split(deps) if d.isdigit()], "paths": split(paths),
-                "budget": int(budget) if budget.strip().isdigit() and int(budget) > 0 else None})
-        return await back_to(request, me, back, room, err(status, body), "tasks")
-
-    @app.get("/ui/task/{tid}", include_in_schema=False)
-    async def task_modal(request: Request, tid: int, room: str = "general", back: str = "work"):
-        me = need(request)
-        t = store.require_task(tid)
-        near = {x["id"]: x for x in store.list_tasks(room=t["room"])}
-        links = {"after": [near[d] for d in t["depends_on"] if d in near],
-                 "then": [x for x in near.values() if t["id"] in (x["depends_on"] or [])
-                          and x["kind"] not in flowmap.SIDE]}
-        return HTMLResponse(render("modal_task.html", t={**t, "wait": app.state.merge_wait(t)}, me=me, room=room,
-                                   back=back, steps=flowmap.steps(t), links=links))
-
-    @app.get("/ui/task/{tid}/history", include_in_schema=False)
-    async def task_history(request: Request, tid: int, room: str = "general", back: str = ""):
-        """One place to read what happened to a task: who did what, each run and its cost, what was asked."""
-        need(request)
-        status, body = await api(request, "GET", f"/api/tasks/{tid}/history")
-        if status >= 400:
-            return HTMLResponse(render("modal_text.html", title=f"Task #{tid}", text=err(status, body)))
-        return HTMLResponse(render("modal_task_history.html", h=body, room=room, back=back))
 
     # ---------- the new front end (Next.js, built to static files under static/app, served at /app) ----------
     # It is a page of the hub's own origin and reads JSON: these routes answer the browser's session, as the
@@ -1280,6 +968,18 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             raise HTTPException(status, err(status, got) or "the gate was not asked for")
         return {"ok": True}
 
+    def laptop_line(m: dict) -> str:
+        """What a laptop runs and how it keeps up with the hub, in one line."""
+        from .hub import LAPTOP_MIN, older
+        said = [f"AgentCollab {m['version']}"] if m.get("version") else []
+        if m.get("self_update"):
+            said.append("updates itself")
+        if m.get("online") and m.get("version") and older(m["version"]) and not m.get("self_update"):
+            said.append(f"⚠️ laptops need {LAPTOP_MIN} or later: upgrade it")
+        if m.get("update_note"):
+            said.append(f"↻ it {m['update_note']}")
+        return " · ".join(said)
+
     @app.get("/app/data/activity", include_in_schema=False)
     async def app_activity(request: Request, room: str):
         """What has been asked and how it was answered in this room, the standing answers to permission
@@ -1302,6 +1002,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                        "can": bool(me.get("decides") or r["created_by"] == me["name"])}
                       for r in store.list_rules() if r["room"] == room],
             "laptops": [{"name": m["name"], "owner": m.get("owner") or "", "online": bool(m["online"]),
+                         "version": m.get("version") or "", "clis": m.get("clis") or [],
+                         "says": laptop_line(m),
                          "seen": m.get("last_seen"), "accept": m.get("accept") or 0,
                          "accept_in": m.get("accept_in") or [], "repos": m.get("repos") or {},
                          "workers": [{"agent": w["agent"], "project": w.get("workspace") or "", "state": w["state"],
@@ -1353,7 +1055,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                         for m in machines if isinstance(m, dict) and m.get("owner") == me["name"]],
             "people": [{"name": x["name"], "access": x.get("access") or "", "emails": x.get("emails") or [],
                         "agents": len(x.get("agents") or []), "laptops": x.get("laptops") or [],
-                        "operator": bool(x.get("operator")), "gone": bool(x.get("disabled"))}
+                        "operator": bool(x.get("operator")), "gone": bool(x.get("disabled")),
+                        "waiting": bool(x.get("waiting"))}
                        for x in (people if status < 400 and isinstance(people, list) else [])],
             "invites": None if not isinstance(invites, dict) else {
                 "google": bool(invites.get("google")),
@@ -1935,14 +1638,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         return StreamingResponse(stream(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
-    def flow_of(room: str) -> dict:
-        """The room's tasks as a map: a node each, linked to what comes next (flowmap.layout)."""
-        tasks = store.list_tasks(room=room)
-        return flowmap.layout(tasks, {t["id"]: why for t in tasks if (why := app.state.stalled(t))})
 
-    def why_stuck(t: dict) -> str:
-        lines = (t.get("result") or "").strip().splitlines()
-        return t.get("stalled") or (lines[-1][:160] if lines else t["status"])
 
     def q_look(me: dict, room: str) -> dict:
         """What Agent Q sees: the room's tasks when a room is open, else every room's; what waits for this person."""
@@ -1950,17 +1646,6 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         needs = [a for a in waiting(me) if not room or a["room"] == room]
         tasks = [{**t, "stalled": app.state.stalled(t)} for t in store.list_tasks(room=room or None)]
         return agentq.look(tasks, needs)
-
-    @app.get("/ui/q", include_in_schema=False)
-    async def q_mood(request: Request, room: str = ""):
-        """Agent Q's mood and the one line beside her, for the corner of every page."""
-        s = q_look(need(request), room)
-        oldest = min(s["waiting"], key=lambda a: a["created_at"], default=None)     # what has waited longest
-        return JSONResponse({"mood": s["mood"], "line": agentq.headline(s), "waiting": len(s["waiting"]),
-                             "stuck": len(s["stuck"]) + len(s["red"]),
-                             "oldest": {"id": oldest["id"], "action": oldest["action"], "room": oldest["room"],
-                                        "minutes": int((time.time() - oldest["created_at"]) // 60)} if oldest else None,
-                             "blocked": {str(t["id"]): why_stuck(t) for t in s["stuck"]}})
 
     @app.get("/ui/q/ask", include_in_schema=False)
     async def q_ask(request: Request, text: str = "", room: str = ""):
@@ -1973,499 +1658,19 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             return t if t and (not here or t["room"] == here) else None
         return JSONResponse({"mood": s["mood"], "reply": agentq.answer(text[:500], s, task_of)})
 
-    @app.post("/ui/project/{ws}/merging", include_in_schema=False)
-    async def merge_by(request: Request, ws: str, by: str, room: str = "general"):
-        """Who merges a project's reviewed, green pull requests: the agents, or its people."""
-        me = need(request, mutate=True)
-        status, body = await api(request, "PUT", f"/api/workspaces/{ws}", json={"merge_by": by})
-        return await back_to(request, me, "overview", room, err(status, body), "overview")
-
-    @app.post("/ui/project/{ws}/safe", include_in_schema=False)
-    async def safe_by(request: Request, ws: str, by: str, room: str = "general"):
-        """Who allows a project's safe permission requests: each agent's laptop (by the hub's rules), or the hub."""
-        me = need(request, mutate=True)
-        status, body = await api(request, "PUT", f"/api/workspaces/{ws}", json={"safe_by": by})
-        return await back_to(request, me, "overview", room, err(status, body), "overview")
-
-    @app.post("/ui/project/{ws}/runs", include_in_schema=False)
-    async def run_by(request: Request, ws: str, by: str, room: str = "general"):
-        """Whether a project's agents run programs the rules cannot read, in their own task folder, without
-        asking: `agents`, or `ask` (somebody looks at each)."""
-        me = need(request, mutate=True)
-        status, body = await api(request, "PUT", f"/api/workspaces/{ws}", json={"run_by": by})
-        return await back_to(request, me, "overview", room, err(status, body), "overview")
-
-    @app.post("/ui/project/{ws}/routine", include_in_schema=False)
-    async def routine_by(request: Request, ws: str, by: str, room: str = "general"):
-        """Who answers a project's routine permission requests: its forward deployed engineer, or its people."""
-        me = need(request, mutate=True)
-        status, body = await api(request, "PUT", f"/api/workspaces/{ws}", json={"routine_by": by})
-        return await back_to(request, me, "overview", room, err(status, body), "overview")
-
-    @app.post("/ui/task/{tid}/move", include_in_schema=False)
-    async def move_task(request: Request, tid: int, to: str, room: str = "general"):
-        """A card dropped on another column of the board."""
-        me = need(request, mutate=True)
-        what = move(store.require_task(tid), to)
-        if isinstance(what, str):
-            return await back_to(request, me, "work", room, f"#{tid} stays where it is: {what}.", "work")
-        action, reason = what
-        if action == "reopen":
-            status, body = await api(request, "POST", f"/api/tasks/{tid}/complete",
-                                     json={"result": f"moved back to To do by {me['name']}", "status": "open"})
-        else:
-            status, body = await api(request, "POST", f"/api/tasks/{tid}/{action}",
-                                     json={"reason": f"{reason} by {me['name']}"})
-        return await back_to(request, me, "work", room, err(status, body), "work")
-
-    @app.post("/ui/task/{tid}/assign", include_in_schema=False)
-    async def assign_task(request: Request, tid: int, agent: str, room: str = "general"):
-        """A card dropped on an agent of the team."""
-        me = need(request, mutate=True)
-        status, body = await api(request, "POST", f"/api/tasks/{tid}/reassign",
-                                 json={"assignee": agent, "note": "given to it on the board"})
-        return await back_to(request, me, "work", room, err(status, body), "work")
-
-    @app.post("/ui/board/order", include_in_schema=False)
-    async def order_board(request: Request, room: str = "general", ids: str = Form("")):
-        """To do, in the order the cards were dragged into."""
-        me = need(request, mutate=True)
-        order = [int(x) for x in ids.split(",") if x.strip().isdigit()]
-        status, body = await api(request, "POST", "/api/tasks/order", json={"task_ids": order})
-        return await back_to(request, me, "work", room, err(status, body), "work")
-
-    @app.post("/ui/task/{tid}/{action}", include_in_schema=False)
-    async def task_action(request: Request, tid: int, action: str, room: str = "general", back: str = "tasks"):
-        me = need(request, mutate=True)
-        reason = request.headers.get("HX-Prompt") or f"{action} by {me['name']}"
-        if action == "reopen":
-            status, body = await api(request, "POST", f"/api/tasks/{tid}/complete",
-                                     json={"result": f"reopened by {me['name']}", "status": "open"})
-        elif action in ("pause", "resume"):
-            status, body = await api(request, "POST", f"/api/tasks/{tid}/{action}", json={"reason": reason})
-        elif action == "pr":    # the branch is pushed and the pull request did not open: open it, no work redone
-            status, body = await api(request, "POST", f"/api/tasks/{tid}/pr", json={})
-        else:
-            raise HTTPException(404, "unknown action")
-        return await back_to(request, me, back, room, err(status, body), "tasks")
-
-    @app.post("/ui/question/{aid}/answer", include_in_schema=False)
-    async def answer_question(request: Request, aid: int, room: str = "general", back: str = "work",
-                              answer: str = Form(""), text: str = Form("")):
-        """One of the question's choices (its button), or what the person typed."""
-        me = need(request, mutate=True)
-        said = answer.strip() or text.strip()
-        if not said:
-            return await back_to(request, me, back, room, "Pick one of the choices or type an answer.", "work")
-        status, body = await api(request, "POST", f"/api/questions/{aid}/answer", json={"answer": said})
-        return await back_to(request, me, back, room, err(status, body), "work")
-
-    @app.post("/ui/permission/{aid}/decide", include_in_schema=False)
-    async def decide_permission(request: Request, aid: int, decision: str, room: str = "general",
-                                back: str = "work"):
-        me = need(request, mutate=True)
-        status, body = await api(request, "POST", f"/api/permissions/{aid}/decide", json={
-            "decision": decision, "message": request.headers.get("HX-Prompt") or ""})
-        return await back_to(request, me, back, room, err(status, body), "work")
-
-    @app.post("/ui/permission/rule/{rid}/remove", include_in_schema=False)
-    async def remove_rule(request: Request, rid: int, room: str = "general"):
-        me = need(request, mutate=True)
-        status, body = await api(request, "DELETE", f"/api/permissions/rules/{rid}")
-        return await panel(request, me, "approvals", room, err(status, body))
-
-    @app.post("/ui/approval/{aid}/decide", include_in_schema=False)
-    async def decide(request: Request, aid: int, approve: int, room: str = "general", back: str = "approvals"):
-        me = need(request, mutate=True)
-        form = await request.form()
-        payload: dict = {"approve": bool(approve), "reason": request.headers.get("HX-Prompt") or ""}
-        if form.get("plan"):
-            try:
-                payload["plan"] = json.loads(str(form["plan"]))
-            except json.JSONDecodeError as e:
-                return HTMLResponse(f'<p style="color:var(--bad)">Plan is not valid JSON: {escape(str(e))}</p>')
-            payload["reason"] = "approved with edits"
-        status, body = await api(request, "POST", f"/api/approvals/{aid}/decide", json=payload)
-        if form.get("plan"):  # came from the modal
-            msg = err(status, body) or "Plan approved; tasks created."
-            return HTMLResponse(f"<p>{escape(msg)}</p>")
-        return await back_to(request, me, back, room, err(status, body), "approvals")
-
-    @app.post("/ui/unlock", include_in_schema=False)
-    async def unlock(request: Request, resource: str, room: str = "general"):
-        me = need(request, mutate=True)
-        status, body = await api(request, "DELETE", "/api/locks", params={"resource": resource})
-        return await panel(request, me, "locks", room, err(status, body))
-
-    @app.post("/ui/workspace/{name}/twin", include_in_schema=False)
-    async def twin_settings(request: Request, name: str, room: str = "general", jira_project: str = Form(""),
-                            import_label: str = Form(""), space: str = Form(""), parent: str = Form("")):
-        me = need(request, mutate=True)
-        old, twin = store.require_workspace(name)["twin"] or {}, {}
-        if jira_project.strip():
-            twin["jira"] = {**(old.get("jira") or {}), "project": jira_project, "import_label": import_label.strip()}
-        if space.strip():
-            twin["confluence"] = {**(old.get("confluence") or {}), "space": space, "parent": parent}
-        status, body = await api(request, "PUT", f"/api/workspaces/{name}", json={"twin": twin})
-        return await panel(request, me, "twin", room, err(status, body))
-
-    @app.post("/ui/workspace/{name}/twin/sync", include_in_schema=False)
-    async def twin_sync(request: Request, name: str, room: str = "general"):
-        me = need(request, mutate=True)
-        status, body = await api(request, "POST", f"/api/workspaces/{name}/twin/sync")
-        return await panel(request, me, "twin", room, err(status, body))
-
-    @app.post("/ui/workspace/{name}/advance", include_in_schema=False)
-    async def advance(request: Request, name: str, room: str = "general", back: str = ""):
-        me = need(request, mutate=True)
-        status, body = await api(request, "POST", f"/api/workspaces/{name}/advance")
-        return await back_to(request, me, back, room, err(status, body), "approvals" if status < 400 else "progress")
-
-    @app.post("/ui/workspace/{name}/staffing", include_in_schema=False)
-    async def staffing_(request: Request, name: str, room: str = "general", back: str = "work",
-                        max_agents: str = Form(""), supervise: str = Form(""), supervised: str = Form("")):
-        """How many agents the hub may run for a project at once, and whether its FDE supervises."""
-        me = need(request, mutate=True)
-        change: dict = {}
-        if max_agents.strip():
-            if not max_agents.strip().isdigit():
-                return await back_to(request, me, back, room, "Give the number of agents as digits.", "work")
-            change["max_agents"] = int(max_agents)
-        if supervised:      # the form that carries the checkbox: unticked, it sends nothing for it
-            change["supervise"] = bool(supervise)
-        status, body = await api(request, "PUT", f"/api/workspaces/{quote(name, safe='')}/staffing", json=change)
-        return await back_to(request, me, back, room, err(status, body), "work")
-
-    @app.post("/ui/rooms", include_in_schema=False)
-    async def new_room(request: Request, name: str = Form(...), topic: str = Form("")):
-        need(request, mutate=True)
-        status, body = await api(request, "POST", "/api/rooms", json={"name": name, "topic": topic})
-        if status >= 400:
-            return HTMLResponse(f'<p style="color:var(--bad)">{escape(err(status, body))}</p>')
-        return HTMLResponse("", headers={"HX-Redirect": f"/?room={quote(name)}"})
-
-    @app.post("/ui/agents", include_in_schema=False)
-    async def new_agent(request: Request, name: str = Form(...), runtime: str = Form("custom"),
-                        roles: str = Form(""), caps: str = Form(""), wss: str = Form("")):
-        need(request, mutate=True)
-        def split(s: str) -> list[str]:
-            return [x.strip() for x in s.split(",") if x.strip()]
-        status, body = await api(request, "POST", "/api/agents", json={
-            "name": name, "runtime": runtime, "roles": split(roles), "capabilities": split(caps),
-            "workspaces": split(wss)})
-        if status >= 400:
-            return HTMLResponse(f'<p style="color:var(--bad)">{escape(err(status, body))}</p>')
-        return HTMLResponse(render("modal_agent_token.html", agent=body["agent"], token=body["token"]))
-
     async def started(request: Request, made: list[dict], ws: str, machine: str = "",
-                      project: str = "") -> HTMLResponse:
-        """What registering agents ends with: a machine's daemon starts their workers, or (no daemon) their
-        tokens and the commands that start them."""
-        if machine:     # the daemon gets each its own token, so the ones made here are not shown
+                      project: str = "") -> None:
+        """What registering agents ends with on a laptop: its daemon is asked to start their workers (each gets its
+        own token there). Without a laptop the app shows each token and the command that starts it."""
+        del ws, project
+        if machine:
             for m in made:
                 await api(request, "PUT", f"/api/fleet/{quote(m['agent']['name'], safe='')}", json={
                     "machine": machine, "preset": m["preset"], "ask_permission": m["preset"] == "claude"})
-            return HTMLResponse(render("modal_team.html", made=made, url="", error=None, machine=machine,
-                                       project=project))
-        for m in made:
-            m["start"] = (f"AGENTCOLLAB_TOKEN={m['token']} agentcollab worker --preset {m['preset']} --repo ."
-                          + (f" --workspace {ws}" if ws else "")
-                          + (" --ask-permission" if m["preset"] == "claude" else ""))
-        return HTMLResponse(render("modal_team.html", made=made, url=public_url(request), error=None,
-                                   project=project))
 
-    @app.post("/ui/projects", include_in_schema=False)
-    async def new_project(request: Request, name: str = Form(...), repo: str = Form(...), team: str = Form(""),
-                          start: str = Form(""), requirement: str = Form(""), ci: str = Form(""),
-                          max_agents: str = Form("")):
-        """A project in one go: its repository and room, a team if one was picked, and what it should build."""
-        from .roles import library
-        me = need(request, mutate=True)
-        name, repo, requirement = name.strip(), repo.strip(), requirement.strip()
 
-        def again(why: str) -> HTMLResponse:
-            return HTMLResponse(render(
-                "modal_new_project.html", lib=library(), error=why,
-                v={"name": name, "repo": repo, "team": team, "requirement": requirement,
-                   "max_agents": max_agents},
-                machines=my_laptops(me)))
-        status, body = await api(request, "POST", "/api/workspaces", json={"name": name, "repo": repo,
-                                                                          "ci_required": bool(ci)})
-        if status >= 400:
-            return again(err(status, body))
-        made = []
-        if team:
-            status, body = await api(request, "POST", "/api/library/team", json={
-                "team": team, "workspace": name, "prefix": f"{name}-"})
-            if status >= 400:       # the project is there; say what did not happen
-                return again(f"Project {name} was created, but its team was not: {err(status, body)}")
-            made = body["agents"]
-        if max_agents.strip().isdigit() and int(max_agents):   # the hub staffs it: first a FDE, to plan
-            status, body = await api(request, "PUT", f"/api/workspaces/{quote(name, safe='')}/staffing",
-                                     json={"max_agents": int(max_agents)})
-            if status >= 400:
-                return again(f"Project {name} was created, but the hub was not let to run its agents: "
-                             f"{err(status, body)}")
-        if requirement:
-            title = requirement.splitlines()[0][:80]
-            await api(request, "POST", "/api/requirements", json={"room": name, "title": title,
-                                                                 "detail": requirement, "workspace": name})
-        if made and not start:      # nobody starts them for you: here is how, with the way into the project
-            return await started(request, made, name, project=name)
-        if made:
-            await started(request, made, name, start)
-        return HTMLResponse("", headers={"HX-Redirect": f"/?room={quote(name)}"})
 
-    @app.post("/ui/library/team", include_in_schema=False)
-    async def library_team(request: Request, team: str = Form(...), ws: str = Form(""), prefix: str = Form(""),
-                           start: str = Form("")):
-        need(request, mutate=True)
-        status, body = await api(request, "POST", "/api/library/team", json={
-            "team": team, "workspace": ws or None, "prefix": prefix.strip()})
-        if status >= 400:
-            return HTMLResponse(render("modal_team.html", made=[], error=err(status, body)))
-        return await started(request, body["agents"], ws, start)
 
-    @app.post("/ui/library/agent", include_in_schema=False)
-    async def library_agent(request: Request, role: str = Form(...), name: str = Form(...),
-                            preset: str = Form("qwen"), ws: str = Form(""), start: str = Form("")):
-        from .roles import PRESET_RUNTIME
-        need(request, mutate=True)
-        status, body = await api(request, "POST", "/api/agents", json={
-            "name": name.strip(), "runtime": PRESET_RUNTIME.get(preset, "custom"), "roles": [role],
-            "workspaces": [ws] if ws else []})
-        if status >= 400:
-            return HTMLResponse(render("modal_team.html", made=[], error=err(status, body)))
-        return await started(request, [{**body, "preset": preset}], ws, start)
-
-    @app.post("/ui/docs", include_in_schema=False)
-    async def upload_doc(request: Request, file: UploadFile, room: str = "general", name: str = Form(...),
-                         kind: str = Form("doc"), summary: str = Form("")):
-        need(request, mutate=True)
-        data = await file.read()
-        status, body = await api(request, "POST", "/api/artifacts", json={
-            "name": name, "kind": kind, "workspace": room_ws(room), "filename": file.filename,
-            "content_b64": base64.b64encode(data).decode(), "summary": summary})
-        return HTMLResponse(f'<p style="color:var(--bad)">{escape(err(status, body))}</p>' if status >= 400
-                            else f"<p>Added “{escape(name)}”.</p>")
-
-    # ---------- modals ----------
-    @app.get("/ui/modal/{name}", include_in_schema=False)
-    async def modal(request: Request, name: str, room: str = "general"):
-        me = need(request)
-        if name == "new-room":
-            return HTMLResponse(render("modal_new_room.html"))
-        if name == "new-agent":
-            return HTMLResponse(render("modal_new_agent.html", runtimes=RUNTIMES))
-        if name == "upload-doc":
-            return HTMLResponse(render("modal_upload.html", room=room, ws=room_ws(room), me=me))
-        if name == "ask-design":
-            from . import design
-            ws = room_ws(room)
-            return HTMLResponse(render("modal_ask_design.html", room=room, ws=ws, me=me,
-                                       have=bool(ws and design.find(store.list_artifacts(ws)))))
-        if name == "new-project":
-            from .roles import library
-            return HTMLResponse(render("modal_new_project.html", lib=library(), error=None, v={},
-                                       machines=my_laptops(me)))
-        if name == "library":
-            from .roles import ROLES, library, role_capabilities
-            # roles that carry a project's authority (a FDE, a devops): a lead's or an admin's to add
-            lead_roles = sorted(r for r in ROLES if set(role_capabilities([r])) & set(TRUSTED))
-            return HTMLResponse(render("modal_library.html", lib=library(), workspaces=store.list_workspaces(),
-                                       machines=my_laptops(me), me=me, lead_roles=lead_roles))
-        if name == "tokens":
-            return await tokens_modal(request, me)
-        if name == "people":
-            return await people_modal(request, me)
-        raise HTTPException(404, "no such modal")
-
-    # ---------- your own tokens and laptops; for an admin, who is here ----------
-    async def tokens_modal(request: Request, me: dict, made: dict | None = None,
-                           error: str | None = None) -> HTMLResponse:
-        """A person's own tokens and laptops. `made`: a token that was just made, shown this once."""
-        if me["kind"] != "human":
-            raise HTTPException(403, "only a person has tokens and laptops of their own")
-        laptops = [m for m in (await api(request, "GET", "/api/machines"))[1] if m["owner"] == me["name"]]
-        return HTMLResponse(render("modal_tokens.html", me=me, tokens=store.list_person_tokens(me["name"]),
-                                   laptops=laptops, made=made, error=error, url=public_url(request),
-                                   projects=[w["name"] for w in store.list_workspaces()]))
-
-    @app.post("/ui/tokens", include_in_schema=False)
-    async def new_token(request: Request, name: str = Form("")):
-        me = need(request, mutate=True)
-        status, body = await api(request, "POST", "/api/me/tokens", json={"name": name.strip()})
-        if status >= 400:
-            return await tokens_modal(request, me, error=err(status, body))
-        return await tokens_modal(request, me, made={"kind": "token", **body})
-
-    @app.post("/ui/tokens/{tid}/revoke", include_in_schema=False)
-    async def revoke_token(request: Request, tid: int):
-        me = need(request, mutate=True)
-        status, body = await api(request, "DELETE", f"/api/me/tokens/{tid}")
-        return await tokens_modal(request, me, error=err(status, body))
-
-    @app.post("/ui/laptops", include_in_schema=False)
-    async def new_laptop(request: Request, name: str = Form(...)):
-        me = need(request, mutate=True)
-        status, body = await api(request, "POST", "/api/machines", json={"name": name.strip()})
-        if status >= 400:
-            return await tokens_modal(request, me, error=err(status, body))
-        return await tokens_modal(request, me, made={"kind": "laptop", **body})
-
-    @app.post("/ui/laptops/{name}/remove", include_in_schema=False)
-    async def remove_laptop(request: Request, name: str):
-        me = need(request, mutate=True)
-        status, body = await api(request, "DELETE", f"/api/machines/{quote(name, safe='')}")
-        return await tokens_modal(request, me, error=err(status, body))
-
-    async def people_modal(request: Request, me: dict, error: str | None = None,
-                           said: str | None = None) -> HTMLResponse:
-        status, people = await api(request, "GET", "/api/people")
-        if status >= 400:
-            raise HTTPException(status, err(status, people))
-        invites = (await api(request, "GET", "/api/invites"))[1] if me["admin"] else None
-        return HTMLResponse(render("modal_people.html", me=me, people=people, invites=invites, error=error,
-                                   said=said, url=public_url(request), access=ACCESS))
-
-    @app.post("/ui/people/invite", include_in_schema=False)
-    async def invite_person(request: Request, email: str = Form(...), access: str = Form("developer"),
-                            name: str = Form("")):
-        me = need(request, mutate=True)
-        status, body = await api(request, "POST", "/api/invites", json={
-            "email": email.strip(), "access": access, "name": name.strip()})
-        if status >= 400:
-            return await people_modal(request, me, error=err(status, body))
-        return await people_modal(request, me, said=f"{body['email']} can sign in with Google now, as a "
-                                                    f"{body['access']}. Send them this hub's address.")
-
-    @app.post("/ui/invites/{iid}/remove", include_in_schema=False)
-    async def remove_invite(request: Request, iid: int):
-        me = need(request, mutate=True)
-        status, body = await api(request, "DELETE", f"/api/invites/{iid}")
-        return await people_modal(request, me, error=err(status, body))
-
-    @app.post("/ui/people/{name}/access", include_in_schema=False)
-    async def person_access(request: Request, name: str, access: str = Form(...)):
-        me = need(request, mutate=True)
-        status, body = await api(request, "PUT", f"/api/people/{quote(name, safe='')}", json={"access": access})
-        return await people_modal(request, me, error=err(status, body))
-
-    @app.post("/ui/people/{name}/remove", include_in_schema=False)
-    async def person_remove(request: Request, name: str):
-        me = need(request, mutate=True)
-        status, body = await api(request, "DELETE", f"/api/people/{quote(name, safe='')}")
-        return await people_modal(request, me, error=err(status, body))
-
-    @app.get("/ui/modal/plan/{aid}", include_in_schema=False)
-    async def plan_modal(request: Request, aid: int, room: str = "general"):
-        need(request)
-        a = store.get_approval(aid)
-        if not a or a["kind"] != "plan":
-            raise HTTPException(404, "no plan approval")
-        t = store.require_task(a["task_id"])
-        return HTMLResponse(render("modal_plan.html", a=a, room=room, summary=(t["plan"] or {}).get("summary", ""),
-                                   plan=json.dumps((t["plan"] or {}).get("tasks", []), indent=2)))
-
-    @app.post("/ui/doc/{aid}/change-request", include_in_schema=False)
-    async def doc_change_request(request: Request, aid: int, room: str = "general"):
-        """A lead asks the FDE what the current version of a document changes in the planned work."""
-        me = need(request, mutate=True)
-        status, body = await api(request, "POST", f"/api/artifacts/{aid}/change-request")
-        return await back_to(request, me, "docs", room, err(status, body), "docs")
-
-    @app.get("/ui/modal/plan-review/{aid}", include_in_schema=False)
-    async def plan_review_modal(request: Request, aid: int, room: str = "general", back: str = "work"):
-        """The whole plan on one wide page: what pauses for a person, what is worth a look, the order of work."""
-        from .planreview import OPS, review, review_change
-        need(request)
-        a = store.get_approval(aid)
-        if not a or a["kind"] not in ("plan", "change"):
-            raise HTTPException(404, "no plan or change request to approve")
-        t = store.require_task(a["task_id"])
-        ws = store.get_workspace(t["workspace"]) if t.get("workspace") else None
-        policy = merged_policy((ws or {}).get("policy"))
-        back = "home" if back == "home" else "work"
-        if a["kind"] == "change":
-            work = {x["id"]: x for x in store.list_tasks() if x["workspace"] == t["workspace"]}
-            r = review_change(t, t["plan"] or {}, policy, work)
-            return HTMLResponse(render("modal_change_review.html", a=a, r=r, ops=OPS, room=room, back=back,
-                                       title=t["title"].removeprefix("Change request: ")))
-        r = review(t["plan"] or {}, policy)
-        title = t["title"].removeprefix("Plan: ")
-        return HTMLResponse(render("modal_plan_review.html", a=a, r=r, title=title, room=room, back=back,
-                                   d=design_ctx(t)))
-
-    @app.get("/ui/diff/task/{tid}", include_in_schema=False)
-    async def task_diff(request: Request, tid: int, source: str = "auto"):
-        need(request)
-        status, d = await api(request, "GET", f"/api/tasks/{tid}/diff", params={"source": source})
-        if status >= 400:
-            return HTMLResponse(render("modal_text.html", title=f"Task #{tid} changes", text=err(status, d)))
-        meta = f"{d['source']} · ⎇ {d.get('branch') or '-'} → {d.get('base') or '-'}" + (
-            f" · PR #{d['pr']}" if d.get("pr") else "") + (f" · {d['note']}" if d.get("note") else "")
-        evidence = [  # the author's sandbox run, then the reviewer's own
-            {"title": f"{who} sandbox run {run['status']} ({ago(run['created_at'])}, by {run['agent']}): "
-                      f"{run['command'] or 'start only'} · {', '.join(run['services']) or 'no services'}",
-             "output": run["output"][-3000:], "passed": run["status"] == "passed"}
-            for who, run in (("Sandbox:", d.get("sandbox")), ("Reviewer's own", d.get("sandbox_review"))) if run]
-        return HTMLResponse(render("modal_text.html", title=f"Task #{tid} changes", meta=meta,
-                                   html=diff_html(d["diff"]), evidence=evidence))
-
-    @app.get("/ui/diff/artifact/{aid}", include_in_schema=False)
-    async def doc_diff(request: Request, aid: int, version: int | None = None, against: int | None = None):
-        need(request)
-        params = {k: v for k, v in {"version": version, "against": against}.items() if v}
-        status, d = await api(request, "GET", f"/api/artifacts/{aid}/diff", params=params)
-        if status >= 400:
-            return HTMLResponse(render("modal_text.html", title="Document change", text=err(status, d)))
-        return HTMLResponse(render("modal_text.html", title=f"Document v{d['from']} → v{d['to']}",
-                                   html=diff_html(d["diff"])))
-
-    def doc_page(me: dict, aid: int, version: int | None, room: str, error: str | None = None,
-                 back: int | None = None) -> HTMLResponse:
-        from . import design
-        from .docview import is_markdown, page
-        art = store.require_artifact(aid)
-        v = store.get_version(aid, version)
-        asked = store.get_approval(back) if back else None     # the approval whose review it was opened from
-        back_url = (f"/ui/modal/{'design' if asked['kind'] == 'design' else 'plan'}-review/{asked['id']}"
-                    f"?room={quote(room, safe='')}" if asked and asked["kind"] in ("plan", "design") else None)
-        mine = art["workspace"] and art["id"] in {
-            a["id"] for a in design.find(store.list_artifacts(art["workspace"])).values()}
-        return HTMLResponse(render(
-            "modal_doc.html", a=art, v=v, body=page(v["text"], v["filename"], art["name"]), me=me, room=room,
-            error=error,
-            back=back if back_url else None, back_url=back_url, design=bool(mine),
-            can_edit=art["kind"] != "skill" and (is_markdown(v["filename"])
-                                                 or v["filename"].lower().endswith(".txt"))))
-
-    @app.get("/ui/doc/{aid}", include_in_schema=False)
-    async def read_doc(request: Request, aid: int, version: int | None = None, room: str = "general",
-                       back: int | None = None):
-        """A document to read: drawn from its Markdown, its diagrams as pictures. `back`: the approval whose
-        review it was opened from."""
-        return doc_page(need(request), aid, version, room, back=back)
-
-    @app.get("/ui/doc/{aid}/edit", include_in_schema=False)
-    async def edit_doc(request: Request, aid: int, version: int | None = None, room: str = "general",
-                       back: int | None = None):
-        me = need(request)
-        return HTMLResponse(render("modal_doc_edit.html", a=store.require_artifact(aid), room=room, me=me,
-                                   v=store.get_version(aid, version), back=back))
-
-    @app.post("/ui/doc/{aid}/edit", include_in_schema=False)
-    async def save_doc(request: Request, aid: int, room: str = "general", text: str = Form(""),
-                       summary: str = Form(""), back: int | None = None):
-        """A person's own version of a document: what they typed, kept as its next version."""
-        me = need(request, mutate=True)
-        store.require_artifact(aid)
-        if not text.strip():
-            return doc_page(me, aid, None, room, "An empty document was not saved.", back)
-        status, body = await api(request, "POST", f"/api/artifacts/{aid}/versions", json={
-            "text": text.replace("\r\n", "\n"), "filename": store.get_version(aid)["filename"],
-            "summary": summary.strip()[:200] or f"edited by {me['name']}"})
-        return doc_page(me, aid, body.get("version") if status < 400 else None, room, err(status, body), back)
 
     @app.get("/ui/diagram-frame", include_in_schema=False)
     async def diagram_frame(request: Request):
@@ -2482,87 +1687,4 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             headers={"Content-Security-Policy": policy, "X-Content-Type-Options": "nosniff",
                      "Cache-Control": "public, max-age=300"})
 
-    # ---------- the design: asked for, read, sent back ----------
-    def design_ctx(t: dict) -> dict:
-        """The documents that came with a plan or a design task, drawn, for the page a person approves them on."""
-        from . import design
-        from .docview import page
-        plan = t["plan"] or {}
-        made = plan.get("design") or {}
-        shown = []
-        for key in design.KEYS:
-            d = made.get(key)
-            art = store.get_artifact(d["artifact"]) if d else None
-            if not art:
-                continue
-            # a version a person wrote after this one was proposed is the one that stays: that is what is shown
-            mine = bool(art["current_version"] and art["current_version"] > d["version"])
-            v = store.get_version(art["id"], art["current_version"] if mine else d["version"])
-            shown.append({"key": key, "id": art["id"], "name": art["name"], "version": d["version"],
-                          "was": d.get("was"), "status": v["status"], "holds": design.HOLDS[key],
-                          "body": page(v["text"], v["filename"], design.NAMES[key]), "shows": v["version"],
-                          "newer": art["current_version"] if mine else None, "by": v["author"]})
-        return {"docs": shown, "kept": plan.get("design_kept") or [], "missing": plan.get("design_missing") or [],
-                "notes": plan.get("design_notes") or [], "sent_back": plan.get("sent_back") or []}
 
-    @app.get("/ui/modal/design-review/{aid}", include_in_schema=False)
-    async def design_review_modal(request: Request, aid: int, room: str = "general", back: str = "work"):
-        """The design a person is asked to approve: its documents drawn, one under the other."""
-        need(request)
-        a = store.get_approval(aid)
-        if not a or a["kind"] != "design":
-            raise HTTPException(404, "no design to approve")
-        t = store.require_task(a["task_id"])
-        return HTMLResponse(render("modal_design_review.html", a=a, t=t, d=design_ctx(t), room=room,
-                                   back="home" if back == "home" else "work",
-                                   summary=(t["plan"] or {}).get("summary", "")))
-
-    @app.post("/ui/design", include_in_schema=False)
-    async def ask_design(request: Request, room: str = "general", inputs: str = Form("")):
-        me = need(request, mutate=True)
-        status, body = await api(request, "POST", f"/api/workspaces/{quote(room_ws(room) or '-', safe='')}/design",
-                                 json={"inputs": inputs})
-        return await back_to(request, me, "docs", room, err(status, body), "docs")
-
-    @app.get("/ui/doc/{aid}/history", include_in_schema=False)
-    async def doc_history(request: Request, aid: int):
-        need(request)
-        return HTMLResponse(render("modal_history.html", a=store.require_artifact(aid)))
-
-    # ---------- live updates (htmx sse extension) ----------
-    def sse_events(type_: str, data) -> list[tuple[str, str]]:
-        """Map a hub event to htmx SSE events. Each tab only refreshes for the events it shows, so an open
-        panel isn't re-rendered (and clicks aren't lost) every time something unrelated happens."""
-        if type_ == "message":      # the line itself for an open chat; a mark on the Chat tab for the other tabs
-            return [(f"msg-{data['room']}", render("msg.html", m=data, kinds=kinds())),
-                    (f"chat-{data['room']}", ' <span title="New messages">💬</span>'), ("refresh-home", "")]
-        out = [(f"refresh-{tab}", "") for tab in TAB_EVENTS.get(type_, ())]
-        if type_ in ("agent", "room", "workspace", "approval"):
-            out.append(("refresh-sidebar", ""))
-        if type_ in HOME_EVENTS:
-            out.append(("refresh-home", ""))
-        return out
-
-    @app.get("/ui/events", include_in_schema=False)
-    async def sse(request: Request):
-        need(request)
-        q: asyncio.Queue = asyncio.Queue(maxsize=1000)
-        events.queues.add(q)
-
-        async def stream():
-            try:
-                yield ": connected\n\n"
-                while not await request.is_disconnected():
-                    try:
-                        type_, data = await asyncio.wait_for(q.get(), 15)
-                    except asyncio.TimeoutError:  # not the builtin TimeoutError on Python 3.10
-                        yield ": ping\n\n"
-                        continue
-                    for name, html in sse_events(type_, data):
-                        body = "\n".join(f"data: {line}" for line in (html or " ").splitlines())
-                        yield f"event: {name}\n{body}\n\n"
-            finally:
-                events.queues.discard(q)
-
-        return StreamingResponse(stream(), media_type="text/event-stream",
-                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

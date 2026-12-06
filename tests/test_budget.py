@@ -99,22 +99,6 @@ def test_a_pull_request_well_over_its_plan_is_not_opened(admin, agent, fake_gith
     assert fake_github.prs == {}
 
 
-def test_the_board_shows_the_size_against_the_plan(admin, agent, hub):
-    import httpx
-
-    from .conftest import ADMIN
-    dev = agent("qwen", "qwen-code", ["code"])
-    dev.join("general")
-    t = admin.create_task("general", "Sized", budget=10)
-    dev.claim(task_id=t["id"])
-    dev.heartbeat(t["id"], diff=diff(60))
-    with httpx.Client(base_url=hub) as web:
-        web.post("/ui/login", data={"token": ADMIN})
-        page = web.get("/ui/panel/work?room=general").text
-    assert "60 lines changed of about 10 planned: well over the plan" in page
-    assert 'class="size over"' in page
-
-
 def _diff(path, *lines):
     return f"diff --git a/{path} b/{path}\n+++ b/{path}\n" + "".join(f"+{x}\n" for x in lines)
 

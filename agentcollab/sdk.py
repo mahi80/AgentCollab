@@ -392,6 +392,15 @@ class Client:
         return self._call("POST", f"/api/workspaces/{workspace}/consult",
                           json={"question": question, "simulate": simulate})
 
+    def swarm(self) -> dict:
+        """Whether the hub plays a simulation's rounds itself: {"ready": bool, "model": str}."""
+        return self._call("GET", "/api/swarm")
+
+    def play_swarm(self, task_id: int, world: str, people: list[dict]) -> dict:
+        """Play a consulting question's simulation on the hub's model; it takes minutes, so it waits up to an hour."""
+        return self._result(self._request("POST", f"/api/tasks/{task_id}/swarm",
+                                          json={"world": world, "people": people}, timeout=3600))
+
     def submit_consult(self, task_id: int, text: str, summary: str = "", simulation: str = "") -> dict:
         """The answer to a consulting question: one Markdown document, and the rehearsal when there was one."""
         return self._call("POST", f"/api/tasks/{task_id}/consult",

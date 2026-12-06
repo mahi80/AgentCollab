@@ -9,6 +9,10 @@ the operator listed come in.
     AGENTCOLLAB_GOOGLE_ALLOWED        "ann@example.com=ann, bob@example.com, @example.org"
         an address, optionally with the name of the person it is here; `@domain` lets in a whole Google
         Workspace domain. Empty: only the people an admin invited sign in with Google.
+    AGENTCOLLAB_GOOGLE_OPEN           any Google account with a verified address may sign in:
+        "1" (or "*" in the list above)  ... and waits there until an admin lets it in (People): it sees nothing
+        "developer"                     ... and is a developer at once, who reads every project: for a hub of one
+                                        company's people, not for one on the open internet
 
 An admin also lets people in from the web UI (People), with the access each gets: developer, lead or admin. Who
 is listed here and is new becomes a developer; the operator named in AGENTCOLLAB_HUMAN is an admin.
@@ -78,6 +82,10 @@ class Google:
         self.people, self.domains = allowed_list(
             allowed if allowed is not None else os.environ.get("AGENTCOLLAB_GOOGLE_ALLOWED", ""))
         self.transport = transport
+        how = (os.environ.get("AGENTCOLLAB_GOOGLE_OPEN") or "").strip().lower()
+        star = "*" in (allowed if allowed is not None else os.environ.get("AGENTCOLLAB_GOOGLE_ALLOWED", ""))
+        self.open = ("developer" if how in ("developer", "join") else
+                     "wait" if how in ("1", "yes", "true", "wait") or star else "")
 
     @property
     def enabled(self) -> bool:

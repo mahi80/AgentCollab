@@ -166,45 +166,6 @@ def test_what_cannot_run_here_says_why(machine, admin, agent, monkeypatch):
     assert not any(w["state"] == "running" for m in admin.fleet()["machines"] for w in m["report"])
 
 
-def test_start_and_stop_in_the_ui(machine, hub, admin, agent):
-    agent("qwen", "qwen-code")
-    agent("desk", "claude-desktop")
-    c = httpx.Client(base_url=hub, follow_redirects=False)
-    assert c.post("/ui/login", data={"token": ADMIN}).status_code == 303
-    assert "▶ Start" not in c.get("/").text                               # no machine: nothing to start on
-    r = c.post("/ui/fleet/qwen/start", headers=HX)
-    assert "None of your laptops runs the daemon" in r.text
-    assert "agentcollab daemon --repo ." in c.get("/ui/panel/live?room=general").text
-    machine.step()
-    side = c.get("/ui/sidebar").text
-    assert side.count("▶ Start on laptop") == 2 and "⏹ Stop" not in side
-    assert c.post("/ui/fleet/qwen/start").status_code == 403               # a write needs htmx's header
-    r = c.post("/ui/fleet/desk/start", headers=HX)
-    assert "claude-desktop that a worker cannot start" in r.text
-    r = c.post("/ui/fleet/qwen/start", headers=HX)
-    assert "starting on laptop" in r.text and "⏹ Stop" in r.text
-    machine.step()
-    machine.step()
-    assert "running on laptop" in c.get("/ui/sidebar").text
-    live = c.get("/ui/panel/live?room=general").text
-    assert "<b>laptop</b>" in live and "reporting" in live and "qwen in shop: running" in live
-    r = c.post("/ui/fleet/qwen/stop", headers=HX)
-    assert "▶ Start on laptop" in r.text and admin.fleet()["agents"][0]["desired"] == "stop"
-    machine.step()
-    assert not machine.running
-
-    modal = c.get("/ui/modal/library").text                                # a team that is started for you
-    assert "Start them on laptop" in modal and "The daemon on laptop can start them for you." in modal
-    r = c.post("/ui/library/team", data={"team": "pair", "ws": "shop", "prefix": "t-", "start": "laptop"},
-               headers=HX)
-    assert "The daemon on <b>laptop</b> is starting them" in r.text and "AGENTCOLLAB_TOKEN" not in r.text
-    wanted = {f["agent"]: f for f in admin.fleet()["agents"] if f["desired"] == "run"}
-    assert sorted(wanted) == ["t-coder", "t-reviewer"] and wanted["t-reviewer"]["ask_permission"] is True
-    machine.step()
-    assert [a[0][a[0].index("--preset") + 1] for a in machine.started[-2:]] == ["qwen", "claude"]
-    assert "--ask-permission" in machine.started[-1][0] and "--ask-permission" not in machine.started[-2][0]
-
-
 def test_the_daemon_command_finds_its_project_or_says_what_to_do(hub, admin, agent, tmp_path, monkeypatch, capsys):
     admin.create_workspace("shop", "mahi80/shop")
     worker = agent("qwen", "qwen-code")
@@ -334,7 +295,6 @@ def test_a_run_that_hangs_says_what_it_printed(tmp_path, agent):
 def test_a_replaced_token_is_told_to_stop_and_is_no_guess(hub, admin, agent):
     """A restart gives an agent a new token. A copy left running with the old one hears that it was replaced,
     and its calls do not count as someone guessing tokens: they must not lock the laptop's address out."""
-    import httpx
     old = agent("cardflow-backend", "claude-code", ["code"])
     new_token = admin.rotate_token("cardflow-backend")
     for _ in range(40):                                    # far more than the limit of wrong tokens

@@ -10,11 +10,11 @@ curl $K -o /dev/null -w "%{http_code}" $B/api/rooms | grep -q 401 && pass "API r
 H=$(curl $K -D - -o /dev/null -d token=$ADMIN $B/ui/login)
 C=$(echo "$H" | grep -i "set-cookie: ac_token"); case "$B" in https*) WANT=Secure;; *) WANT=HttpOnly;; esac; echo "$C" | grep -qi HttpOnly && echo "$C" | grep -qi "SameSite=strict" && echo "$C" | grep -qi "$WANT" && pass "login cookie HttpOnly, SameSite=strict (+Secure over HTTPS)" || { fail "secure cookie"; echo "$H" | grep -i set-cookie; }
 curl $K -c jar -o /dev/null -d token=$ADMIN $B/ui/login
-curl $K -b jar $B/ | grep -q 'sse-connect="/ui/events"' && pass "HTMX UI served" || fail ui
-curl $K -b jar -o /dev/null -w "%{http_code}" -X POST -d text=x $B/ui/room/general/say | grep -q 403 && pass "CSRF: POST without HX-Request refused" || fail csrf
-( timeout 6 curl $K -N -b jar $B/ui/events > sse.out & ) ; sleep 1.5
+curl $K -b jar -o /dev/null -w "%{redirect_url}" $B/ | grep -q "/app/" && curl $K -b jar $B/app/ | grep -qi "<html" && pass "web app served" || fail app
+curl $K -b jar -o /dev/null -w "%{http_code}" -X POST -H "content-type: application/json" -d '{"room":"general","text":"x"}' $B/app/data/say | grep -q 403 && pass "CSRF: POST without X-AgentCollab refused" || fail csrf
+( timeout 6 curl $K -N -b jar $B/app/events > sse.out & ) ; sleep 1.5
 curl $K -s -o /dev/null -X POST -H "X-Agent-Token: $ADMIN" -H "content-type: application/json" -d '{"text":"through the proxy @here"}' $B/api/rooms/general/messages
-sleep 2; grep -q "event: msg-general" sse.out && grep -q "through the proxy" sse.out && pass "live SSE stream not buffered" || { fail "sse"; head -5 sse.out; }
+sleep 2; grep -q "event: change" sse.out && pass "live SSE stream not buffered" || { fail "sse"; head -5 sse.out; }
 BODY='{"zen":"ok"}'; SIG="sha256=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | awk '{print $2}')"
 curl $K -s -X POST -H "X-GitHub-Event: ping" -H "X-Hub-Signature-256: $SIG" -d "$BODY" $B/api/github/webhook | grep -q ignored && pass "signed GitHub webhook accepted" || fail webhook
 curl $K -s -o /dev/null -w "%{http_code}" -X POST -H "X-GitHub-Event: ping" -H "X-Hub-Signature-256: sha256=bad" -d "$BODY" $B/api/github/webhook | grep -q 401 && pass "forged webhook rejected" || fail "forged webhook"

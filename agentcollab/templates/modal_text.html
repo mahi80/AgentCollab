@@ -1,3 +1,0 @@
-<h3 style="margin-top:0">{{ title }}</h3>{% if meta %}<p class="sub">{{ meta }}</p>{% endif %}
-{% for e in evidence or [] %}<details class="card"{% if not e.passed %} open{% endif %}><summary>🧪 {{ e.title }}</summary><pre style="white-space:pre-wrap">{{ e.output }}</pre></details>{% endfor %}
-{% if html %}{{ html }}{% else %}<pre style="white-space:pre-wrap">{{ text }}</pre>{% endif %}

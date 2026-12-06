@@ -193,3 +193,24 @@ ON_ITS_OWN = (
     "write (the README, how the package "
     "is laid out, the main modules, the configuration and the CI files) and the project's documents below: "
     "the design says what is built and what is planned, and marks which is which.\n\n" + DOCUMENTS)
+
+
+def in_repo(project: str, docs: dict[str, dict], texts: dict[str, str], by: str, when: str) -> dict[str, str]:
+    """The design as files of the project's repository: docs/design/<key>.md, each with YAML front matter a
+    program can read (what it is, its version, who approved it and when) over the Markdown a person reads.
+    `docs`: {key: artifact}, `texts`: {key: the text of its current version}."""
+    out = {}
+    for key, art in docs.items():
+        if key not in texts:
+            continue
+        front = [f"title: {NAMES.get(key, art['name'])}", f"project: {project}", f"document: {key}",
+                 f"version: {art['current_version']}", "status: approved", f"approved_by: {by}",
+                 f"approved_at: {when}", f"source: AgentCollab document {art['id']}"]
+        out[f"docs/design/{key}.md"] = "---\n" + "\n".join(front) + "\n---\n\n" + texts[key].strip() + "\n"
+    readme = ["# Design", "", f"The design of {project}, as approved in AgentCollab. Change it there: a new approved "
+              "version comes here as a pull request.", "", "| Document | Version |", "|---|---|"]
+    readme += [f"| [{NAMES.get(k, docs[k]['name'])}]({k}.md) | {docs[k]['current_version']} |"
+               for k in docs if k in texts]
+    if out:
+        out["docs/design/README.md"] = "\n".join(readme) + "\n"
+    return out

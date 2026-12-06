@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import socket
@@ -89,6 +90,26 @@ class FakeGitHub:
             if req.headers.get("accept") == "application/vnd.github.diff":
                 return httpx.Response(200, text=self.compare_text)
             return httpx.Response(200, json={"files": self.compare_files})
+        if ("/git/ref" in path or "/contents/" in path) and m != "DELETE":   # files written straight to a branch
+            files = self.__dict__.setdefault("files", {})
+            if m == "GET" and "/git/ref/heads/" in path:
+                return httpx.Response(200, json={"object": {"sha": "b" * 40}})
+            if m == "POST" and path.endswith("/git/refs"):
+                ref = json.loads(req.content)["ref"]
+                if ref in self.__dict__.setdefault("refs", set()):
+                    return httpx.Response(422, json={"message": "Reference already exists"})
+                self.refs.add(ref)
+                return httpx.Response(201, json={})
+            if m == "PATCH":
+                return httpx.Response(200, json={})
+            name = path.split("/contents/", 1)[1]
+            if m == "GET":
+                return httpx.Response(200, json={"sha": "c" * 40}) if name in files else \
+                    httpx.Response(404, json={"message": "Not Found"})
+            if m == "PUT":
+                body = json.loads(req.content)
+                files[name] = (base64.b64decode(body["content"]).decode(), body["branch"], body.get("sha"))
+                return httpx.Response(201, json={})
         if m == "POST" and path.endswith("/pulls"):
             if self.refuses_prs:
                 return httpx.Response(403, json={"message": self.refuses_prs})

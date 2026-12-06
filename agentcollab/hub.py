@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
@@ -283,6 +283,11 @@ class DesignIn(BaseModel):
 class ConsultIn(BaseModel):
     question: str                         # what the person wants worked out
     simulate: bool = False                # rehearse it in a simulated market first
+
+
+class SwarmIn(BaseModel):
+    world: str
+    people: list[dict]
 
 
 class ConsultOut(BaseModel):
@@ -1930,7 +1935,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
 
     # ---------- people: who is here, with which access, and how they get in ----------
     def person_view(p: dict, me: dict) -> dict:
-        out = {"name": p["name"], "access": p["access"], "disabled": p["disabled"], "status": p["status"],
+        out = {"name": p["name"], "access": p["access"], "disabled": p["disabled"], "waiting": bool(p.get("waiting")),
+               "status": p["status"],
                "last_seen": p["last_seen"], "operator": p["name"] == human_name,
                "agents": sorted(a["name"] for a in store.list_agents() if a["owner"] == p["name"]),
                "laptops": sorted(m["name"] for m in store.list_machines() if m["owner"] == p["name"])}
@@ -2798,6 +2804,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         path.write_bytes(data)
         v = store.add_version(art["id"], fname, str(path), hashlib.sha256(data).hexdigest(), len(data),
                               extract_text(fname, data), summary, author, status, task_id)
+        store.put_blob(v["id"], data)       # the disk copy goes at a restart where the host keeps no disk
         if v["version"] != tmp_n:  # concurrent upload took the number: keep path in sync
             new = d / f"v{v['version']}-{fname}"
             path.rename(new)
@@ -2951,9 +2958,19 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     async def artifact_file(aid: int, version: int | None = None, _: dict = Depends(principal)):
         v = store.get_version(aid, version)
         path = Path(v["path"]).resolve()
-        if files_root.resolve() not in path.parents or not path.exists():
+        on_disk = files_root.resolve() in path.parents and path.exists()
+        data = store.get_blob(v["id"])
+        if data is None and on_disk:        # kept before 0.45: into the database now, for the next restart
+            store.put_blob(v["id"], path.read_bytes())
+        if on_disk:
+            return FileResponse(path, filename=v["filename"])
+        if data is None:
             raise HTTPException(404, "file missing")
-        return FileResponse(path, filename=v["filename"])
+        import mimetypes
+        from urllib.parse import quote as _q
+        kind = mimetypes.guess_type(v["filename"])[0] or "application/octet-stream"
+        return Response(data, media_type=kind, headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{_q(v['filename'])}"})
 
     @app.post("/api/artifacts/{aid}/versions")
     async def add_version(aid: int, body: VersionIn, me: dict = Depends(principal)):
@@ -3219,6 +3236,36 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             await events.emit("artifact", store.get_artifact(art["id"]))
         return said
 
+    async def design_to_repo(ws_name: str, by: str, room: str) -> None:
+        """The approved design goes to the project's repository as a pull request: docs/design/*.md with front
+        matter. A person merges it, as any change to main. Said in the room either way."""
+        ws = store.get_workspace(ws_name) if ws_name else None
+        docs = {k: a for k, a in design_of(ws_name).items() if a.get("current_version")} if ws else {}
+        if not docs:
+            return
+        if not gh.enabled:
+            await say(room, "📐 The design is not written to the repository: the hub has no GitHub token "
+                            "(GITHUB_TOKEN). It stays in Documents.", sender=HUB)
+            return
+        texts = {k: store.get_version(a["id"], a["current_version"])["text"] for k, a in docs.items()}
+        files = design.in_repo(ws_name, docs, texts, by, time.strftime("%Y-%m-%d"))
+        branch = f"agentcollab/design-{int(time.time())}"
+        words = ", ".join(f"{design.NAMES.get(k, a['name'])} v{a['current_version']}" for k, a in docs.items())
+        try:
+            await asyncio.to_thread(gh.write_files, ws["repo"], ws["default_branch"], branch, files,
+                                    f"Design of {ws_name}: {words}")
+            pr = await asyncio.to_thread(
+                gh.create_pr, ws["repo"], branch, ws["default_branch"], f"Design of {ws_name}: {words}",
+                f"The design of {ws_name} as {by} approved it in AgentCollab: {words}.\n\nEach file has front "
+                "matter (document, version, who approved it and when) over the text. Merge it to keep the "
+                "repository's copy current; change the design in AgentCollab, not here.")
+        except GitHubError as e:
+            await say(room, f"📐 The design could not be written to {ws['repo']}: {str(e)[:300]}", sender=HUB)
+            return
+        await log(by, "design.to_repo", ws_name, {"pr": pr.get("number"), "files": sorted(files)})
+        await say(room, f"📐 The design is in a pull request on {ws['repo']}: {pr.get('html_url', '')} "
+                        "(docs/design). Merge it to keep the repository's copy current.", sender=HUB)
+
     def sent_back(t: dict, by: str, reason: str) -> str:
         """The task's plan with what a person said when they sent it back: its author reads it the next time."""
         plan = dict(t["plan"] or {})
@@ -3285,6 +3332,43 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await say(room, f"🧭 #{t['id']}: {me['name']} asks for a consulting answer. The forward deployed engineer "
                         "works it out; the answer will be in Documents.", sender=HUB)
         return t
+
+    swarm_seen: dict = {"at": 0.0, "cfg": None}
+
+    def hub_swarm() -> dict | None:
+        """The swarm model on the hub's own machine (looked for once a minute)."""
+        from . import swarm
+        if time.time() - swarm_seen["at"] > 60:
+            swarm_seen.update(at=time.time(), cfg=swarm.detect())
+        return swarm_seen["cfg"]
+
+    @app.get("/api/swarm")
+    async def swarm_here(_: dict = Depends(principal)):
+        """Whether the hub plays a simulation's rounds itself, and on which model."""
+        cfg = await asyncio.to_thread(hub_swarm)
+        return {"ready": bool(cfg), "model": cfg["model"] if cfg else ""}
+
+    @app.post("/api/tasks/{tid}/swarm")
+    async def swarm_play(tid: int, body: SwarmIn, me: dict = Depends(principal)):
+        """Play a consulting question's simulation on the hub's model: the agent that holds the task set up the
+        world and the people; every person is then its own call for four rounds. The document comes back."""
+        from . import consult, swarm
+        t = store.require_task(tid)
+        if t["kind"] != consult.KIND or (t["claimed_by"] != me["name"] and not over(me, t)):
+            raise HTTPException(403, f"only the agent that holds consulting question {tid} runs its simulation")
+        cfg = await asyncio.to_thread(hub_swarm)
+        if not cfg:
+            raise StoreError("the hub has no model for a swarm", 409)
+        _, cast = swarm.setup("=== WORLD ===\nx\n=== PEOPLE ===\n" + json.dumps(body.people))
+        if not body.world.strip() or len(cast) < 6:
+            raise StoreError("a world and at least six people are needed")
+
+        def alive(n: int) -> None:
+            store.note(tid, f"simulation on the hub: {len(cast)} agents, round {n + 1} of {len(swarm.ROUNDS)}")
+            store.renew_lease(tid, t["claimed_by"]) if t["claimed_by"] else None
+        rounds = await asyncio.to_thread(swarm.run, cfg, body.world[:3000], cast, each_round=alive)
+        return {"document": swarm.report(t["title"].split(": ", 1)[-1], body.world[:3000], cast, rounds, cfg),
+                "model": cfg["model"]}
 
     @app.post("/api/tasks/{tid}/consult")
     async def submit_consult(tid: int, body: ConsultOut, me: dict = Depends(principal)):
@@ -4874,6 +4958,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if a["kind"] == "design" and a["decided_by"] != HUB:
             dt = store.require_task(a["task_id"])
             now = await settle_design(dt, body.approve, me["name"])
+            if body.approve and now:
+                await design_to_repo(dt["workspace"], me["name"], dt["room"])
             if body.approve:
                 dt = await task_changed(store.update_task(
                     dt["id"], status="done", lease_expires=None, claimed_instance=None,
@@ -4893,6 +4979,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if a["kind"] == "plan" and a["decided_by"] != HUB:
             pt = store.require_task(a["task_id"])
             now = await settle_design(pt, body.approve, me["name"])
+            if body.approve and now:
+                await design_to_repo(pt["workspace"], me["name"], pt["room"])
             if body.approve:
                 if now:
                     await say(pt["room"], f"📐 The design that came with plan #{pt['id']} is current: "

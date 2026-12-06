@@ -78,14 +78,14 @@ def start(hub: str, google: FakeGoogle) -> tuple[httpx.Client, str]:
 
 def test_a_listed_account_signs_in_and_is_the_person_the_operator_named(hub, google):
     page = httpx.get(hub).text
-    assert 'href="/ui/login/google"' in page and "Sign in with Google" in page and 'name="token"' in page
+    assert 'href="/ui/login/google"' in page and "Continue with Google" in page and 'name="token"' in page
     browser, state = start(hub, google)
     r = browser.get(CALLBACK, params={"code": "4/abc", "state": state})
-    assert r.status_code == 200 and "Signed in as mahi" in r.text and 'http-equiv="refresh"' in r.text
+    assert r.status_code == 200 and "Welcome, mahi" in r.text and 'http-equiv="refresh"' in r.text
     cookie = r.headers["set-cookie"].lower()
     assert "ac_token=ac_login_" in cookie and "httponly" in cookie and "samesite=strict" in cookie
     assert google.exchanges[0]["code"] == "4/abc" and google.exchanges[0]["redirect_uri"] == hub + CALLBACK
-    assert 'id="sidebar"' in browser.get("/").text                       # in: the app, not the sign-in page
+    assert browser.get("/").headers["location"] == "/app/"              # in: the app, not the sign-in page
     me = Client(hub, browser.cookies["ac_token"])
     assert me.me()["name"] == "mahi" and me.me()["kind"] == "human"   # the operator, not a second person
     audit = Client(hub, ADMIN).audit()
@@ -100,11 +100,11 @@ def test_a_listed_account_signs_in_and_is_the_person_the_operator_named(hub, goo
 def test_an_unnamed_address_becomes_a_new_person_and_stays_that_person(hub, google):
     google.account = {"sub": "g-200", "email": "Ann@Example.com", "email_verified": True}
     browser, state = start(hub, google)
-    assert "Signed in as ann" in browser.get(CALLBACK, params={"code": "c", "state": state}).text
+    assert "Welcome, ann" in browser.get(CALLBACK, params={"code": "c", "state": state}).text
     # the address changes at Google; the account is the same, so the person is too
     google.account["email"] = "ann@example.com"
     again, state = start(hub, google)
-    assert "Signed in as ann" in again.get(CALLBACK, params={"code": "c", "state": state}).text
+    assert "Welcome, ann" in again.get(CALLBACK, params={"code": "c", "state": state}).text
     people = [a["name"] for a in Client(hub, ADMIN).agents() if a["kind"] == "human"]
     assert sorted(people) == ["ann", "mahi"]
 
@@ -114,13 +114,13 @@ def test_a_name_that_happens_to_match_does_not_hand_over_an_account(hub, google)
     Client(hub, ADMIN).register("ann", runtime="web", kind="human")
     google.account = {"sub": "g-300", "email": "ann@example.com", "email_verified": True}
     browser, state = start(hub, google)
-    assert "Signed in as ann-2" in browser.get(CALLBACK, params={"code": "c", "state": state}).text
+    assert "Welcome, ann-2" in browser.get(CALLBACK, params={"code": "c", "state": state}).text
 
 
 def test_a_workspace_domain_lets_its_own_accounts_in_and_no_lookalike(hub, google):
     google.account = {"sub": "g-400", "email": "bo@corp.example", "email_verified": True, "hd": "corp.example"}
     browser, state = start(hub, google)
-    assert "Signed in as bo" in browser.get(CALLBACK, params={"code": "c", "state": state}).text
+    assert "Welcome, bo" in browser.get(CALLBACK, params={"code": "c", "state": state}).text
     # a personal Google account that only carries an address of that domain is not an account of the domain
     google.account = {"sub": "g-401", "email": "eve@corp.example", "email_verified": True}
     browser, state = start(hub, google)
@@ -143,7 +143,7 @@ def test_everything_else_is_turned_away(hub, google, change, said):
     browser, state = start(hub, google)
     r = browser.get(CALLBACK, params={"code": "c", "state": state})
     assert r.status_code == 403 and said in r.text and "ac_token" not in r.headers.get("set-cookie", "")
-    assert "Sign in to AgentCollab" in browser.get("/").text            # still outside
+    assert 'action="/ui/login"' in browser.get("/").text                # still outside
     if "account" in change:                                             # a refusal is on record, by address
         assert any(a["action"] == "signin.refused" and a["target"] == "stranger@gmail.com"
                    for a in Client(hub, ADMIN).audit())
@@ -195,3 +195,38 @@ def test_the_list_of_who_may_come_in():
     people, domains = allowed_list(" Ann@Example.com = ann , bob@example.com; @Corp.Example ,, nonsense")
     assert people == {"ann@example.com": "ann", "bob@example.com": None} and domains == {"corp.example"}
     assert allowed_list(None) == ({}, set())
+
+
+def test_where_sign_in_is_open_any_google_account_comes_in_and_waits_for_an_admin(database, tmp_path, google,
+                                                                                   monkeypatch):
+    """AGENTCOLLAB_GOOGLE_OPEN=1: a stranger's Google account signs in, is held, and sees nothing until an admin
+    gives it access; the admins are told in the general room. =developer lets it in at once."""
+    monkeypatch.setenv("AGENTCOLLAB_GOOGLE_OPEN", "1")
+    app = create_app(database, ADMIN, "mahi", files_dir=str(tmp_path / "files"), google=Google(
+        CLIENT_ID, "s3cret", "mahi@gmail.com=mahi", transport=httpx.MockTransport(google.handler)))
+    server, t, url = _serve(app)
+    try:
+        assert "Any Google account can sign in" in httpx.get(url).text
+        google.account = {"sub": "g-77", "email": "newcomer@gmail.com", "email_verified": True, "name": "New"}
+        browser, state = start(url, google)
+        r = browser.get(CALLBACK, params={"code": "c", "state": state})
+        assert r.status_code == 200 and "in the queue" in r.text and "newcomer@gmail.com" in r.text
+        assert "ac_token" not in r.headers.get("set-cookie", "")                    # no session: nothing to see
+        admin = Client(url, ADMIN)
+        people = {p["name"]: p for p in admin.people()}
+        assert people["newcomer"]["disabled"] and people["newcomer"]["waiting"]
+        assert any("newcomer@gmail.com signed in with Google and waits to be let in @mahi" in m["text"]
+                   for m in admin.messages("general"))
+        again, state = start(url, google)                                           # back before an admin said yes
+        assert "in the queue" in again.get(CALLBACK, params={"code": "c", "state": state}).text
+        admin.set_access("newcomer", "developer")                                   # the admin lets them in
+        third, state = start(url, google)
+        r = third.get(CALLBACK, params={"code": "c", "state": state})
+        assert "Welcome, newcomer" in r.text and "ac_token=ac_login_" in r.headers["set-cookie"]
+    finally:
+        server.should_exit = True
+        t.join(5)
+    monkeypatch.setenv("AGENTCOLLAB_GOOGLE_OPEN", "developer")
+    assert Google(CLIENT_ID, "s3cret", "").open == "developer"
+    monkeypatch.delenv("AGENTCOLLAB_GOOGLE_OPEN")
+    assert Google(CLIENT_ID, "s3cret", "*").open == "wait" and Google(CLIENT_ID, "s3cret", "a@b.c").open == ""

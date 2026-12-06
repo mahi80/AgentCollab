@@ -25,6 +25,37 @@ def _client(args) -> Client:
     return Client(args.url, token)
 
 
+def cmd_swarm(args) -> None:
+    """Install Ollama on this machine when it is not there, pull a model, and check that a swarm can use it. The
+    hub finds it on its own afterwards; a laptop's daemon finds it too."""
+    import shutil
+    import subprocess  # nosec B404 # the person runs this command to install Ollama on their own machine
+
+    from . import swarm
+    model = args.model or os.environ.get("AGENTCOLLAB_SWARM_MODEL") or swarm.SMALL
+    if args.what == "status":
+        cfg = swarm.detect()
+        print(f"swarm model: {cfg['model']} at {cfg['url']}" if cfg else "no swarm model on this machine: "
+              "agentcollab swarm setup")
+        return
+    if not shutil.which("ollama"):
+        if sys.platform.startswith("linux") or sys.platform == "darwin":
+            print("Ollama is not installed: installing it with its official script (https://ollama.com/install.sh)")
+            if subprocess.run("curl -fsSL https://ollama.com/install.sh | sh", shell=True, check=False).returncode:  # noqa: S602,S607 # nosec B602 B607
+                sys.exit("the Ollama install did not finish: install it from https://ollama.com and run this again")
+        else:
+            sys.exit("install Ollama first (winget install Ollama.Ollama, or https://ollama.com), then run this again")
+    print(f"pulling {model} (a few GB the first time)")
+    if subprocess.run(["ollama", "pull", model], check=False).returncode:  # noqa: S603,S607 # nosec B603 B607
+        sys.exit(f"could not pull {model}: is the Ollama service running (ollama serve)?")
+    cfg = swarm.detect({**os.environ, "AGENTCOLLAB_SWARM_MODEL": model})
+    if not cfg:
+        sys.exit("Ollama does not answer on its default port yet: start it (ollama serve) and run "
+                 "agentcollab swarm status")
+    print(f"ready: the hub and the daemon on this machine use {cfg['model']} at {cfg['url']} for simulations and "
+          "as the builders' fallback. To name another model: AGENTCOLLAB_SWARM_MODEL=qwen2.5:14b")
+
+
 def cmd_serve(args) -> None:
     import uvicorn
 
@@ -161,6 +192,8 @@ def cmd_worker(args) -> None:
         ask_permission=args.ask_permission,
         repo=args.repo, workspace=args.workspace, parallel=args.parallel, checks=args.checks,
         supervisor=args.command == "orchestrate", adapter=adapter, poll_wait=args.poll,
+        fallback=(list(PRESETS[args.fallback]) if args.fallback in PRESETS else shlex.split(args.fallback))
+        if getattr(args, "fallback", None) else None,
     )
     if args.once:
         w.step(wait=0)
@@ -993,6 +1026,10 @@ def _worker_args(s) -> None:
     s.add_argument("--ask-permission", action="store_true",
                    help="what the CLI may not do on its own (a shell command, say) waits for your Allow or Deny on "
                         "the hub instead of being refused (claude preset; includes --mcp)")
+    s.add_argument("--fallback", default=os.environ.get("AGENTCOLLAB_FALLBACK") or None,
+                   help="a preset or a command line a builder's run goes to when its own CLI is out of tokens or "
+                        "calls, e.g. qwen with AGENTCOLLAB_FALLBACK_URL/_MODEL/_KEY pointing at an open model "
+                        "(env AGENTCOLLAB_FALLBACK)")
     s.add_argument("--require-approval", action="store_true", help="ask a human before running each task")
     s.add_argument("--max-hops", type=int, default=6, help="stop agent-to-agent ping-pong after N messages")
     s.add_argument("--once", action="store_true", help="one iteration, then exit")
@@ -1021,6 +1058,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--token-file", default=None, help="read the token from this file (env AGENTCOLLAB_TOKEN_FILE)")
     p.add_argument("--version", action="version", version=f"agentcollab {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
+
+    s = sub.add_parser("swarm", help="set up a local model for launch simulations and as the builders' fallback")
+    s.add_argument("what", nargs="?", choices=["setup", "status"], default="setup")
+    s.add_argument("--model", help="the Ollama model to pull (default: AGENTCOLLAB_SWARM_MODEL or qwen2.5:3b)")
+    s.set_defaults(fn=cmd_swarm)
 
     s = sub.add_parser("serve", help="run the hub + web UI")
     s.add_argument("--host", default=os.environ.get("AGENTCOLLAB_HOST", "127.0.0.1"))

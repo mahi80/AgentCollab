@@ -57,8 +57,6 @@ export default function Page() {
   const [rname, setRname] = useState("");
   const [rtopic, setRtopic] = useState("");
   const [rnote, setRnote] = useState("");
-  // this is the view to open next time the person comes to the hub's front door
-  useEffect(() => { try { document.cookie = `ac_view=app; path=/; max-age=${365 * 86400}; samesite=lax${window.location.protocol === "https:" ? "; secure" : ""}`; } catch { /* no cookies here */ } }, []);
   const [cast, setCast] = useState<Actors | null>(null);
   // agents an approved plan adds are in the project before they are in the cast: read it again when the team changes
   const team = (proj?.agents || []).map((x) => x.name).join(",");
@@ -168,7 +166,7 @@ export default function Page() {
         )}
         {account && <AccountSheet onClose={() => setAccount(false)} />}
         <Assistant room="" tick={tick} onPick={(id, room) => go({ room, task: id, tab: "map", doc: null })} onNeeds={(room) => go({ room, task: null, tab: "map", doc: null })} />
-        <p className="foot">Signed in as {homeData.me.name}. <button className="textlink" onClick={() => setAccount(true)}>Tokens, laptops and people</button>. Hub {homeData.version}. <a href="/?view=classic">Classic view</a>. <button className="textlink" onClick={() => { api.signOut().finally(() => { window.location.href = "/"; }); }}>Sign out</button></p>
+        <p className="foot">Signed in as {homeData.me.name}. <button className="textlink" onClick={() => setAccount(true)}>Tokens, laptops and people</button>. Hub {homeData.version}. <button className="textlink" onClick={() => { api.signOut().finally(() => { window.location.href = "/"; }); }}>Sign out</button></p>
       </main></ActorsProvider>
     );
   }
@@ -193,7 +191,6 @@ export default function Page() {
         <button className={`needsbtn ${proj && proj.needs.length ? "some" : ""}`} onClick={() => setPanel(!panel)} aria-expanded={panel}>
           {proj && proj.needs.length ? `${proj.needs.length} wait${proj.needs.length === 1 ? "s" : ""} for you` : "Nothing waits for you"}
         </button>
-        <a className="classic" href={`/?view=classic&room=${encodeURIComponent(where.room)}`}>Classic view</a>
       </header>
       {trouble && <p className="trouble" role="alert">{trouble}</p>}
       {where.tab === "board" && <Board room={where.room} tick={tick} picked={where.task} onPick={(id) => go({ task: id })} />}

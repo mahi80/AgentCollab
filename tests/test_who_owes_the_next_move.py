@@ -11,7 +11,7 @@ from agentcollab.store import Store
 
 from .conftest import ADMIN
 from .test_nothing_waits_on_nobody import _fixes, _pr
-from .test_ui_home import HX, signed_in
+from .test_ui_home import signed_in
 
 
 def _report(admin, name, clis, accept):
@@ -49,13 +49,8 @@ def test_a_persons_agent_on_a_laptop_that_is_away_takes_nothing(hub, hub_app, ad
     assert member["state"] == "waiting for the machine" and not member["managed"]
     # the overview says it under Stuck, with the one tap that moves the agent to a laptop of theirs that is there
     c = signed_in(hub)
-    page = c.get("/ui/panel/overview?room=cardflow", headers=HX).text
-    assert f"#{t['id']} waits for cardflow-reviewer, which runs on wsl" in page
-    assert 'hx-post="/ui/fleet/cardflow-reviewer/start?room=cardflow&amp;on=hp&amp;back=overview"' in page
-    assert "Run it on hp" in page and "Run it on wsl" not in page
-    assert '<div class="ov-tile bad"><span class="sub">Stuck</span><b>1</b>' in page
-    r = c.post("/ui/fleet/cardflow-reviewer/start?room=cardflow&on=hp&back=overview", headers=HX)
-    assert r.status_code == 200 and "waits for cardflow-reviewer" not in r.text and 'id="panel"' in r.text
+    r = c.post("/app/data/agent/cardflow-reviewer/start", json={"on": "hp"}, headers={"X-AgentCollab": "app"})
+    assert r.status_code == 200 and r.json()["machine"] == "hp"
     view = admin.team("cardflow")
     assert view["waiting"] == [] and _away(view) == []
     assert next(f for f in admin.fleet()["agents"] if f["agent"] == "cardflow-reviewer")["machine"] == "hp"

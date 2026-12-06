@@ -1,8 +1,0 @@
-<form class="stack card" hx-post="/ui/tasks?room={{ room|urlencode }}" hx-target="#panel" hx-swap="outerHTML">
-  <input name="title" placeholder="New task title" required><textarea name="detail" rows="2" placeholder="Details / acceptance criteria"></textarea>
-  <div class="row"><select name="assignee"><option value="any">anyone</option>{% for a in agents if a.kind == 'agent' %}<option>{{ a.name }}</option>{% endfor %}</select>
-  <input name="requires" placeholder="needs e.g. role:backend"></div>
-  <div class="row"><input name="deps" placeholder="depends on ids 3,4"><input name="paths" placeholder="scope e.g. src/api/*"></div>
-  <button class="primary">Add task to #{{ room }}</button></form>
-{% for t in tasks %}{% include "task_card.html" %}
-{% else %}<p class="sub">No tasks in #{{ room }} yet.</p>{% endfor %}

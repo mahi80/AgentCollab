@@ -336,7 +336,8 @@ def test_a_task_that_changed_hands_is_its_new_agents_own_folder(admin, agent):
     assert t["branch"].startswith("agent/shop-backend/")
     folder = f"{CODE}/.shop-worktrees/" + t["branch"].replace("/", "__")
     http = signed_in(admin.url)                                     # a person gives the task to the frontend agent
-    assert http.post(f"/ui/task/{t['id']}/assign?room=shop&agent=shop-frontend", headers=HX).status_code == 200
+    assert http.post(f"/app/data/task/{t['id']}/act", json={"action": "assign", "agent": "shop-frontend"},
+                     headers={"X-AgentCollab": "app"}).status_code == 200
     fe.claim(task_id=t["id"])
     now = admin.task(t["id"])
     assert now["assignee"] == "shop-frontend" and now["branch"] == t["branch"]        # the branch stays
@@ -404,10 +405,8 @@ def test_the_project_switches_whether_its_agents_run_programs_unasked(admin, age
     ask = lambda c: be.request_permission("Bash", {"command": c}, task_id=t["id"], cwd=folder, own=True, resets=True)  # noqa: E731
     assert ask("python scripts/train.py")["tier"] == "routine" and be.permission_context(t["id"])["run"] is False
     http = signed_in(admin.url)
-    page = http.get("/ui/panel/overview?room=shop", headers=HX).text
-    assert "Programs the rules cannot read" in page and "ask as routine" in page
-    assert http.post("/ui/project/shop/runs?by=agents&room=shop", headers=HX).status_code == 200
-    assert "Nobody sees these before they run" in http.get("/ui/panel/overview?room=shop", headers=HX).text
+    assert http.get("/app/data/settings?room=shop").json()
+    assert http.post("/app/data/settings", json={"room": "shop", "run_by": "agents"}, headers={"X-AgentCollab": "app"}).status_code == 200
     assert next(w for w in admin.workspaces() if w["name"] == "shop")["run_by"] == "agents"
     assert be.permission_context(t["id"])["run"] is True
     got = ask("python scripts/train.py")
@@ -433,8 +432,6 @@ def test_past_requests_can_be_judged_again_by_todays_rules(admin, agent):
     assert got["as_recorded"] == {"routine": 3, "critical": 2}
     assert got["in_its_folder"] == {"safe": 2, "routine": 1, "critical": 2}
     assert {"why": "routine: python is not a known read-only command", "n": 1} in got["still"]
-    page = signed_in(admin.url).get("/ui/panel/approvals?room=shop", headers=HX).text
-    assert "5 permission requests in #shop reached somebody" in page and "2 of them need nobody" in page
     with pytest.raises(HubError, match="403"):
         be._call("GET", "/api/permissions/replay", params={"room": "shop"})          # for people
 

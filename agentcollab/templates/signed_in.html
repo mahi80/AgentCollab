@@ -1,6 +1,4 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=/">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>AgentCollab</title>
-<meta name="theme-color" content="#F3F1F8"><link rel="stylesheet" href="{{ asset['app.css'] }}"></head><body>
-<div class="modal"><div class="box signin"><span class="logo" aria-hidden="true"><i></i></span>
-<h1>Signed in as {{ person }}</h1>
-<p class="sub">Opening AgentCollab… <a href="/">Continue</a></p></div></div></body></html>
+{% extends "base.html" %}{% block title %}Signed in · AgentCollab{% endblock %}{% block head %}<meta http-equiv="refresh" content="0; url=/">{% endblock %}{% block body %}
+<section class="stage"><div class="brand"><svg viewBox="0 0 44 44" aria-hidden="true"><rect x="5" y="9" width="34" height="30" rx="11" fill="#37c98b"/><rect x="9.5" y="13.5" width="25" height="21" rx="7.5" fill="#0d1714"/><circle cx="17" cy="22" r="2.7" fill="#fff"/><circle cx="27" cy="22" r="2.7" fill="#fff"/><path d="M16.5 28.2 q5.5 4.6 11 0" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/></svg>AgentCollab</div></section>
+<main class="panel"><div class="card"><h2>Welcome, {{ person }}</h2><p class="lede">Opening your projects… <a href="/">Continue</a></p></div></main>
+{% endblock %}

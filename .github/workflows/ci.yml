@@ -117,7 +117,7 @@ jobs:
       - name: "local stack: build the image, start hub + PostgreSQL, smoke test"
         working-directory: deploy/local
         run: |
-          docker compose up -d --build --wait
+          docker compose up -d --build --wait --scale ollama=0     # the simulation model: not pulled in CI
           curl -fsS http://127.0.0.1:8765/healthz | tee /dev/stderr | grep -q '"database":"postgresql"'
           AGENTCOLLAB_URL=http://127.0.0.1:8765 ../smoke.sh
 

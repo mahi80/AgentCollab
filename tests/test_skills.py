@@ -3,6 +3,7 @@ ones, an agent loads one by name, a worker lays them out in each task's worktree
 `agentcollab skill add` fetches one from GitHub or a folder on the operator's machine."""
 
 import asyncio
+import base64
 import functools
 import json
 import pathlib
@@ -368,16 +369,15 @@ def test_skills_as_mcp_tools_and_in_the_web_ui(admin, agent, hub):
 
     c = httpx.Client(base_url=hub, follow_redirects=False)
     assert c.post("/ui/login", data={"token": ADMIN}).status_code == 303
-    form = c.get("/ui/modal/upload-doc?room=shop").text
-    assert "<option>skill</option>" in form and "🧩 A skill is a SKILL.md" in form
-    r = c.post("/ui/docs?room=shop", headers=HX, data={"name": "typed name", "kind": "skill"},
-               files={"file": ("SKILL.md", OTHER.encode(), "text/markdown")})
-    assert "Added" in r.text and [s["name"] for s in admin.skills("shop")] == ["api-review", "Commit Messages"]
-    r = c.post("/ui/docs?room=shop", headers=HX, data={"name": "x", "kind": "skill"},
-               files={"file": ("notes.md", b"# not a skill", "text/markdown")})
-    assert "front matter" in r.text
-    docs = c.get("/ui/panel/docs?room=shop").text
-    assert "🧩 api-review" in docs and '<span class="pill">skill</span>' in docs
+    up = lambda name, filename, data: c.post("/app/data/docs", headers={"X-AgentCollab": "app"}, json={  # noqa: E731
+        "room": "shop", "name": name, "kind": "skill", "filename": filename,
+        "content_b64": base64.b64encode(data).decode()})
+    assert up("typed name", "SKILL.md", OTHER.encode()).status_code == 200
+    assert [s["name"] for s in admin.skills("shop")] == ["api-review", "Commit Messages"]
+    r = up("x", "notes.md", b"# not a skill")
+    assert r.status_code == 400 and "front matter" in r.text
+    docs = c.get("/app/data/docs?room=shop").text
+    assert "api-review" in docs
 
 
 def test_the_teamwork_skill_is_one_file_for_the_plugin_and_the_mcp_server():

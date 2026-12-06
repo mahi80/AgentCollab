@@ -223,7 +223,7 @@ def test_a_persons_own_tokens(hub, admin):
     assert made["token"] not in str(admin.audit(limit=200))                                  # nor is it logged
     # the web UI accepts it too (it is the person), and a second one can be told apart and revoked alone
     second = ravi.new_token("desktop")
-    assert 'id="sidebar"' in signed_in(hub, second["token"]).get("/").text
+    assert signed_in(hub, second["token"]).get("/app/data/account").json()["me"]["name"] == "ravi"
     ravi.revoke_token(made["id"])
     assert httpx.get(f"{hub}/api/me", headers={"X-Agent-Token": made["token"]}).status_code == 401
     assert Client(hub, second["token"]).me()["name"] == "ravi"
@@ -416,7 +416,7 @@ def test_an_admin_lets_people_in_and_takes_them_out(ghub, google):
     assert [i["email"] for i in listed["fixed"]] == ["mahi@gmail.com", "old@example.com"]
 
     browser, page = sign_in(ghub, google, "g-1", "ann@example.com")
-    assert "Signed in as ann" in page.text
+    assert "Welcome, ann" in page.text
     ann = Client(ghub, browser.cookies["ac_token"])
     assert ann.me()["access"] == "lead" and ann.people()                       # with the access she was given
     assert admin.invites()["invites"][0]["accepted_by"] == "ann"
@@ -426,12 +426,12 @@ def test_an_admin_lets_people_in_and_takes_them_out(ghub, google):
         "developer"
     corp = admin.invite("@corp.example")
     assert "is not on this hub" in sign_in(ghub, google, "g-3", "eve@corp.example")[1].text    # not that domain's
-    assert "Signed in as bob" in sign_in(ghub, google, "g-4", "bob@corp.example", hd="corp.example")[1].text
+    assert "Welcome, bob" in sign_in(ghub, google, "g-4", "bob@corp.example", hd="corp.example")[1].text
     assert admin.uninvite(corp["id"]) == {"removed": "@corp.example"}
     assert "is not on this hub" in sign_in(ghub, google, "g-5", "cy@corp.example", hd="corp.example")[1].text
     # an invite can say who the address is here
     admin.invite("dee@example.com", "developer", "dee-ops")
-    assert "Signed in as dee-ops" in sign_in(ghub, google, "g-6", "dee@example.com")[1].text
+    assert "Welcome, dee-ops" in sign_in(ghub, google, "g-6", "dee@example.com")[1].text
 
     # access is an admin's to change, never one's own, never the operator's
     assert admin.set_access("ann", "developer")["access"] == "developer" and ann.me()["access"] == "developer"
@@ -456,7 +456,7 @@ def test_an_admin_lets_people_in_and_takes_them_out(ghub, google):
     assert admin.set_owner("ann-qwen", "mahi")["owner"] == "mahi"               # somebody takes it over
     # ... until an admin lets them back in
     assert admin.set_access("ann", "developer")["disabled"] is False
-    assert "Signed in as ann" in sign_in(ghub, google, "g-1", "ann@example.com")[1].text
+    assert "Welcome, ann" in sign_in(ghub, google, "g-1", "ann@example.com")[1].text
     acts = {e["action"] for e in admin.audit(limit=300)}
     assert {"person.invite", "person.uninvite", "person.access", "person.remove", "agent.owner"} <= acts
 
@@ -480,106 +480,6 @@ def test_people_from_before_there_was_access_keep_what_they_had(database, tmp_pa
     again = create_app(database, ADMIN, "mahi", files_dir=str(tmp_path / "files")).state.store
     assert again.get_agent("mahi")["access"] == "admin"
     again.close()
-
-
-def test_the_pages_show_each_person_what_is_theirs(hub, admin, laptops):
-    lena, ravi = person(hub, admin, "lena", "lead"), person(hub, admin, "ravi")
-    ravi_token, lena_token = ravi.token, lena.token
-    qwen = Client(hub, ravi.register("ravi-qwen", "qwen-code", ["code"], workspaces=["shop"])["token"],
-                  workspace="shop")
-    lena.register("lena-claude", "claude-code", ["review"], workspaces=["shop"])
-    generic = qwen.request_approval("shop", "Drop the legacy table")
-    question = qwen.ask("shop", "Include cancelled orders?")
-    t = admin.create_task("shop", "Orders API", requires=["code"])
-    qwen.claim(task_id=t["id"])
-    d = laptops(Client(hub, ravi.add_machine("ravi-mac")["token"]), "ravi-mac", accept=1)
-    d.step()
-
-    r, lead_page = signed_in(hub, ravi_token), signed_in(hub, lena_token)
-    home = r.get("/").text
-    assert "New project" not in home and "New project" in lead_page.get("/").text
-    assert '<span class="pill" title="developer: takes part' in home and ">developer</span>" in home
-    needs = home.split('<section class="needs">')[1].split("</section>")[0]
-    assert "Include cancelled orders?" in needs and "Drop the legacy table" not in needs
-    assert 'Needs you <span class="badge">1</span>' in needs
-    assert 'Needs you <span class="badge">2</span>' in lead_page.get("/").text
-    # the Approvals tab shows everything, with who decides what he may not
-    tab = r.get("/ui/panel/approvals?room=shop").text
-    assert "Drop the legacy table" in tab and "⏳ Waits for a lead or an admin." in tab
-    assert f"/ui/approval/{generic['id']}/decide" not in tab and f"/ui/question/{question['id']}/answer" in tab
-    assert f"/ui/approval/{generic['id']}/decide" in lead_page.get("/ui/panel/approvals?room=shop").text
-    assert r.post(f"/ui/approval/{generic['id']}/decide?approve=1&room=shop&back=approvals",
-                  headers=HX).text.count("a lead or an admin decides this, not a developer") == 1
-    # his agent is his to start, on his laptop; hers is not, and she has no laptop to start one on
-    def row(page, name):
-        return page.split(f">{name}<")[1].split('class="item who"')[0]
-    side = r.get("/ui/sidebar?room=shop").text
-    assert "👤 yours" in row(side, "ravi-qwen") and "▶ Start on ravi-mac" in row(side, "ravi-qwen")
-    assert "👤 lena’s" in row(side, "lena-claude") and "Start" not in row(side, "lena-claude")
-    assert "Start" not in row(lead_page.get("/ui/sidebar?room=shop").text, "lena-claude")
-    tried = r.post("/ui/fleet/lena-claude/start?room=shop", headers=HX).text
-    assert "⚠️ lena-claude is lena&#39;s: its owner or an admin can do this" in tried
-    assert "⏹ Stop" in row(r.post("/ui/fleet/ravi-qwen/start?room=shop", headers=HX).text, "ravi-qwen")
-    lead_side = row(lead_page.get("/ui/sidebar?room=shop").text, "ravi-qwen")
-    assert "⏹ Stop" in lead_side and "▶ Start" not in lead_side          # a lead can stop it, not start it
-    # the task his agent holds is his to pause; the team's limit is a lead's
-    assert "/pause" in r.get(f"/ui/task/{t['id']}?room=shop").text
-    other = admin.create_task("shop", "Somebody else's")
-    Client(hub, admin.register("x-qwen", "qwen-code", ["code"], workspaces=["shop"])["token"]).claim(
-        task_id=other["id"])
-    assert "/pause" not in r.get(f"/ui/task/{other['id']}?room=shop").text
-    work = r.get("/ui/panel/work?room=shop").text
-    assert "Let the hub run the team" not in work and "A lead or an admin can let the hub run agents here." in work
-    lead_work = lead_page.get("/ui/panel/work?room=shop").text
-    assert "Let the hub run the team" in lead_work
-    lead_page.post("/ui/workspace/shop/staffing?room=shop&back=work", headers=HX, data={"max_agents": "2"})
-    assert "💻 <b>ravi-mac</b> (ravi’s): takes 1 of the hub’s agents, 0 now" in r.get(
-        "/ui/panel/work?room=shop").text
-    assert "⚠️ only a lead or an admin can do this" in r.post(
-        "/ui/workspace/shop/staffing?room=shop&back=work", headers=HX, data={"max_agents": "9"}).text
-    # the library: an agent that can decide for a project is a lead's to add
-    lib = r.get("/ui/modal/library").text
-    assert "🔒 It can decide for a project: a lead or an admin adds it." in lib
-    assert "🔒 It has architect, which can decide for a project" in lib and "Add backend</button>" in lib  # noqa: E501
-    assert "🔒" not in lead_page.get("/ui/modal/library").text
-    assert "⏳ What you add waits for a lead or an admin" in r.get("/ui/modal/upload-doc?room=shop").text
-    assert "⏳ What you add waits" not in lead_page.get("/ui/modal/upload-doc?room=shop").text
-
-    # Tokens and laptops: made here, shown once
-    page = r.get("/ui/modal/tokens").text
-    assert "🔑 Tokens and laptops" in page and "<b>ravi-mac</b>" in page and "takes 1 of the hub’s agents" in page
-    made = r.post("/ui/tokens", headers=HX, data={"name": "terminal"}).text
-    token = re.search(r"<pre>(ac_pat_[\w-]+)</pre>", made).group(1)
-    assert Client(hub, token).me()["name"] == "ravi" and "shown this once" in made
-    assert token not in r.get("/ui/modal/tokens").text and "<b>terminal</b>" in r.get("/ui/modal/tokens").text
-    tid = ravi.my_tokens()[0]["id"]
-    assert "<b>terminal</b>" not in r.post(f"/ui/tokens/{tid}/revoke", headers=HX).text
-    made = r.post("/ui/laptops", headers=HX, data={"name": "ravi-desk"}).text
-    laptop = re.search(r"<pre>(ac_mch_[\w-]+)</pre>", made).group(1)
-    assert Client(hub, laptop).machine_whoami()["name"] == "ravi-desk" and f"--token {laptop} daemon --accept 2" in made
-    assert "<b>ravi-desk</b>" not in r.post("/ui/laptops/ravi-desk/remove", headers=HX).text
-    assert "⚠️ the laptop" not in made and r.post("/ui/tokens", data={"name": "x"}).status_code == 403   # not ours
-
-    # People: everybody sees who is here; only an admin changes it
-    seen = r.get("/ui/modal/people").text
-    assert "👥 People" in seen and "<b>lena</b>" in seen and "Invite" not in seen and "/ui/people/" not in seen
-    a = signed_in(hub, ADMIN)
-    people_page = a.get("/ui/modal/people").text
-    assert "Sign-in with Google is not set up on this hub" in people_page
-    assert 'hx-post="/ui/people/invite"' in people_page
-    assert 'hx-post="/ui/people/ravi/access"' in people_page and 'hx-post="/ui/people/mahi/access"' not in people_page
-    said = a.post("/ui/people/invite", headers=HX, data={"email": "sam@example.com", "access": "lead"}).text
-    assert "✅ sam@example.com can sign in with Google now, as a lead." in said and "✉️ <b>sam@example.com</b>" in said
-    assert "is invited already" in a.post("/ui/people/invite", headers=HX, data={"email": "sam@example.com"}).text
-    iid = admin.invites()["invites"][0]["id"]
-    assert "sam@example.com" not in a.post(f"/ui/invites/{iid}/remove", headers=HX).text
-    assert "selected>lead</option>" in a.post("/ui/people/ravi/access", headers=HX, data={"access": "lead"}).text
-    assert ravi.me()["access"] == "lead"
-    gone = a.post("/ui/people/ravi/remove", headers=HX).text
-    assert '<tr class="gone">' in gone and "Let back in" in gone
-    assert r.get("/").status_code == 200 and 'id="sidebar"' not in r.get("/").text         # signed out by it
-    assert "only an admin can do this" in lead_page.post("/ui/people/ravi/access", headers=HX,
-                                                         data={"access": "admin"}).text
 
 
 def test_people_tokens_and_laptops_in_the_terminal(hub, admin, tmp_path, monkeypatch, capsys):

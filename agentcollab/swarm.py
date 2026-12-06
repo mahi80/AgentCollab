@@ -6,7 +6,10 @@ The calls are many and short, so they go to a cheap or an open-source model behi
 
     AGENTCOLLAB_SWARM_URL=http://localhost:11434/v1   AGENTCOLLAB_SWARM_MODEL=qwen2.5:14b   [AGENTCOLLAB_SWARM_KEY=...]
 
-Without them the rehearsal is one agent playing every part (consult.SIMULATE). What comes out is a rehearsal by
+The hub can play the rounds too: set the same three on the hub's machine, or just run Ollama there (it is found on
+its default port with no settings; Docker Compose brings one, `agentcollab swarm setup` installs one). A laptop
+asks the hub when it has no model of its own. Without any, the rehearsal is one agent playing every part
+(consult.SIMULATE). What comes out is a rehearsal by
 models, not market data: it finds objections and ranks options; its counts are not a forecast.
 """
 import concurrent.futures as cf
@@ -49,6 +52,30 @@ def config(env=None) -> dict | None:
     if not (url.startswith(("http://", "https://")) and model):
         return None
     return {"url": url, "model": model, "key": env.get("AGENTCOLLAB_SWARM_KEY") or ""}
+
+
+OLLAMA = "http://localhost:11434"
+SMALL = "qwen2.5:3b"            # what is pulled when nothing is named: answers in a second or two on a plain CPU
+
+
+def detect(env=None, transport=None) -> dict | None:
+    """This machine's swarm model: as set (config), or a local Ollama on its default port, with the model named in
+    AGENTCOLLAB_SWARM_MODEL when it has it, else the first one it has."""
+    env = os.environ if env is None else env
+    cfg = config(env)
+    if cfg or env.get("AGENTCOLLAB_SWARM_URL") == "off":
+        return cfg
+    base = (env.get("OLLAMA_HOST") or OLLAMA).rstrip("/")
+    base = base if base.startswith("http") else f"http://{base}"
+    try:
+        with httpx.Client(timeout=2, transport=transport) as c:
+            have = [m.get("name") or m.get("model") for m in c.get(base + "/api/tags").json().get("models") or []]
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return None
+    have = [m for m in have if m]
+    want = env.get("AGENTCOLLAB_SWARM_MODEL") or ""
+    model = want if want in have else (have[0] if have else "")
+    return {"url": base + "/v1", "model": model, "key": ""} if model else None
 
 
 def setup(text: str) -> tuple[str, list[dict]]:

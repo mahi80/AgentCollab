@@ -1,7 +1,58 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#F3F1F8"><title>AgentCollab</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0d1714">
+<title>{% block title %}Sign in · AgentCollab{% endblock %}</title>{% block head %}{% endblock %}
 <link rel="preload" href="/static/figtree-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="{{ asset['app.css'] }}"><script src="{{ asset['htmx.min.js'] }}"></script>
-<script src="{{ asset['sse.min.js'] }}"></script><script src="{{ asset['idiomorph-ext.min.js'] }}"></script>
-<script src="{{ asset['diagrams.js'] }}" defer></script></head><body>{% block body %}{% endblock %}</body></html>
+<style>
+@font-face { font-family: "Bricolage Grotesque"; src: url("/static/bricolage-grotesque-latin.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: "Figtree"; src: url("/static/figtree-latin.woff2") format("woff2"); font-weight: 300 900; font-display: swap; }
+:root { --night: #0d1714; --deep: #13201c; --ink: #13201c; --soft: #55635e; --edge: #d5dcd8; --paper: #fff;
+  --mint: #37c98b; --done: #1f8a5b; --work: #2456d6; --wait: #b97800; --stop: #c4352b; --rail: #2c4239; }
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body { font: 400 16px/1.5 Figtree, system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink);
+  background: var(--night); min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(360px, 0.85fr); }
+.stage { position: relative; padding: 56px 64px; color: #fff; overflow: hidden;
+  background: radial-gradient(900px 600px at 85% 0%, #1c3a30 0%, transparent 65%), var(--night);
+  display: flex; flex-direction: column; justify-content: space-between; gap: 48px; }
+.brand { display: flex; align-items: center; gap: 14px; font: 700 26px/1 "Bricolage Grotesque"; letter-spacing: -0.02em; }
+.brand svg { width: 44px; height: 44px; }
+.pitch h1 { font: 740 clamp(40px, 5.2vw, 72px)/1.02 "Bricolage Grotesque", sans-serif; letter-spacing: -0.035em; margin: 0 0 20px; max-width: 12ch; }
+.pitch h1 em { font-style: normal; color: var(--mint); }
+.pitch p { color: #b9c9c2; font-size: 19px; max-width: 34em; margin: 0; }
+.track { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 14px 26px; align-items: center; }
+.track li { display: flex; align-items: center; gap: 10px; font: 600 15px/1 "Bricolage Grotesque"; color: #dfe8e4; }
+.lamp { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.lamp.done { background: var(--mint); } .lamp.now { background: #6f97ff; box-shadow: 0 0 0 6px rgba(111,151,255,.18); }
+.lamp.wait { background: #e0a42a; box-shadow: 0 0 0 6px rgba(224,164,42,.16); } .lamp.later { box-shadow: inset 0 0 0 2px #6d817a; }
+@media (prefers-reduced-motion: no-preference) { .lamp.now, .lamp.wait { animation: beat 1.8s ease-in-out infinite; }
+  @keyframes beat { 50% { box-shadow: 0 0 0 10px rgba(111,151,255,0); } } }
+.foot { color: #7f938b; font-size: 14px; }
+.foot a { color: #b9c9c2; }
+.panel { background: #f4f6f5; display: flex; align-items: center; justify-content: center; padding: 40px 28px; }
+.card { width: 100%; max-width: 400px; }
+.card h2 { font: 700 30px/1.15 "Bricolage Grotesque", sans-serif; letter-spacing: -0.02em; margin: 0 0 8px; }
+.card .lede { color: var(--soft); margin: 0 0 28px; }
+.google { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; height: 52px; border-radius: 12px;
+  background: var(--paper); color: #1f1f1f; border: 1px solid #c9d1cd; font: 600 16px/1 Figtree, sans-serif; text-decoration: none;
+  box-shadow: 0 1px 2px rgba(19,32,28,.06); transition: border-color .15s, box-shadow .15s; }
+.google:hover { border-color: var(--ink); box-shadow: 0 4px 14px rgba(19,32,28,.10); }
+.google svg { width: 20px; height: 20px; }
+.note { font-size: 14px; color: var(--soft); margin: 14px 0 0; }
+.alert { border-radius: 12px; padding: 12px 14px; margin: 0 0 20px; font-size: 15px; }
+.alert.bad { background: #fbe3e0; color: #7d1f18; }
+.alert.wait { background: #fbefd2; color: #5d3d00; }
+.alert b { font-weight: 700; }
+details { margin-top: 26px; border-top: 1px solid var(--edge); padding-top: 18px; }
+summary { cursor: pointer; color: var(--soft); font-size: 15px; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: " +"; } details[open] summary::after { content: " −"; }
+label { display: block; font-size: 14px; color: var(--soft); margin: 14px 0 6px; }
+input { width: 100%; height: 46px; border: 1px solid #c9d1cd; border-radius: 10px; padding: 0 14px; font: 15px/1 Figtree, sans-serif; background: var(--paper); color: var(--ink); }
+.go { margin-top: 12px; width: 100%; height: 46px; border: 0; border-radius: 10px; background: var(--ink); color: #fff; font: 600 15px/1 Figtree, sans-serif; cursor: pointer; }
+.go:hover { background: #000; }
+:focus-visible { outline: 3px solid var(--work); outline-offset: 2px; }
+.only { text-align: center; }
+@media (max-width: 860px) { body { grid-template-columns: 1fr; } .stage { padding: 32px 24px; gap: 28px; }
+  .pitch h1 { font-size: 40px; } .pitch p { font-size: 17px; } .panel { padding: 32px 20px 48px; } }
+</style></head><body>{% block body %}{% endblock %}</body></html>

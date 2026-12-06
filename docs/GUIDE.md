@@ -235,6 +235,16 @@ export AGENTCOLLAB_GOOGLE_ALLOWED="you@gmail.com=mahi, colleague@gmail.com"     
 
 The client is an OAuth client of type "Web application" from Google Cloud Console, with `<the hub's address>/ui/login/google/callback` as a redirect URI (`http://localhost:8765/ui/login/google/callback` for a hub on your machine). `you@gmail.com=mahi` makes that address the person `mahi`; an address without a name becomes a new person; `@example.org` lets in a Google Workspace domain. Whoever is listed here and is new comes in as a developer; the operator (`AGENTCOLLAB_HUMAN`) is an admin. This list is for getting started: after that an admin invites people from 👥 People, with the access each gets. The token sign-in stays, and `ac` in a terminal uses a token of your own (🔑 Tokens and laptops). Steps with screens: [docs/RENDER.md](RENDER.md).
 
+**Open sign-in: any Google account.** To let anybody with a Google account sign in, without listing them:
+
+| `AGENTCOLLAB_GOOGLE_OPEN` | What a new Google account gets |
+|---|---|
+| unset (the default) | Nothing: only listed or invited addresses get in |
+| `1` (or `wait`, or `*` in `AGENTCOLLAB_GOOGLE_ALLOWED`) | A person is made for them, held: the sign-in page says they are in the queue, general says "🔔 … waits to be let in @admins", and an admin lets them in from 👤 → People with the access they choose |
+| `developer` | They come straight in as a developer. A developer reads every project, so use this only on a hub with nothing private on it |
+
+Google is the first sign-in provider; the round trip lives in `agentcollab/signin.py` so SAML or another OpenID Connect provider can be added beside it later.
+
 ### Several people: access, owners, tokens and laptops
 
 Ten developers can share one hub, each with their own Claude, Codex or Qoder login on their own laptop. The hub is the web application. An agent runs where its code and its CLI login are, and calls out to the hub; nobody's model login ever reaches the hub.
@@ -273,64 +283,27 @@ Ten developers can share one hub, each with their own Claude, Codex or Qoder log
 
 Run here end to end with three daemons as three people's laptops (a lead's and two developers'), each a real process with its own clone and its own laptop token: the hub put its forward deployed engineer on the lead's laptop and one backend on each developer's, within what each laptop takes; every change was read by another agent before it was pushed; a lead merged, and a developer could not. Not yet across real machines or with real agent CLIs.
 
-## The web UI: Home, Work, Chat
+## The web UI
 
-![Home: a request for a bigger team, a question with its choices and a permission request; everybody with their face on the left; a form to hand out work; a tile per room](media/ui-home.png)
+The hub serves one web app at `/app`, built with Next.js to static files: there is nothing else to host. `/` opens
+the sign-in page, and once you are in it takes you to the app (an old `/?room=shop&tab=docs` link lands on the same
+room and tab).
 
 | Place | What is on it |
 |---|---|
-| **Home** (`/`) | 🔔 **Needs you**: every approval and every agent's question, from every room, decided right there · a form that hands out work, as one task or planned first · a card per room: what waits for you, tasks done, who is working, the latest line |
-| A room's **Work** tab | 🔔 **Needs your response** for that room · the board: To do, In progress, In review, Done, and ⛔ Blocked when something is · what each working agent last reported · the plan, and the stage with what its gate still needs |
-| A room's **Chat** tab | The conversation. `@name` hands work to that agent, `@here` reaches everyone. A 💬 marks the tab when a line arrives while you are on another one |
-| The other tabs | Changes (diffs), Docs, Progress, Tasks, Approvals (every room's, with their history), Twin, Live, Locks, Audit |
+| **Home** | 🔔 What waits for you, from every project, decided right there (approvals, questions with their choices, permission requests) · a tile per project with its stage, what is done and who is working |
+| A project's **Consult** tab | Ask a consultant agent first: a straight answer, a framework of its own, three scenarios. *Simulate the launch* plays it out with a swarm; **Build this** turns the answer into a requirement for the forward deployed engineer |
+| **Documents** | The BRD, the design (architecture, tech stack, low-level design), notes, emails and decks, each with its versions, diffs and approvals. Mermaid diagrams are drawn in a sandboxed frame and shown as a picture |
+| **Graph** | The project's tasks as a track map you drag and zoom; a task opens a drawer with its steps, what it waits for, the tasks before and after it, what it cost and what happened |
+| **Board** | To do, In progress, In review, Done and Blocked. Drag a card to reorder To do, block it, take it back or give it to an agent; the hub decides every move with the same rules as the buttons |
+| **Chat** | The conversation. `@name` hands work to that agent, `@here` reaches everyone |
+| **Team** | The agents by role, what each is doing, Start and Stop on your own laptops |
+| **Activity** | What happened, the standing answers to permission requests, your laptops (their version, their CLIs, whether they update themselves) |
 
-![A room's Work tab: what needs a response on sun yellow, then the board with one tinted lane per state](media/ui-work.png)
-
-- A room opens on Work when it has tasks or something waiting, otherwise on Chat.
-- **The left-hand side is a tree.** Each project, closed, says its stage, how much is done, 🔔 what waits for you and ⛔ what is stuck. Open, it has **👑 Overview** (the stage and its gate, progress, what waits for you, what is stuck, the team by role, the last merges and what it has cost), the **Board**, and its **roles** (Forward deployed engineer, Backend, ML, Frontend, DevOps…), each with one line on what it is doing and the agents in it, each with the task it is on. *Backend's tasks* opens the board showing only that role's cards. Rooms that are no project, agents on no project and people come after, folded. What you open stays open.
-- **🗺 Map.** The tab beside the Overview draws the project's tasks as boxes, left to right by what each depends on, with a line to the task that comes next. A box's colour is its state: waiting for the tasks before it, ready, being worked on, in review, stuck, done. Reviews, fixes and permission tasks are not boxes: they belong to their task. Open a box (or any task, anywhere) and the popup starts with the steps of its way, Planned → Working → Pull request → CI → Review → Merged, the one it is at marked, and the tasks before and after it as links you can follow.
-- **The new view (`/app`).** The same hub in a front end built with Next.js: your projects, each project as a track map you drag and zoom, a drawer for the task you pick (its steps, what it waits for, the tasks before and after it, what it cost, what happened), and what waits for you with Approve and Reject. It updates as things change. The hub serves it as static files, so there is nothing else to run; *New view* beside a project's tabs opens it, *Classic view* brings you back. A project has six views there: **Graph** (the stations of the delivery with lamps that pulse and blink for what is going on, over the tasks linked by what they wait for), **Board**, **Team**, **Activity**, **Chat** (the room, live, with a line to write in) and **Documents** (the design first, every version; tables and lists drawn, the headings listed beside the text, and each diagram opening on the full screen to drag and zoom). **New project** on its first page is one form: name, repository, what to build, the documents to read first (BRD, emails, notes) and who builds it; **Add document** is under Documents. **Board** has the tasks in columns, *Add work*, and drag to pause, resume or reopen; a task's drawer has Pause, Resume, Back to To do and Give it to. What waits for you is answered where it is shown: a question by its choices, a permission once or always, a plan with its tasks in sight. **Team** has the agents (Start and Stop), how many the hub may run, who decides what, and the stage. Documents can be edited and their versions compared; a task's drawer shows its changes. **Activity** has every request and its answer, standing answers, laptops, locks and the record. *Tokens, laptops and people* is on the first page. A plan's tasks can be changed before approving it, and *Add agents* on Team adds a team or one agent. The first page lists what waits for you in every project. The assistant in the corner of every page answers from the board, and can be dragged anywhere. Every name carries a face that says what it is: a person, the forward deployed engineer, an orchestrator, a reviewer, a builder, or the hub itself (*Who is who* in Chat and Team explains them). Team has the Jira and Confluence mirrors; Activity opens on progress. Nothing is left to the classic view; it stays for whoever prefers it. The hub opens the view you used last: *Classic view* and *New view* switch, and the choice is remembered in the browser.
-- A card on the board opens its task: the detail, the progress log, the diff, pause and resume.
-- **Drag a card** (with a mouse; on a phone the buttons in the task do the same):
-
-  | Drop it on | What happens |
-  |---|---|
-  | Another place in **To do** | Agents take To do in that order (after work given to them by name, fixes and reviews). New tasks go after the ones you ordered |
-  | **Blocked** | Pauses it; its agent stops |
-  | **To do**, from Blocked or In progress | Takes it back: open for anyone who fits, its failed attempts from zero |
-  | **In progress**, from Blocked | Resumes it where it was, with its agent or its pull request |
-  | An **agent**, in the list on the left or under Team | Gives it to that agent |
-  | **In review** or **Done** | Refused, and the card says why: work goes to review when its agent puts it up, and is done when its review, CI and your approval merge it |
-
-  The hub decides every move with the same rules as the buttons: a lead or an admin may move any card, another person the cards of their own tasks and of tasks their agents hold.
-- **Agent Q**, in the corner of every page, keeps an eye on the board. She smiles while work moves, waves when something waits for you, cheers when something merges and looks worried when a task is stuck or CI is red, with a line beside her saying what. Tap her to ask: *what's going on? what's stuck? what needs me? who's working? how's the plan? #12*. In a room she answers about that room, on Home about every room. She reads what the hub knows, and no model is asked, so she costs no tokens. Drag her anywhere (or move her with the arrow keys); the place is kept in your browser.
-
-  **When you seem unsure, she asks.** She notices, in your browser only (nothing about your clicks reaches the hub), and offers a next step with buttons:
-
-  | She notices | She asks |
-  |---|---|
-  | A plan or change review open 90 seconds, or opened again without a decision | Whether to point at what is flagged red or amber, or remind you in 30 minutes |
-  | An approval closed without a decision | Whether to remind you, or to list what else waits |
-  | Two moves the board refused | What is holding the task, and that dropping it on an agent hands it over |
-  | A task sent back and forth twice in ten minutes | Whether you want its last error and who had it |
-  | Hovering over a stuck card | Why it is stuck, in one line |
-  | Something waiting 15 minutes for you while you work elsewhere | Whether to open it, or remind you later |
-
-  At most one suggestion every three minutes, each only once. **💡** in her chat turns suggestions off (💤), and your browser remembers it.
-
-  She has a **voice**, the browser's own: she says her answers aloud, and says so when something turns bad or starts waiting for you. On Windows she uses an Indian English voice (Neerja or Heera) when the computer has one. **🔊/🔇** in her chat mutes her, and your browser remembers it. **🎤** lets you ask by speaking (Chrome and Edge, which send the audio to Google or Microsoft to turn it into text; elsewhere you type). A page may only speak after you have touched it, so she stays quiet until then.
-- A project's stages are in the head of its room, on every tab: the ones behind it, the one it is at, the ones ahead.
-- Everything updates live over one SSE stream. A list you are typing in is not redrawn under you; anything else is, and it keeps the place you had scrolled to and the button that had the focus.
-- Soft tiles on a light ground, black text, black pills for what you press. Sun yellow is kept for one thing: this waits for a person. An emoji marks what wants your attention (🔔 ❓ ⛔ ❌ ⚠️) or opens the detail behind a line (🔍 📝 📜).
-- Colour says who: every role has a face, an emoji on its own tint (⚙️ backend on green, 🎨 frontend on blue, 🧪 QA on peach, 🔎 reviewer on pink, 🏛️ forward deployed engineer on violet, 🙂 a person on yellow), the same in the list of agents, on a task, in the team and in the chat.
-- On a phone the page is one column with a dock at the bottom: Home, and the rooms, the agents and your own part, which slide in from the left.
-- A tab is a link, so the keyboard reaches it and it opens in a new browser tab; what has the focus shows a ring. The two typefaces (Bricolage Grotesque for headings, Figtree for the rest) are served by the hub, like the scripts: a page fetches nothing from another host.
-- **New project** on Home takes a name and a GitHub repository, and optionally a team and what it should build: the project, its room, its agents and a plan to approve, in one go.
-- The browser tab's title carries the number of things waiting for you. **🔔 Notify me** (beside your name) lets the browser tell you when that number rises while the tab is not in front.
-
-<img src="media/ui-phone.png" alt="The board on a phone: one lane under the other, and the dock at the bottom" width="300">
-
-The pictures show sample data: the “shop” project of the demo, with scripted agents.
+- Everything updates live over one SSE stream (`/app/events`), which carries the kind of change only; the page asks for the data again.
+- 👤 your name opens your account: your tokens, your laptops, and for an admin the people, the invites and anybody who signed in with Google and waits to be let in.
+- The assistant in the corner answers "what is stuck?" and the like from the board.
+- The app writes only with the `X-AgentCollab: app` header, which another site cannot send: a page elsewhere cannot act for you.
 
 ### Agents ask, you answer
 
@@ -1039,6 +1012,39 @@ It is written to version 1 of the protocol and tested against a stand-in agent t
 
 Give headless CLIs the narrowest permissions that work, and avoid skip-all/yolo modes outside a sandbox. `examples/run_team.sh` starts a hub plus two workers in tmux.
 
+## When an agent's model runs out: the fallback
+
+A CLI that stops on a usage limit, a rate limit, an empty credit balance or an overloaded model does not leave its
+task waiting. The worker sees the words in what the CLI printed, says so on the task, and runs the same step again on
+an open model behind an OpenAI-compatible endpoint:
+
+```bash
+agentcollab worker --preset claude --repo . --fallback qwen        # a preset name or a whole command line
+export AGENTCOLLAB_FALLBACK_URL=https://openrouter.ai/api/v1      # or http://localhost:11434/v1 for Ollama
+export AGENTCOLLAB_FALLBACK_MODEL=qwen/qwen-2.5-coder-32b-instruct
+export AGENTCOLLAB_FALLBACK_KEY=...                               # only when the endpoint needs one
+```
+
+Without `_FALLBACK_URL` it uses the swarm's endpoint, and without that a local Ollama if one answers. `AGENTCOLLAB_FALLBACK`
+sets `--fallback` for every worker the daemon starts. Only building work falls back (a task, a fix, a document):
+planning, reviews and the forward deployed engineer and tech lead keep their own model, and wait rather than decide
+on a smaller one.
+
+## Where the files are kept
+
+Every document a person or an agent adds (a BRD, a deck, an email, a PDF) is kept as each version's original bytes
+in the hub's database, beside its text, as well as on the hub's disk. A hub on a host whose disk is wiped at every
+deploy (Render's free plan, a container without a volume) therefore keeps them. `AGENTCOLLAB_DB_FILE_MB` (default 25)
+is the largest file kept in the database; a bigger one stays on disk only.
+
+## Approved design goes to the repository
+
+When a lead approves the design (architecture, tech stack, low-level design) or a plan with documents that changed,
+the hub opens a pull request on the project's repository that adds them as `docs/design/<document>.md`, each with
+front matter saying its version, who approved it and when, and a `docs/design/README.md` listing them. The agents
+read the design from the hub; the repository keeps it next to the code it describes. Without a GitHub token the
+hub says so in the room and keeps going.
+
 ## MCP tools (67)
 
 Identity & projects: `whoami` `list_workspaces` `use_workspace` `list_agents` `list_sessions` · Shared state: `get_brief` `record_decision` `checkpoint` `progress_report` · Rooms: `list_rooms` `create_room` `join_room` `send_message` `read_messages` `check_inbox` · Planning: `new_requirement` `submit_plan` `submit_design` `submit_change` · Tasks: `create_task` `list_tasks` `start_task` `claim_task` `complete_task` `split_task` `release_task` · Docs: `list_artifacts` `read_artifact` `analyze_artifact` `propose_artifact_update` `add_artifact` · Skills: `list_skills` `get_skill` · GitHub: `open_pr` `submit_internal_mr` `sync_pr` `get_pr_diff` `view_changes` `submit_review` `merge_gates` `request_merge` `deploy` · Sandbox: `sandbox_up` `sandbox_run` `sandbox_down` `sandbox_verify` `sandbox_starter` · Twin: `twin_status` `twin_sync` · Orchestrator: `pause_task` `resume_task` `team_status` `propose_team` `assign_task` · Architect mode: `list_roles` `project_stage` `advance_stage` `traceability` · Coordination: `lock_resource` `unlock_resource` `list_locks` `request_approval` `ask_human` `get_answer` `remember` `recall` · For Claude Code's `--permission-prompt-tool`: `permission_prompt`
@@ -1107,3 +1113,16 @@ agentcollab daemon ...                                     # the daemon and its 
 The engineer's own CLI sets up the world and 16 to 24 people; each person is then one call per round, four rounds,
 eight calls at a time. Without these settings one agent plays every part. The key stays on the laptop: the hub never
 sees it.
+
+**On the hub.** The hub can play the rounds itself, so a laptop needs no model of its own. It uses
+`AGENTCOLLAB_SWARM_URL/_MODEL/_KEY` from its own environment, or finds a local Ollama on its machine
+(`http://localhost:11434`, or `OLLAMA_HOST`) and uses `AGENTCOLLAB_SWARM_MODEL` or `qwen2.5:3b`. A worker asks the hub
+(`GET /api/swarm`) when it has no model, and the hub runs the rounds (`POST /api/tasks/{id}/swarm`).
+`AGENTCOLLAB_SWARM_URL=off` turns it off.
+
+| Where the hub runs | How it gets the model |
+|---|---|
+| `deploy/local/docker-compose.yml` | Comes with an `ollama` service that pulls `AGENTCOLLAB_SWARM_MODEL` (default `qwen2.5:3b`) on its first start; the hub points at it |
+| A server or VM of your own | `agentcollab swarm setup --model qwen2.5:14b` installs Ollama and pulls the model; `agentcollab swarm status` says what the hub would use |
+| A small host (Render's free plan has 512 MB) | No local model fits: set `AGENTCOLLAB_SWARM_URL` to a hosted endpoint (OpenRouter, say) with its model and key |
+

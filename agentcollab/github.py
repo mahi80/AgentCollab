@@ -89,6 +89,27 @@ class GitHub:
                 return existing[0]
             raise
 
+    def write_files(self, repo: str, base: str, branch: str, files: dict[str, str], message: str) -> None:
+        """Put text files on a branch made from `base` (made again from it when it is there already), one commit
+        per file through the contents API: for a handful of documents, not for code."""
+        import base64
+        sha = self._req("GET", f"/repos/{repo}/git/ref/heads/{base}").json()["object"]["sha"]
+        try:
+            self._req("POST", f"/repos/{repo}/git/refs", json={"ref": f"refs/heads/{branch}", "sha": sha})
+        except GitHubError as e:
+            if "422" not in str(e):
+                raise
+            self._req("PATCH", f"/repos/{repo}/git/refs/heads/{branch}", json={"sha": sha, "force": True})
+        for path, text in files.items():
+            body = {"message": message, "branch": branch,
+                    "content": base64.b64encode(text.encode("utf-8")).decode()}
+            try:
+                body["sha"] = self._req("GET", f"/repos/{repo}/contents/{path}", params={"ref": branch}).json()["sha"]
+            except GitHubError as e:
+                if "404" not in str(e):
+                    raise
+            self._req("PUT", f"/repos/{repo}/contents/{path}", json=body)
+
     def get_pr(self, repo: str, number: int) -> dict:
         return self._req("GET", f"/repos/{repo}/pulls/{number}").json()
 

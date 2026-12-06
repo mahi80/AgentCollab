@@ -2,8 +2,6 @@
 
 from agentcollab import flowmap
 
-from .test_ui_home import signed_in
-
 HX = {"HX-Request": "true"}
 
 
@@ -45,18 +43,3 @@ def test_the_steps_say_where_a_task_is():
     assert [s["name"] for s in flowmap.steps(_t(1, "open"))] == ["Planned", "Working", "Done"]
 
 
-def test_the_map_tab_and_a_nodes_popup(admin, agent, hub):
-    admin.create_workspace("shop", "mahi80/shop")
-    be = agent("shop-backend", "claude-code", ["code"], workspaces=["shop"])
-    first = admin.create_task("shop", "Models", requires=["code"])
-    second = admin.create_task("shop", "CSV export", requires=["code"], depends_on=[first["id"]])
-    be.claim(task_id=first["id"])
-    c = signed_in(hub)
-    page = c.get("/ui/panel/map?room=shop", headers=HX).text
-    assert f'id="node-{first["id"]}"' in page and f'id="node-{second["id"]}"' in page and "<path" in page
-    assert "fnode working" in page and "fnode waiting" in page and ">Map<" in page
-    popup = c.get(f"/ui/task/{second['id']}?room=shop&back=map", headers=HX).text
-    assert 'class="steps"' in popup and 'aria-current="step">Planned' in popup
-    assert f"#{first['id']} Models" in popup and ">After<" in popup
-    assert ">Then<" in c.get(f"/ui/task/{first['id']}?room=shop&back=map", headers=HX).text
-    assert "No tasks yet" in c.get("/ui/panel/map?room=general", headers=HX).text

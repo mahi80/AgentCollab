@@ -172,26 +172,18 @@ def test_an_approved_pull_request_that_stays_open_is_stuck_and_says_why(admin, a
     author, reviewer, t, branch = _pr(admin, agent)
     _review(admin, reviewer)                                 # CI never reports on this commit
     admin.run_recovery()
-    page = signed_in(hub).get("/ui/panel/overview?room=app", headers=HX).text
-    assert "Nothing is stuck." in page and not _said(admin, "is approved and still open")    # not for a while
-    card = signed_in(hub).get(f"/ui/task/{t['id']}?room=app", headers=HX).text
-    assert "Approved, not merged yet: CI is pending" in card
+    assert not _said(admin, "is approved and still open")                                   # not for a while
     hub_app.state.stall_after = 0
     admin.run_recovery()
     admin.run_recovery()
     said = _said(admin, "PR #1 is approved and still open")
     assert len(said) == 1 and said[0].endswith("@claude-code: CI is pending")
     c = signed_in(hub)
-    page = c.get("/ui/panel/overview?room=app", headers=HX).text
-    assert "approved, not merged" in page and "PR #1: CI is pending" in page and "Nothing is stuck." not in page
-    q = c.get("/ui/q?room=app").json()
-    assert q["mood"] == "worried" and q["stuck"] == 1 and q["blocked"] == {str(t["id"]): "CI is pending"}
     assert "is approved and its pull request is still open: CI is pending" in c.get(
         "/ui/q/ask?room=app&text=what%27s+stuck").json()["reply"]
     fake_github.ci[branch] = "success"
     admin.run_recovery()
     assert admin.task(t["id"])["status"] == "merged"
-    assert "Nothing is stuck." in c.get("/ui/panel/overview?room=app", headers=HX).text
 
 
 def test_a_fix_under_way_is_somebody_on_it(admin, agent, fake_github, hub_app):

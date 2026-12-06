@@ -191,7 +191,7 @@ export type Activity = {
   room: string;
   asked: { id: number; kind: string; word: string; what: string; says?: string; who: string; status: string; at: number; by: string; reason: string; waits_for: string }[];
   rules: { id: number; behavior: string; tool: string; pattern: string; agent: string; room: string; by: string; at: number; can: boolean; says?: string }[];
-  laptops: { name: string; owner: string; online: boolean; seen: number | null; accept: number; accept_in: string[]; repos: Record<string, string>;
+  laptops: { name: string; owner: string; online: boolean; version?: string; clis?: string[]; says?: string; seen: number | null; accept: number; accept_in: string[]; repos: Record<string, string>;
     workers: { agent: string; project: string; state: string; restarts: number; error: string }[] }[];
   sessions: { agent: string; project: string; client: string; host: string; seen: number; cwd: string }[];
   locks: { resource: string; holder: string; can: boolean }[];
@@ -206,7 +206,7 @@ export type Account = {
   me: { name: string; access: string; admin: boolean }; url: string; access: string[];
   tokens: { id: number; name: string; made: number; used: number | null }[];
   laptops: { name: string; online: boolean; seen: number | null }[];
-  people: { name: string; access: string; emails: string[]; agents: number; laptops: string[]; operator: boolean; gone: boolean }[];
+  people: { name: string; access: string; emails: string[]; agents: number; laptops: string[]; operator: boolean; gone: boolean; waiting?: boolean }[];
   invites: null | { google: boolean; list: { id: number; email: string; access: string; by: string; at: number; as: string; open: boolean }[] };
 };
 export const account = () => ask<Account>("/app/data/account");

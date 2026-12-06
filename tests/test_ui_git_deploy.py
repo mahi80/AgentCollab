@@ -24,68 +24,6 @@ def ui_client(hub):
 
 
 # ---------- HTMX UI ----------
-def test_htmx_ui_pages_and_actions(hub, admin):
-    assert "Sign in" in httpx.get(hub).text
-    assert httpx.post(f"{hub}/ui/login", data={"token": "nope"}).status_code == 401
-    c = ui_client(hub)
-    page = c.get("/?room=general").text
-    assert 'hx-ext="sse,morph"' in page and "/static/htmx.min.js" in page and 'sse-swap="msg-general"' in page
-    assert c.get("/static/htmx.min.js").status_code == 200
-    # the panel swaps itself outerHTML; children must not inherit that, or modal buttons replace #modal-body
-    assert 'id="panel" hx-disinherit="*"' in page and 'id="sidebar" hx-disinherit="*"' in page
-    # CSRF: writes need htmx's header
-    assert c.post("/ui/room/general/say", data={"text": "hi"}).status_code == 403
-    hx = {"HX-Request": "true"}
-    assert c.post("/ui/room/general/say", data={"text": "hello @here"}, headers=hx).status_code == 204
-    assert admin.messages("general")[-1]["text"] == "hello @here"
-    r = c.post("/ui/tasks?room=general", data={"title": "UI task", "requires": "role:backend"}, headers=hx)
-    assert "UI task" in r.text and 'id="panel"' in r.text and "role:backend" in r.text
-    for tab in ("tasks", "approvals", "changes", "docs", "progress", "twin", "live", "locks", "audit"):
-        assert c.get(f"/ui/panel/{tab}?room=general").status_code == 200, tab
-    a = admin.request_approval("general", "deploy?")
-    r = c.post(f"/ui/approval/{a['id']}/decide?approve=1&room=general", headers=hx)
-    assert r.status_code == 200 and admin.approval(a["id"])["status"] == "approved"
-    t = admin.create_task("general", "x")
-    admin.claim(task_id=t["id"])
-    admin.heartbeat(t["id"], diff="diff --git a/a.py b/a.py\n@@ -1 +1 @@\n-old\n+<b>new</b>\n")
-    modal = c.get(f"/ui/diff/task/{t['id']}").text
-    assert 'class="add"' in modal and "&lt;b&gt;new&lt;/b&gt;" in modal  # escaped
-    assert "🧪" not in modal
-    admin.sandbox_report(t["id"], "failed", "pytest -q", ["db (running)"], "1 failed: <test_export>")
-    modal = c.get(f"/ui/diff/task/{t['id']}").text         # the reviewer sees the sandbox run above the diff
-    assert "🧪 Sandbox: sandbox run failed" in modal and "pytest -q · db (running)" in modal
-    assert "1 failed: &lt;test_export&gt;" in modal and "<details class=\"card\" open>" in modal
-    assert "sandbox runs" in c.get("/ui/panel/progress?room=general").text
-    r = c.post("/ui/agents", data={"name": "fe", "runtime": "codex-cli", "roles": "frontend"}, headers=hx)
-    assert "registered" in r.text and "ac_" in r.text
-    r = c.post("/ui/docs?room=general", headers=hx, data={"name": "Notes", "kind": "notes"},
-               files={"file": ("notes.md", b"# kickoff\n- R1 login")})
-    assert "Added" in r.text and admin.artifacts()[0]["name"] == "Notes"
-
-
-def test_ui_sse_streams_messages(hub, admin):
-    c = ui_client(hub)
-    got = []
-    with c.stream("GET", "/ui/events", timeout=10) as r:
-        admin.say("general", "live @here")
-        for line in r.iter_lines():
-            got.append(line)
-            if line.startswith("data:") and "live" in line:
-                break
-    assert "event: msg-general" in got
-
-
-def test_ui_sse_refreshes_only_the_tabs_an_event_affects(hub, admin):
-    c = ui_client(hub)
-    got = []
-    with c.stream("GET", "/ui/events", timeout=10) as r:
-        admin.lock("src/a.py")
-        for line in r.iter_lines():
-            got.append(line)
-            if line == "event: refresh-locks":
-                break
-    assert "event: refresh-audit" in got            # the audit entry for the lock came first
-    assert "event: refresh-tasks" not in got and "event: refresh-panel" not in got
 
 
 def test_diff_html_escapes():

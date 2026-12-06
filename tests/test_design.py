@@ -477,66 +477,18 @@ def test_the_frame_that_draws_diagrams_can_reach_nothing(hub):
     scripts = re.findall(r'<script src="([^"]+)"', frame.text)
     assert [s.split("?")[0] for s in scripts] == ["/static/mermaid.tiny.js", "/static/diagram-frame.js"]
     assert all(httpx.get(hub + s).status_code == 200 for s in scripts)
-    page, inside = ((STATIC / n).read_text(encoding="utf-8") for n in ("diagrams.js", "diagram-frame.js"))
+    inside = (STATIC / "diagram-frame.js").read_text(encoding="utf-8")
+    web = Path(__file__).parent.parent / "web"
+    page = (web / "lib/diagram.ts").read_text(encoding="utf-8")
+    shown = (web / "components/Diagram.tsx").read_text(encoding="utf-8")
     assert 'setAttribute("sandbox", "allow-scripts")' in page and "allow-same-origin" not in page + inside
-    assert "e.source !== frame.contentWindow" in page and "e.source !== parent" in inside
-    assert '"data:image/svg+xml;charset=utf-8," + encodeURIComponent' in page and "innerHTML" not in page
+    assert "e.source !== f.contentWindow" in page and "e.source !== parent" in inside
+    assert "data:image/svg+xml;charset=utf-8," in shown and "innerHTML" not in page + shown
     assert 'securityLevel: "strict"' in inside and "htmlLabels: false" in inside
     said = (STATIC / "THIRD_PARTY.md").read_text(encoding="utf-8")
     digest = base64.b64encode(hashlib.sha384((STATIC / "mermaid.tiny.js").read_bytes()).digest()).decode()
     assert f"`mermaid.tiny.js`: `sha384-{digest}`" in said and "@mermaid-js/tiny 12.4.1" in said
     assert "Copyright (c) 2014 - 2022 Knut Sveidqvist" in (STATIC / "mermaid.LICENSE.txt").read_text(encoding="utf-8")
-
-
-def test_the_design_is_read_changed_and_asked_for_in_the_browser(admin, hub):
-    arch = _shop(admin, hub)
-    with httpx.Client(base_url=hub) as web:
-        web.post("/ui/login", data={"token": ADMIN})
-        docs = web.get("/ui/panel/docs?room=shop").text
-        assert "This project has no architecture, no tech stack, no low-level design written down." in docs
-        assert "📐 Ask for the design</button>" in docs
-        assert "Ask the forward deployed engineer for the design of shop" in web.get("/ui/modal/ask-design?room=shop").text  # noqa: E501
-        assert web.post("/ui/design?room=shop", data={"inputs": "x"}).status_code == 403    # not from a page of ours
-        asked = web.post("/ui/design?room=shop", data={"inputs": "Where do orders wait?"}, headers=HX).text
-        t = next(x for x in admin.tasks() if x["kind"] == "design")
-        assert f"📐 Design task #{t['id']} is waiting for the forward deployed engineer." in asked and "Ask for the design" not in asked  # noqa: E501
-        arch.claim(task_id=t["id"])
-        arch.submit_design(t["id"], {"architecture": ARCH, "stack": STACK, "detail": LLD}, "One service.")
-        ask = _pending(admin, "design")
-        assert "📐 Read the design</button>" in web.get("/ui/panel/approvals?room=shop").text
-        review = web.get(f"/ui/modal/design-review/{ask['id']}?room=shop").text
-        assert "The design of shop" in review and "asked for by mahi: Where do orders wait?" in review
-        for name in ("Architecture", "Tech stack", "Low-level design"):
-            assert f"<summary><b>{name}</b>" in review
-        assert review.count('<figure class="diagram">') == 2 and "<th>Why this one</th>" in review
-        assert review.count("<h1>") == 0                        # each document's title is its line above
-        assert 'Approve<span class="more"> the design</span>' in review
-
-        docs = _docs(admin)
-        stack = docs["Tech stack"]["id"]
-        form = web.get(f"/ui/doc/{stack}/edit?version=1&room=shop&back={ask['id']}").text
-        assert "Editing v1 (proposed), written by arch" in form and "| API | FastAPI |" in form
-        assert "Save as v2" in form
-        mine = STACK.replace("PostgreSQL", "MySQL")
-        saved = web.post(f"/ui/doc/{stack}/edit?room=shop&back={ask['id']}", headers=HX,
-                         data={"text": mine.replace("\n", "\r\n"), "summary": "we run MySQL"}).text
-        assert "v2 <span class=\"pill done\">current</span> · mahi" in saved and "we run MySQL" in saved
-        assert f'hx-get="/ui/modal/design-review/{ask["id"]}?room=shop"' in saved   # and back to what is approved
-        assert admin.artifact_text(stack)["text"] == mine                           # as typed, with its own line ends
-        review = web.get(f"/ui/modal/design-review/{ask['id']}?room=shop").text
-        assert "This is v2, which mahi wrote after the forward deployed engineer proposed v1. It stays when you approve" in review  # noqa: E501
-        assert "<td>MySQL</td>" in review and "<td>PostgreSQL</td>" not in review
-        assert "An empty document was not saved." in web.post(f"/ui/doc/{stack}/edit?room=shop", headers=HX,
-                                                              data={"text": "  "}).text
-        web.post(f"/ui/approval/{ask['id']}/decide?approve=1&room=shop&back=work", headers=HX)
-        reader = web.get(f"/ui/doc/{docs['Architecture']['id']}?room=shop").text
-        assert "📐 Design · spec · v1 <span class=\"pill done\">current</span>" in reader
-        assert '<figure class="diagram"><pre class="diagram-src"' in reader and "✏️ Edit</button>" in reader
-        docs_tab = web.get("/ui/panel/docs?room=shop").text
-        assert docs_tab.index("📐 Architecture") < docs_tab.index("📐 Tech stack") < docs_tab.index("📐 Low-level")
-        assert "📐 Go over the design</button>" in docs_tab and "written down" not in docs_tab
-    assert {n: d["current_version"] for n, d in _docs(admin).items()} == {
-        "Architecture": 1, "Tech stack": 2, "Low-level design": 1}
 
 
 def test_a_change_to_the_design_asks_what_it_means_for_the_work(admin, hub):
@@ -550,11 +502,10 @@ def test_a_change_to_the_design_asks_what_it_means_for_the_work(admin, hub):
     admin.decide(_pending(admin)["id"], True)
     with httpx.Client(base_url=hub) as web:
         web.post("/ui/login", data={"token": ADMIN})
-        web.post(f"/ui/doc/{stack}/edit?room=shop", headers=HX, data={"text": STACK.replace("PostgreSQL", "MySQL")})
-        review = web.get(f"/ui/modal/plan-review/{admin.approvals()[0]['id']}?room=shop").text
+        assert web.post(f"/app/data/doc/{stack}/edit", headers={"X-AgentCollab": "app"},
+                        json={"text": STACK.replace("PostgreSQL", "MySQL")}).status_code == 200
     change = [x for x in admin.tasks() if x["kind"] == "change"]
     assert len(change) == 1 and change[0]["title"] == "Change request: Tech stack v3"
-    assert "The design this plan builds" in review          # the plan that was approved still shows what it built
 
 
 def test_a_changed_design_holds_the_work_under_way_until_it_is_decided(admin, agent, hub):
@@ -642,3 +593,27 @@ def test_the_tech_lead_reviews_the_pull_requests(hub, admin, agent):
     assert review["assignee"] == "shop-techlead"
     c = httpx.Client(base_url=hub, headers={"X-Agent-Token": admin.token})
     assert c.get("/api/agents").status_code == 200
+
+
+def test_an_approved_design_goes_to_the_repository_as_a_pull_request(admin, hub, fake_github):
+    """docs/design/*.md with front matter, on a branch of its own, as a pull request a person merges."""
+    arch = _shop(admin, hub)
+    _planned(admin, arch, architecture=ARCH, stack=STACK, detail=LLD)
+    admin.decide(_pending(admin)["id"], True)
+    files = fake_github.files
+    assert sorted(files) == ["docs/design/README.md", "docs/design/architecture.md", "docs/design/detail.md",
+                             "docs/design/stack.md"]
+    text, branch, _ = files["docs/design/stack.md"]
+    assert text.startswith("---\ntitle: Tech stack\nproject: shop\ndocument: stack\nversion: 1\nstatus: approved\n")
+    assert "approved_by: mahi" in text and "| API | FastAPI |" in text and branch.startswith("agentcollab/design-")
+    pr = fake_github.prs[max(fake_github.prs)]
+    assert pr["head"]["ref"] == branch and pr["base"] == "main" and pr["title"].startswith("Design of shop: ")
+    said = [m["text"] for m in admin.messages("shop") if "The design is in a pull request" in m["text"]]
+    assert said and pr["html_url"] in said[0]
+    fake_github.down["/git/ref/heads/"] = 500                  # GitHub is down: said, and nothing else breaks
+    t = admin.ask_design("shop")
+    arch.claim(task_id=t["id"])
+    arch.submit_design(t["id"], {"stack": STACK + "\n| Cache | Redis | hot catalogue | none |"}, "A cache.")
+    admin.decide(_pending(admin, "design")["id"], True)
+    assert any("could not be written to mahi80/shop" in m["text"] for m in admin.messages("shop"))
+    assert admin.task(t["id"])["status"] == "done"
