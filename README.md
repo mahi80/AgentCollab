@@ -7,9 +7,9 @@
 
 **Run Claude Code, Codex, Qwen and Gemini as one team, on your own server.** Each project gets a board and a chat room. A forward deployed engineer agent plans the work and starts the agents it needs. A second agent, ideally from another vendor, reviews every change before it is pushed. You approve the merge.
 
-[![The demo: a project from its BRD to its reviews, 1 min 48 s](docs/media/demo-poster.jpg)](docs/media/demo.mp4)
+https://github.com/user-attachments/assets/9bff055d-f80b-48d8-895e-35552f5eb697
 
-▶ **[Watch the demo](docs/media/demo.mp4)** (1 min 48 s, with narration): the real AgentCollab hub and web app on v0.38, from a BRD to the design, the plan, the build and the reviews. It uses sample people and laptops, scripted agent activity, and a stand-in Jira and Confluence. GitHub workflows, live agents and sandboxes are not shown. · 🧭 **[The complete flow](docs/GUIDE.md#architecture-the-complete-flow)** · 📐 **[Architecture & deployment](docs/ARCHITECTURE.md)** · 🧪 **[A first real run with two agents](docs/PILOT.md)**
+▶ The demo (1 min 48 s, with narration; [the file](docs/media/demo.mp4)): the real AgentCollab hub and web app on v0.38, from a BRD to the design, the plan, the build and the reviews. It uses sample people and laptops, scripted agent activity, and a stand-in Jira and Confluence. GitHub workflows, live agents and sandboxes are not shown. · 🧭 **[The complete flow](docs/GUIDE.md#architecture-the-complete-flow)** · 📐 **[Architecture & deployment](docs/ARCHITECTURE.md)** · 🧪 **[A first real run with two agents](docs/PILOT.md)**
 
 ⭐ If AgentCollab is useful to you, a star helps other people find it.
 
