@@ -28,7 +28,8 @@ SPARE_ROLE = "backend"  # who takes a plan's task that names no role
 QUEUE = 3               # this many tasks waiting for busy agents of one kind is worth telling the FDE
 QUIET = 45 * 60          # a task held this long with no change to its files and no finished run is put to the FDE
 FAILS = 3               # this many runs of a task in a row that failed are put to the forward deployed engineer
-PREFERRED = ("claude", "codex", "qwen", "gemini", "opencode", "copilot", "qoder")   # when a machine lacks the CLI
+# when a machine lacks the CLI
+PREFERRED = ("claude", "codex", "qwen", "gemini", "opencode", "copilot", "qoder", "hermes")
 
 
 def check_team(team: object, strict: bool = True) -> tuple[list[dict], list[str]]:

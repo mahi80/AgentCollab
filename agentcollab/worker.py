@@ -43,6 +43,9 @@ PRESETS: dict[str, list[str]] = {
     "copilot": ["copilot", "-p", "{prompt}", "-s", "--no-ask-user"],
     # Qoder's CLI takes Claude Code's flags; the settings of the repository are left out for the same reason
     "qoder": ["qodercli", "-p", "{prompt}", "--setting-sources", "user"],
+    # Nous Research's Hermes Agent: answers and exits (-Q: only the answer), its session kept out of the person's
+    # own list (--source tool). The worker runs it over ACP instead (`hermes acp`) unless a command is given.
+    "hermes": ["hermes", "chat", "-q", "{prompt}", "--oneshot", "-Q", "--source", "tool"],
     "echo": [sys.executable, "-c", "import sys; print('echo: ' + sys.argv[1][-200:])", "{prompt}"],  # for testing
     # no model: writes the pilot's two files for a code task and approves a review (see pilot.stand_in)
     "demo": [sys.executable, "-m", "agentcollab.pilot", "{prompt}"],

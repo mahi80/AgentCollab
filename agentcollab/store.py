@@ -35,6 +35,7 @@ RUNTIMES: dict[str, tuple[str, str]] = {
     "copilot-cli": ("github", "terminal"),
     "cursor": ("cursor", "ide"),
     "opencode": ("opencode", "terminal"),
+    "hermes": ("nous", "terminal"),                    # github.com/NousResearch/hermes-agent
     "claude-reasoning": ("self-hosted", "terminal"),   # github.com/mahi80/claudeReasoning on open models
     "web": ("human", "web"),
     "custom": ("custom", "terminal"),

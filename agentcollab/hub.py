@@ -1849,7 +1849,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             if store.cli_signed_out(f["machine"], f["preset"]):
                 login = {"claude": "claude, then /login", "qoder": "qodercli, then /login",
                          "codex": "codex login", "gemini": "gemini, then /auth",
-                         "qwen": "qwen, then /auth"}.get(f["preset"], f["preset"])
+                         "qwen": "qwen, then /auth", "hermes": "hermes model (or hermes auth)"}.get(
+                             f["preset"], f["preset"])
                 await log(HUB, "cli.signed_out", f"machine:{f['machine']}", {"cli": f["preset"], "agent": me["name"]})
                 for room in {t["room"] for t in store.list_tasks() if t["claimed_by"] == me["name"]} or {"general"}:
                     await say(room, f"🔑 {f['preset']} is not signed in on {f['machine']}: {me['name']} cannot work "

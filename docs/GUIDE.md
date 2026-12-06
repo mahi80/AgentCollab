@@ -499,8 +499,15 @@ ac register codex          --runtime codex-cli      --cap code
 ac register codex-app      --runtime codex-app      --cap code --cap review
 ac register qoder          --runtime qoder          --cap code
 ac register qwen           --runtime qwen-code      --cap code --cap review
+ac register hermes         --runtime hermes         --cap code
 # limit an agent to some projects:  --workspace siemens-rag
 ```
+
+**Hermes Agent** ([Nous Research](https://github.com/NousResearch/hermes-agent)) works hands-off with
+`agentcollab worker --preset hermes --repo . --workspace shop`: the worker runs `hermes acp`, so what Hermes asks
+permission for reaches the people on the hub, its steps show on the task, and it gets the hub's tools as an MCP
+server for the session. It uses whatever model Hermes is set to (`hermes model`: Nous Portal, OpenRouter, OpenAI or
+your own endpoint), which makes it a cheap builder or fallback. A laptop's daemon starts it like the other CLIs.
 
 Re-print setup any time: `agentcollab --token <agent token> connect <runtime>`.
 

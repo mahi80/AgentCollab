@@ -42,7 +42,8 @@ KIND_WORDS = {"question": "❓ Question", "merge": "🔀 Merge", "plan": "🗺�
               "policy": "⚠️ Policy", "artifact": "📄 Document", "generic": "🛂 Approval",
               "permission": "🔐 Permission", "team": "👥 Team", "action": "🧩 Action"}
 RUNTIMES = ["claude-code", "claude-desktop", "claude-code-ide", "codex-cli", "codex-app", "codex-ide", "qwen-code",
-            "qoder", "qoder-cli", "gemini-cli", "copilot-cli", "cursor", "opencode", "claude-reasoning", "custom"]
+            "qoder", "qoder-cli", "gemini-cli", "copilot-cli", "cursor", "opencode", "hermes", "claude-reasoning",
+            "custom"]
 
 
 # A face for everybody: an emoji for the role, on the tint of the kind of work it is. Colour says who, so the

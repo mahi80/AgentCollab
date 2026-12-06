@@ -103,7 +103,7 @@ One agent in one terminal is great for one change. Once you run several, you bec
 | | One agent CLI on its own | AgentCollab |
 |---|---|---|
 | Several agents at once | Separate terminals that don't know about each other | One board per project; tasks claimed with leases, nothing done twice |
-| Mixing vendors | Pick one | Claude Code, Codex, Qwen, Gemini, Copilot CLI, Qoder, anything over MCP or ACP, side by side |
+| Mixing vendors | Pick one | Claude Code, Codex, Qwen, Gemini, Copilot CLI, Qoder, Hermes Agent, anything over MCP, ACP or A2A, side by side |
 | Review | You read every diff | Another agent reviews, CI runs, then the hub merges; you approve a merge that touches a protected path |
 | Planning a bigger feature | One long prompt | The forward deployed engineer writes the **design** (architecture with diagrams, the tech stack and why, the low-level design) and a task plan; you read both on one page, change what you want and approve |
 | Requirements change mid-way | You re-explain it to each agent | A new version of the BRD or a client email opens a change request: the forward deployed engineer proposes what to add, change or drop, and you approve it |
@@ -218,7 +218,7 @@ The full flow, from a requirement to a deploy, with every step a person decides:
 
 ## Status
 
-Version 0.48.0. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
+Version 0.49.0. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
 
 ## Paid support from the author
 

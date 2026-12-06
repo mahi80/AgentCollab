@@ -103,6 +103,11 @@ def connect_instructions(runtime: str, url: str, token: str, workspace: str | No
                  "detected from that repo.",
         "qoder-cli": f"Add the MCP server to Qoder CLI's MCP config:\n{js}",
         "gemini-cli": f"Add to ~/.gemini/settings.json:\n{js}",
+        "hermes": "Hermes Agent (Nous Research): give it the hub's tools in ~/.hermes/config.yaml:\n"
+                  f"  mcp_servers:\n    agentcollab:\n      command: {py}\n      args: [-m, agentcollab.mcp_server]\n"
+                  "      env: {AGENTCOLLAB_URL: …, AGENTCOLLAB_TOKEN: …}\n"
+                  "For hands-off work: agentcollab worker --preset hermes (it runs `hermes acp`, and gives it the "
+                  "tools itself).",
         "cursor": f"Add to ~/.cursor/mcp.json (or <repo>/.cursor/mcp.json):\n{js}",
         "claude-reasoning": "Your self-hosted claudeReasoning harness (open models on vLLM/Runpod):\n"
                             "  export CLAUDE_REASONING_HOME=~/code/claudeReasoning\n"
@@ -173,6 +178,11 @@ def cmd_worker(args) -> None:
     elif args.acp:
         from .acp import Acp
         adapter, command = Acp(shlex.split(args.acp), mcp=args.mcp), ["acp"]
+    elif args.preset == "hermes" and not args.cmd:
+        # over ACP: what it asks permission for reaches the people on the hub, its steps show on the task, and it
+        # gets the hub's tools as an MCP server for the session
+        from .acp import Acp
+        adapter, command = Acp(["hermes", "acp"], mcp=True), ["hermes"]
     elif args.cmd:
         command = shlex.split(args.cmd)
     elif args.preset:
@@ -1000,7 +1010,7 @@ def cmd_decide(args, approve: bool) -> None:
 
 
 def _worker_args(s) -> None:
-    s.add_argument("--preset", choices=["claude", "qwen", "codex", "gemini", "opencode", "copilot", "qoder",
+    s.add_argument("--preset", choices=["claude", "qwen", "codex", "gemini", "opencode", "copilot", "qoder", "hermes",
                                         "claudereasoning", "echo",
                                         "demo"])
     s.add_argument("--cr-home", help="claudereasoning: your claudeReasoning checkout (env CLAUDE_REASONING_HOME)")
