@@ -137,7 +137,7 @@ sequenceDiagram
     H->>D: the person's version, current at once (theirs stays)
   else approve
     Hub->>D: proposed versions become current
-    Hub->>Hub: tasks are created; every brief names the design
+    Hub->>Hub: tasks are created, and every brief names the design
   end
 ```
 
