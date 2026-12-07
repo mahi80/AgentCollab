@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import MCP_ARGS, __version__, design, gitutil, skills, winproc
+from . import MCP_ARGS, __version__, design, envguard, gitutil, skills, winproc
 from . import sandbox as sandboxes
 from .sdk import Client, HubBlocked, HubError
 from .winproc import NO_WINDOW
@@ -514,7 +514,7 @@ class Worker:
         # change (a task's worktree). Its permission requests are judged by it: in its own folder a change needs
         # nobody, in the project's main folder it needs a person
         return {"PONYTAIL_DEFAULT_MODE": "full", "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS": "0", "MCP_TIMEOUT": "90000",
-                "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "0", **os.environ, "AGENTCOLLAB_URL": self.client.url,
+                "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "0", **envguard.for_agents(), "AGENTCOLLAB_URL": self.client.url,
                 "AGENTCOLLAB_TOKEN": self.client.token, "AGENTCOLLAB_AGENT": self.name,
                 "AGENTCOLLAB_HERE": os.path.abspath(cwd or self.cwd or os.getcwd()),
                 "AGENTCOLLAB_OWN": "1" if edits else "0", **self._task_env.get(cwd or "", {})}

@@ -53,3 +53,34 @@ def test_a_person_kept_to_a_project_sees_that_one_alone(hub, admin):
     assert {w["name"] for w in ann.workspaces()} == {"acme", "globex", "initech"}
     people = {p["name"]: p for p in _web(hub, ADMIN).get("/app/data/account").json()["people"]}
     assert people["ann"]["projects"] == [] and "globex" in _web(hub, ADMIN).get("/app/data/account").json()["projects"]
+
+
+def test_a_person_kept_to_a_project_cannot_reach_past_it_through_an_agent(hub, admin):
+    for ws in ("demo", "secretproj"):
+        admin.create_workspace(ws, f"mahi80/{ws}")
+    secret = admin.create_task("secretproj", "CONFIDENTIAL: pricing plan")
+    dev = Client(hub, admin.register("dev-poc", kind="human", access="developer")["token"])
+    admin._call("PUT", "/api/people/dev-poc/projects", json={"projects": ["demo"]})
+    # the reviewer's way in: an agent given the project its owner is kept out of
+    with pytest.raises(HubError, match="403"):
+        dev._call("POST", "/api/agents", json={"name": "poc-agent", "runtime": "custom", "capabilities": [],
+                                               "workspaces": ["secretproj"]})
+    # an agent given no list gets its owner's, not every project
+    made = dev._call("POST", "/api/agents", json={"name": "poc-two", "runtime": "custom", "capabilities": []})
+    assert made["agent"]["workspaces"] == ["demo"]
+    two = Client(hub, made["token"])
+    with pytest.raises(HubError, match="403"):
+        two.task(secret["id"])
+    with pytest.raises(HubError, match="403"):
+        dev._call("PUT", "/api/agents/poc-two/workspaces", json={"workspaces": ["demo", "secretproj"]})
+    # an agent made before its owner was kept to a project: bounded by the owner's list from then on
+    old = admin.register("old-agent", "custom", [])
+    admin._call("PUT", "/api/agents/old-agent/owner", json={"owner": "dev-poc"})
+    with pytest.raises(HubError, match="403"):
+        Client(hub, old["token"]).task(secret["id"])
+    assert {t["title"] for t in Client(hub, old["token"]).tasks()} == set()     # demo has no task; secret not seen
+    # the owner let into every project again: an agent with no list of its own is too; one given demo stays there
+    admin._call("PUT", "/api/people/dev-poc/projects", json={"projects": []})
+    assert Client(hub, old["token"]).task(secret["id"])["title"] == "CONFIDENTIAL: pricing plan"
+    with pytest.raises(HubError, match="403"):
+        two.task(secret["id"])

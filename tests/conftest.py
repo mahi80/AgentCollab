@@ -21,6 +21,7 @@ WEBHOOK_SECRET = "whsec"
 # whatever the code page of the machine the tests run on (this reaches child processes only).
 os.environ["PYTHONUTF8"] = "1"
 os.environ.setdefault("AGENTCOLLAB_HUB_AWAY", "0")     # a test hub that is away fails at once
+os.environ["AGENTCOLLAB_SWARM_URL"] = "off"           # a local Ollama on this machine must not change what tests see
 
 
 class Background(threading.Thread):

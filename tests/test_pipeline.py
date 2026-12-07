@@ -301,6 +301,25 @@ def test_agents_review_and_merge_without_a_person(admin, agent, fake_github):
     assert any("reviewed and green: merging it" in m["text"] for m in admin.messages("app"))
 
 
+def test_one_persons_agents_do_not_pass_each_others_work(hub, admin, fake_github):
+    """Four eyes: when the agent that wrote a change and the one that approved it answer to the same person, a
+    person merges it, even where the project lets agents merge."""
+    from agentcollab.sdk import Client
+    admin.create_workspace("app", "mahi80/app", ci_required=False, merge_by="agents")
+    ravi = Client(hub, admin.register("ravi", kind="human", access="lead")["token"])
+    dev = Client(hub, ravi.register("ravi-dev", "claude-code", ["code"], workspaces=["app"])["token"])
+    rev = Client(hub, ravi.register("ravi-rev", "codex-cli", ["review"], workspaces=["app"])["token"])
+    t = admin.create_task("app", "Add CSV export", requires=["code"])
+    dev.claim(task_id=t["id"])
+    dev.open_pr(t["id"])
+    review = [x for x in admin.tasks(room="app") if x["kind"] == "review"][0]
+    rev.claim(task_id=review["id"])
+    rev.diff(review["id"])
+    rev.review(review["id"], "approve", "ok")
+    assert admin.task(t["id"])["status"] != "merged" and not fake_github.merged
+    assert admin.approvals("pending")[0]["kind"] == "merge"
+
+
 def test_a_person_may_keep_the_merge(admin, agent, fake_github):
     admin.create_workspace("app", "mahi80/app", ci_required=False, merge_by="agents")
     admin.workspace_settings("app", merge_by="people")

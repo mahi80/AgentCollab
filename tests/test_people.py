@@ -516,6 +516,9 @@ def test_people_tokens_and_laptops_in_the_terminal(hub, admin, tmp_path, monkeyp
     laptop = out(["laptop", "add", "ravi-mac"], ravi.token).splitlines()[0]
     assert laptop.startswith("ac_mch_")
     monkeypatch.setattr(daemons.shutil, "which", lambda program: None)
+    # this machine's own daemon (its lock, its logs) is not the test's
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     clone = tmp_path / "shop"
     clone.mkdir()
     # the daemon runs with the laptop's token: it says which laptop it is, and how many of the hub's agents it takes

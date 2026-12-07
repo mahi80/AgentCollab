@@ -28,7 +28,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import gitutil
+from . import envguard, gitutil
 from .store import StoreError
 from .winproc import NO_WINDOW
 
@@ -171,8 +171,10 @@ class Sandbox:
         cmd = [self.docker, "compose", "-p", self.project, "-f", self.compose, *args]
         try:
             # what Docker and the tests print is for reading: a byte that is not UTF-8 shows as U+FFFD
+            # a compose file reads what it is started with (${VAR}): never the hub's own secrets
             return subprocess.run(cmd, cwd=self.worktree, capture_output=True, encoding="utf-8",  # noqa: S603 # nosec B603
-                                  creationflags=NO_WINDOW, errors="replace", timeout=timeout, check=False)
+                                  creationflags=NO_WINDOW, errors="replace", timeout=timeout, check=False,
+                                  env=envguard.for_agents())
         except FileNotFoundError as exc:
             raise SandboxError(f"Docker is not available on this machine ({self.docker} not found)") from exc
         except OSError as exc:   # there, but not something this machine can run (no permission, wrong format)
@@ -258,7 +260,7 @@ class Sandbox:
             # the command comes from the project's settings (set by a person), never from model output
             p = subprocess.run(argv, cwd=self.worktree, capture_output=True, encoding="utf-8",  # noqa: S603 # nosec B603
                                creationflags=NO_WINDOW, errors="replace", timeout=timeout, check=False,
-                               env={**os.environ, **self.env()})
+                               env={**envguard.for_agents(), **self.env()})
         except FileNotFoundError:
             return 127, f"{argv[0]}: command not found on this machine", shlex.join(argv)
         except subprocess.TimeoutExpired:

@@ -192,8 +192,11 @@ def cmd_worker(args) -> None:
     if args.extra:
         command += shlex.split(args.extra)
     how = args.preset or ("acp" if args.acp else "cmd")
+    # stable across restarts, and different for each agent (token) and project on the same clone
+    place = "\0".join((os.path.abspath(args.repo or args.cwd or "."), getattr(args, "workspace", None) or "",
+                       hashlib.sha256((args.token or "").encode()).hexdigest()))
     instance = args.instance or f"{socket.gethostname()}:{args.command}:{how}:" \
-        f"{hashlib.sha256(os.path.abspath(args.repo or args.cwd or '.').encode()).hexdigest()[:8]}"
+        f"{hashlib.sha256(place.encode()).hexdigest()[:8]}"
     client = Client(args.url, args.token, client=f"{args.command}:{how}",
                     cwd=args.repo or args.cwd, instance=instance)
     w = Worker(

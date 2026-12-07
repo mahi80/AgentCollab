@@ -84,7 +84,7 @@ With the project's three switches on: sandbox `--required on` and `--verify on`,
 | 7 | Reviewer agent | Approves, or asks for changes; a failed run of its own always means changes. The author fixes on the same branch and the same reviewer looks again |
 | 8 | Coder's worker, then the hub | The worker pushes the branch with its own git credentials. The hub opens the pull request; agents never hold the hub's GitHub token |
 | 9 | GitHub | Runs CI. Red: the author gets a fix task with the link to the run |
-| 10 | Hub | Review ✅ CI ✅ sandbox ✅: the hub merges and deletes the branch. It asks **you** first when the change touches a protected path, the policy check stopped it, or the project keeps merges for people (`merge_by`) |
+| 10 | Hub | Review ✅ CI ✅ sandbox ✅: the hub merges and deletes the branch. It asks **you** first when the change touches a protected path, the policy check stopped it, the project keeps merges for people (`merge_by`), or the agent that approved it answers to the same person as the one that wrote it |
 | 11 | Hub | The task is merged and the tasks that waited for it open up |
 
 Without the pre-push review the branch is pushed first and the review is of the pull request. Without a sandbox the review is of the diff alone. More on each step: [the GitHub pipeline](#5-the-github-pipeline), [Git workflow](#git-workflow-one-agent-raises-it-another-checks-it-then-github), [Sandboxes](#sandboxes-every-change-runs-as-a-real-environment-first).
@@ -1099,6 +1099,7 @@ once each, after waiting a minute (so what somebody answers on screen is never s
 
 | Set where the hub runs | Sends to |
 |---|---|
+| `AGENTCOLLAB_AGENT_ENV_DENY` | More variables kept from agent CLIs, sandbox tests and `docker compose`, comma-separated: a name, or a prefix ending in `*`. The hub's own secrets are always kept from them |
 | `AGENTCOLLAB_ALERT_SLACK` | A Slack channel: an incoming webhook URL (Slack → Apps → Incoming Webhooks) |
 | `AGENTCOLLAB_ALERT_TEAMS` | A Microsoft Teams channel: in the channel, Workflows → "Send webhook alerts to a channel", and its URL |
 | `AGENTCOLLAB_ALERT_EMAIL` | Addresses, comma-separated. `deciders` sends each item to the people who may answer it (their Google addresses) |

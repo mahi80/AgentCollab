@@ -36,6 +36,7 @@ from .store import IN_PROGRESS, MAX_BUDGET, SETTLED, Store, StoreError, check_na
 from .twin import Twin, check_config
 
 STATIC = Path(__file__).parent / "static"
+NOWHERE = "\u2205"                     # a project nobody can be in
 HUB = "agentcollab"  # sender name for pipeline messages
 AGENT_HOPS = 6        # agents answer each other this many times with no person in between (worker.max_agent_hops)
 SIGNED_OUT = re.compile(r"not logged in|please run /login|not signed in|please sign in|login required|"
@@ -1061,10 +1062,37 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if type_ == "audit":        # its target may name anything: it sees what it did itself, as in /api/audit
             return isinstance(data, dict) and data.get("actor") == who["name"]
         fresh = store.get_agent(who["name"]) or who      # its allow-list as it is now
-        if fresh.get("kind") == "human" and is_admin(fresh):
-            return True
+        fresh = {**fresh, "workspaces": bounded(fresh)}
         return all(may_enter(fresh, w) for w in event_workspaces(type_, data))
     events.allows = allows
+
+    def bounded(who: dict) -> list[str]:
+        """The projects someone may reach, as they stand now. An admin: every one. An agent whose owner is a person
+        kept to some projects: never past that person's, whatever list the agent was given (none: the owner's)."""
+        if who.get("kind") == "human":
+            return [] if is_admin(who) else list(who.get("workspaces") or [])
+        mine = list(who.get("workspaces") or [])
+        owner = store.get_agent(who.get("owner") or "") if who.get("owner") not in ("", None, HUB) else None
+        if not owner or owner.get("kind") != "human" or is_admin(owner) or not owner.get("workspaces"):
+            return mine
+        if not mine:
+            return list(owner["workspaces"])
+        both = [w for w in mine if w in owner["workspaces"]]
+        return both or [NOWHERE]                     # no project in common: none at all, not every one
+
+    def within(me: dict, wanted: list[str]) -> list[str]:
+        """The projects a person may give an agent: their own, or any for one who sees every project. Nothing
+        asked: theirs (an agent of a person kept to some projects never gets every one)."""
+        mine = bounded(me)
+        if not mine:
+            return wanted
+        if not wanted:
+            return mine
+        outside = [w for w in wanted if w not in mine]
+        if outside:
+            raise HTTPException(403, f"{me['name']} works in {', '.join(mine)} only, so an agent of theirs cannot "
+                                     f"be given {', '.join(outside)}")
+        return wanted
 
     def one_of_mine(me: dict, workspace: str | None) -> str | None:
         """A report over every project is for those who may see every project: an agent limited to some names
@@ -1108,12 +1136,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         ws = x_workspace
         agent["scoped"] = ws is not None
         agent["scope"] = None if ws in (None, "", "-") else ws
+        agent["workspaces"] = bounded(agent)    # an admin: every project; a person's agent: never past the person
         if agent["scope"]:
             store.require_workspace(agent["scope"])
             if agent["workspaces"] and agent["scope"] not in agent["workspaces"]:
                 raise HTTPException(403, f"{agent['name']} is not allowed in workspace {agent['scope']}")
-        if agent["kind"] == "human" and is_admin(agent):
-            agent["workspaces"] = []        # an admin sees every project, whatever list was kept for them
         if agent["workspaces"]:     # whatever the request names (a room, a task, a document) is in its projects
             fence(agent, *workspace_of(request.url.path, request.path_params, request.query_params))
         agent["instance"] = x_instance[:64] if x_instance else None
@@ -1382,7 +1409,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if existing:
             return existing
         ws = store.get_workspace(t["workspace"]) if t["workspace"] else None
-        if ws and ws.get("merge_by", "agents") == "agents" and t["review_verdict"] == "approve":
+        if ws and ws.get("merge_by", "agents") == "agents" and t["review_verdict"] == "approve" and not one_hand(t):
             # an agent reviewed it and CI passed; a protected path or a policy finding would have paused it for a
             # person already, so nobody else needs to say yes
             await log("hub", "merge.auto", f"task:{t['id']}", {"pr": t["pr_number"]})
@@ -1397,6 +1424,22 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await log(requester, "merge.requested", f"task:{t['id']}", {"pr": t["pr_number"]})
         await say(t["room"], f"🛂 Approval #{a['id']}: PR #{t['pr_number']} is green and reviewed. Merge? @here")
         return a
+
+    def one_hand(t: dict) -> bool:
+        """Whether the agent that passed a change answers to the same person as the one that wrote it (or is it):
+        then a person merges it, whatever the project lets agents do."""
+        done = sorted((r for r in store.list_tasks(parent_id=t["id"])
+                       if r["kind"] == "review" and r["status"] == "done"), key=lambda r: r["updated_at"])
+        if not done or not done[-1]["claimed_by"]:
+            return False
+        reviewer, author = store.get_agent(done[-1]["claimed_by"]), store.get_agent(t["claimed_by"] or "")
+        if not reviewer or reviewer.get("kind") != "agent" or not author:
+            return False
+        if reviewer["name"] == author["name"]:
+            return True
+        # an admin's agents are the hub's own team, and an admin may merge anyway: the rule is for everybody else
+        owner = store.get_agent(author.get("owner") or "") if author.get("owner") == reviewer.get("owner") else None
+        return bool(owner and is_person(owner) and not is_admin(owner))
 
     def merge_tried(t: dict) -> int:
         """How often a merge of the commit the task's review approved was tried, and did not go through."""
@@ -1416,7 +1459,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         subtask's pull request into its parent's branch (the parent's has the gate)."""
         ws = store.get_workspace(t["workspace"]) if t["workspace"] else None
         parent = store.get_task(t["parent_id"]) if t["parent_id"] else None
-        return bool((ws and ws.get("merge_by", "agents") == "agents")
+        return bool((ws and ws.get("merge_by", "agents") == "agents" and not one_hand(t))
                     or (parent and parent["branch"] and t["base"] == parent["branch"]))
 
     async def merge_again(t: dict, pr: dict) -> bool:
@@ -1981,9 +2024,10 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             await events.emit("agent", agent)
             return {"agent": agent, "token": token}
         may_grant(me, body.capabilities + role_capabilities([r for r in body.roles if r in ROLES]))
+        allowed = within(me, body.workspaces)
         agent, token = store.register_agent(body.name, body.runtime, body.capabilities, body.kind,
-                                            workspaces=body.workspaces, roles=body.roles, owner=me["name"])
-        for w in body.workspaces:  # join each allowed project's room
+                                            workspaces=allowed, roles=body.roles, owner=me["name"])
+        for w in allowed:  # join each allowed project's room
             if store.get_room(w):
                 store.join_room(w, body.name)
         await log(me["name"], "agent.register", body.name, {"runtime": body.runtime})
@@ -2010,7 +2054,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     @app.put("/api/agents/{name}/workspaces")
     async def set_agent_workspaces(name: str, body: AgentWorkspacesIn, me: dict = Depends(human)):
         its_manager(me, name)
-        a = store.update_workspaces(name, body.workspaces)
+        a = store.update_workspaces(name, within(me, body.workspaces))
         await log(me["name"], "agent.workspaces", name, {"workspaces": a["workspaces"]})
         await events.emit("agent", a)
         return a
@@ -2018,7 +2062,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     def hook_me(name: str) -> dict:
         """An agent that is a web address, as the hub's own calls on its behalf see it."""
         a = store.get_agent(name) or {}
-        return {**a, "scoped": False, "scope": None, "instance": "webhook", "client": "webhook", "version": ""}
+        return {**a, "workspaces": bounded(a) if a else [], "scoped": False, "scope": None, "instance": "webhook",
+                "client": "webhook", "version": ""}
 
     def hook_base() -> str:
         return (os.environ.get("AGENTCOLLAB_PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
