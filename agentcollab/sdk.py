@@ -288,8 +288,11 @@ class Client:
     def set_capabilities(self, agent: str, capabilities: list[str]) -> dict:
         return self._call("PUT", f"/api/agents/{agent}/capabilities", json={"capabilities": capabilities})
 
-    def tasks(self, room: str | None = None, status: str | None = None, assignee: str | None = None) -> list[dict]:
-        params = {k: v for k, v in {"room": room, "status": status, "assignee": assignee}.items() if v}
+    def tasks(self, room: str | None = None, status: str | None = None, assignee: str | None = None,
+              after: int = 0, limit: int | None = None) -> list[dict]:
+        """Every task, oldest first; with `limit`, one page of them after the task id `after`."""
+        params = {k: v for k, v in {"room": room, "status": status, "assignee": assignee, "after": after,
+                                    "limit": limit}.items() if v}
         return self._call("GET", "/api/tasks", params=params)
 
     def claim(self, room: str | None = None, task_id: int | None = None, workspace: str | None = None,

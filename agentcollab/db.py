@@ -2,7 +2,8 @@
 
 The store writes one portable SQL dialect with `?` placeholders and `on conflict` upserts. This module adapts
 the rest: placeholders, auto-increment keys, column types, new-row ids, and (for PostgreSQL) reconnecting after
-the server restarts. Both backends run in autocommit mode: every statement is its own transaction.
+the server restarts. Both backends run in autocommit mode: every statement is its own transaction, unless it runs
+inside `with database.transaction():`, where every statement of the block is saved, or none is.
 
     connect("agentcollab.db")                                   -> SQLite
     connect("postgresql://agentcollab@db.internal:5432/agentcollab")   -> PostgreSQL (password: PGPASSWORD or the URL)
@@ -10,6 +11,7 @@ the server restarts. Both backends run in autocommit mode: every statement is it
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import re
@@ -117,8 +119,30 @@ class SqliteDatabase:
         self.where = f"sqlite:{path}"
         self.conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
+        self.depth = 0                        # how many transaction() blocks are open
         if path != ":memory:":
             self.conn.execute("pragma journal_mode=wal")
+
+    @contextlib.contextmanager
+    def transaction(self):
+        """Every statement inside is saved together, or not at all. Nested blocks join the outer one."""
+        if self.depth:
+            self.depth += 1
+            try:
+                yield
+            finally:
+                self.depth -= 1
+            return
+        self.conn.execute("begin immediate")
+        self.depth = 1
+        try:
+            yield
+        except BaseException:
+            self.depth = 0
+            self.conn.execute("rollback")
+            raise
+        self.depth = 0
+        self.conn.execute("commit")
 
     def init_schema(self, schema: str) -> None:
         self.conn.executescript(schema)
@@ -170,6 +194,7 @@ class PostgresDatabase:
         self.where = (f"postgresql://{p.get('user') or os.environ.get('PGUSER', '')}@{p.get('host', 'localhost')}"
                       f":{p.get('port', 5432)}/{p.get('dbname') or ''}")   # for logs: never the password
         self.conn: Any = None
+        self.depth = 0                        # how many transaction() blocks are open
         self._used = 0.0
         self._retry_at = 0.0
         self._connect(float(os.environ.get("AGENTCOLLAB_DB_WAIT", "30")) if wait is None else wait)
@@ -208,16 +233,42 @@ class PostgresDatabase:
         """A usable connection before a statement is sent. An idle connection is pinged first, so a server
         that restarted meanwhile is noticed here and not in the middle of a write."""
         conn = self.conn
+        if self.depth and (conn is None or conn.closed or conn.broken):
+            raise DatabaseUnavailable(f"{self.where}: the connection was lost in the middle of a transaction")
         if conn is None or conn.closed or conn.broken:
             if time.monotonic() < self._retry_at:
                 raise DatabaseUnavailable(f"cannot connect to {self.where}: still unavailable")
             self._connect()
-        elif time.monotonic() - self._used > PING_AFTER_IDLE:
+        elif not self.depth and time.monotonic() - self._used > PING_AFTER_IDLE:
             try:
                 conn.execute("select 1")
             except self._pg.OperationalError:
                 self._discard()
                 self._connect()
+
+    @contextlib.contextmanager
+    def transaction(self):
+        """Every statement inside is saved together, or not at all. Nested blocks join the outer one. A connection
+        lost inside one is not reopened for the rest of it: the block fails, and nothing of it was saved."""
+        if self.depth:
+            self.depth += 1
+            try:
+                yield
+            finally:
+                self.depth -= 1
+            return
+        self._run("begin", ())
+        self.depth = 1
+        try:
+            yield
+        except BaseException:
+            self.depth = 0
+            if self.conn is not None and not self.conn.closed and not self.conn.broken:
+                with contextlib.suppress(self._pg.Error):
+                    self.conn.execute("rollback")
+            raise
+        self.depth = 0
+        self._run("commit", ())
 
     def _discard(self) -> None:
         conn, self.conn = self.conn, None
@@ -237,7 +288,7 @@ class PostgresDatabase:
             lost = self.conn is None or self.conn.closed or self.conn.broken
             if lost:
                 self._discard()
-                if retry:  # reads are safe to repeat; a write may already have been applied, so it is not
+                if retry and not self.depth:  # reads are safe to repeat, outside a transaction; a write is not
                     return self._run(sql, args, retry=False)
             reason = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
             raise DatabaseUnavailable(f"{self.where}: {reason}") from exc

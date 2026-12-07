@@ -6,6 +6,8 @@ Stored in PostgreSQL or SQLite (see db.py). The SQL here is the portable subset 
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -77,7 +79,18 @@ MAX_ATTEMPTS = 3
 LOGIN_PREFIX = "ac_login_"          # a browser session token, as opposed to an agent's or a person's own
 LOGIN_SECONDS = 7 * 86400           # how long a sign-in lasts
 
+# Bump when a release changes the schema in a way an older hub could misread. A database last opened by a newer
+# hub is refused by an older one, which would otherwise write rows the newer one does not expect.
+SCHEMA_VERSION = 51
+
 SCHEMA = """
+-- which data changes have run on this database, once each, in order; and the newest schema that opened it
+create table if not exists schema_migrations (
+    id text primary key,
+    applied_at real not null,
+    by_version text not null default ''
+);
+
 create table if not exists agents(
     id integer primary key,
     name text unique not null,
@@ -458,6 +471,15 @@ NAME_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 REPO_RE = re.compile(r"^[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+$")
 
 
+
+def _atomic(method):
+    """A Store method that writes more than once: all of its writes are saved, or none."""
+    @functools.wraps(method)
+    def run(self, *a, **kw):
+        with self.transaction():
+            return method(self, *a, **kw)
+    return run
+
 class StoreError(Exception):
     def __init__(self, message: str, status: int = 400):
         super().__init__(message)
@@ -519,9 +541,41 @@ class Store:
         self._lock = threading.RLock()
         self.db = connect(path)
         self.db.init_schema(SCHEMA)
+        self._refuse_newer()
         self.migrated = add_missing_columns(self.db, SCHEMA)  # a database from an older version gains new columns
-        self.hashed = self._hash_stored_tokens()
+        self.hashed = self._hash_stored_tokens()              # every start: no usable token is ever left in the table
+        self.ran = self._migrate()                            # the data changes this start made, by id
 
+    # Data changes, in order. Each runs once per database, in one transaction, and is recorded with the version
+    # that ran it. Never change or remove one that has shipped: add a new one.
+    # Each is (id, method name); the method makes the change and may return what it changed.
+    MIGRATIONS: tuple[tuple[str, str], ...] = ()
+
+    def _refuse_newer(self) -> None:
+        got = self._q("select by_version from schema_migrations where id = 'schema'")
+        if got and int(got[0]["by_version"] or 0) > SCHEMA_VERSION:
+            self.db.close()
+            raise RuntimeError(f"this database was opened by a newer AgentCollab (schema {got[0]['by_version']}, "
+                               f"this one knows {SCHEMA_VERSION}); upgrade this hub instead of using an older one")
+
+    def _migrate(self) -> list[str]:
+        from . import __version__
+        done = {r["id"] for r in self._q("select id from schema_migrations")}
+        ran = []
+        for mid, method in self.MIGRATIONS:
+            if mid in done:
+                continue
+            with self.transaction():
+                getattr(self, method)()
+                self._x("insert into schema_migrations(id, applied_at, by_version) values(?,?,?)",
+                        (mid, _now(), __version__))
+            ran.append(mid)
+        self._x("insert into schema_migrations(id, applied_at, by_version) values('schema',?,?) on conflict(id) do "
+                "update set applied_at=excluded.applied_at, by_version=excluded.by_version",
+                (_now(), str(SCHEMA_VERSION)))
+        return ran
+
+    @_atomic
     def _hash_stored_tokens(self) -> int:
         """Before 0.8 the table held tokens as they were issued. Replace each by its hash, once; the tokens
         people and agents hold keep working."""
@@ -534,6 +588,12 @@ class Store:
         self.db.close()
 
     # ---------- helpers ----------
+    @contextlib.contextmanager
+    def transaction(self):
+        """Every write inside is saved together, or none is (a method that writes more than once uses it)."""
+        with self._lock, self.db.transaction():
+            yield
+
     def _q(self, sql: str, args: tuple = ()) -> list[dict]:
         with self._lock:
             return self.db.query(sql, args)
@@ -603,6 +663,7 @@ class Store:
         self._x("update agents set capabilities=? where name=?", (json.dumps(sorted(set(capabilities))), name))
         return self.get_agent(name)
 
+    @_atomic
     def update_workspaces(self, name: str, workspaces: list[str]) -> dict:
         for w in workspaces:
             self.require_workspace(w)
@@ -622,6 +683,7 @@ class Store:
         rows = self._q("select * from sessions where last_seen > ? order by agent, workspace", (_now() - max_age,))
         return [_row(r) for r in rows]
 
+    @_atomic
     def rotate_token(self, name: str) -> str:
         if not self.get_agent(name):
             raise StoreError(f"no agent {name!r}", 404)
@@ -683,12 +745,14 @@ class Store:
                 (_kept("ac_" + secrets.token_urlsafe(24)), name))
         return self.get_agent(name)
 
+    @_atomic
     def upgrade_people(self, operator: str) -> None:
         """People from before there was access keep what they had (everything), and the operator is an admin."""
         self._x("update agents set access='admin' where kind='human' and access=''")
         self._x("update agents set access='admin', disabled=0 where name=? and kind='human'", (operator,))
         self._x("update machines set owner=? where owner=''", (operator,))     # only the operator ran daemons then
 
+    @_atomic
     def remove_person(self, name: str) -> dict:
         """Nothing this person holds works any more: sign-ins, their own tokens, their laptops' tokens and the
         tokens of the agents they own. The agents stay, for somebody else to take over; what they did stays too."""
@@ -781,6 +845,7 @@ class Store:
                 (_now(), person, iid))
 
     # ---------- sign-in: a person's browser session, and which outside account is which person ----------
+    @_atomic
     def start_login(self, agent: str, via: str, email: str = "", seconds: float = LOGIN_SECONDS) -> str:
         """A session token for a person who signed in through a provider. Only its hash is kept."""
         a = self.get_agent(agent)
@@ -805,6 +870,7 @@ class Store:
                 (provider, subject, email, agent, _now()))
         return self.identity(provider, subject)
 
+    @_atomic
     def person_for(self, wanted: str | None, email: str, access: str = "developer") -> dict:
         """The person a newly seen account becomes. `wanted` is the name the operator gave that address: an
         existing person of that name is that person. Without one, a new person is made, named after the
@@ -832,6 +898,7 @@ class Store:
     def touch(self, name: str, status: str = "online") -> None:
         self._x("update agents set status=?, last_seen=? where name=?", (status, _now(), name))
 
+    @_atomic
     def mark_stale_offline(self, max_age: float = 120) -> list[str]:
         cutoff = _now() - max_age
         rows = self._q(
@@ -876,6 +943,7 @@ class Store:
         return cands[0]["name"]
 
     # ---------- rooms ----------
+    @_atomic
     def create_room(self, name: str, topic: str, by: str, workspace: str | None = None) -> dict:
         check_name(name, "room name")
         if workspace:
@@ -919,6 +987,7 @@ class Store:
         return [r["room"] for r in self._q("select room from room_members where agent=?", (agent,))]
 
     # ---------- messages ----------
+    @_atomic
     def post_message(self, room: str, sender: str, text: str, kind: str = "chat", join: bool = True) -> dict:
         self.require_room(room)
         if not text.strip():
@@ -985,6 +1054,7 @@ class Store:
         return out
 
     # ---------- workspaces (shared GitHub repos) ----------
+    @_atomic
     def create_workspace(self, name: str, repo: str, default_branch: str = "main", ci_required: bool = True,
                          review_required: bool = True, merge_method: str = "squash",
                          required_checks: list[str] | None = None, rules: str = "ponytail",
@@ -1088,6 +1158,7 @@ class Store:
     def set_version_path(self, version_id: int, path: str) -> None:
         self._x("update artifact_versions set path=? where id=?", (path, version_id))
 
+    @_atomic
     def put_blob(self, version_id: int, data: bytes) -> bool:
         """Keep a version's original file in the database. False when it is over the limit kept there
         (AGENTCOLLAB_DB_FILE_MB, 25 by default): then only the copy on disk has it."""
@@ -1098,6 +1169,7 @@ class Store:
             self._x("insert into artifact_blobs(version_id, data) values(?,?)", (version_id, bytes(data)))
         return True
 
+    @_atomic
     def set_hook(self, agent: str, url: str, secret: str, by: str, at: float) -> None:
         with self._lock:
             self._x("delete from agent_hooks where agent=?", (agent,))
@@ -1128,6 +1200,7 @@ class Store:
         with self._lock:
             self._x("update hook_calls set answered=? where secret=?", (at, secret_hash))
 
+    @_atomic
     def set_a2a(self, agent: str, card_url: str, endpoint: str, version: str, token: str, skills: list,
                 by: str, at: float) -> None:
         with self._lock:
@@ -1152,6 +1225,7 @@ class Store:
         return [dict(r) for r in self._q("select * from a2a_calls where agent=? and finished is null",
                                          (agent,))]
 
+    @_atomic
     def update_a2a_call(self, task_id: int, agent: str, **kw) -> None:
         for k, v in kw.items():
             if k in ("remote", "question", "finished", "context"):
@@ -1172,12 +1246,14 @@ class Store:
         marks = ",".join("?" * len(refs))
         return {r["ref"] for r in self._q(f"select ref from alerts_sent where ref in ({marks})", tuple(refs))}  # noqa: S608 # nosec B608
 
+    @_atomic
     def mark_alerted(self, refs: list[str], at: float) -> None:
         with self._lock:
             for ref in refs:
                 self._x("delete from alerts_sent where ref=?", (ref,))
                 self._x("insert into alerts_sent(ref, at) values(?,?)", (ref, at))
 
+    @_atomic
     def unmark_alerted(self, prefix: str, keep: set[str]) -> None:
         """Forget the alerts under a prefix that no longer hold (a task that is not stuck now), so the next
         time it is stuck it is told again."""
@@ -1232,8 +1308,9 @@ class Store:
         return _row(r[0]) if r else None
 
     def list_tasks(self, room: str | None = None, status: str | None = None, assignee: str | None = None,
-                   parent_id: int | None = None) -> list[dict]:
-        sql, args = _TASKS + " where 1=1", []
+                   parent_id: int | None = None, after: int = 0, limit: int | None = None) -> list[dict]:
+        """Oldest first. A page: the tasks with an id above `after`, at most `limit` of them."""
+        sql, args = _TASKS + " where id>?", [after]
         if room:
             sql += " and room=?"
             args.append(room)
@@ -1246,7 +1323,12 @@ class Store:
         if parent_id is not None:
             sql += " and parent_id=?"
             args.append(parent_id)
-        return [_row(r) for r in self._q(sql + " order by id", tuple(args))]
+        if limit:
+            sql += " order by id limit ?"
+            args.append(limit)
+        else:
+            sql += " order by id"
+        return [_row(r) for r in self._q(sql, tuple(args))]
 
     def _deps_done(self, task: dict) -> bool:
         for d in task["depends_on"]:
@@ -1350,6 +1432,7 @@ class Store:
                 raise StoreError(f"task {task_id} was just claimed by someone else", 409)
             return None
 
+    @_atomic
     def complete_task(self, tid: int, agent: str, result: str, status: str = "done", is_human: bool = False) -> dict:
         if status not in AGENT_STATUSES:
             raise StoreError("status must be done, failed, blocked or open")
@@ -1397,6 +1480,7 @@ class Store:
         self._x("update tasks set lease_expires=? where status='claimed' and claimed_by=? and claimed_instance=?",
                 (_now() + self.lease_seconds, agent, instance))
 
+    @_atomic
     def expire_leases(self) -> list[dict]:
         """Tasks whose holder crashed or got stuck: back to open (branch and notes kept), or blocked after
         max attempts. Returns the changed tasks."""
@@ -1532,8 +1616,9 @@ class Store:
                       (workspace, text.strip(), author, _now()))
         return dict(self._q("select * from decisions where id=?", (did,))[0])
 
-    def list_decisions(self, workspace: str | None = None) -> list[dict]:
-        rows = self._q("select * from decisions where workspace is null or workspace=? order by id", (workspace,))
+    def list_decisions(self, workspace: str | None = None, after: int = 0, limit: int | None = None) -> list[dict]:
+        sql = "select * from decisions where (workspace is null or workspace=?) and id>? order by id"
+        rows = self._q(sql + (" limit ?" if limit else ""), (workspace, after, limit) if limit else (workspace, after))
         return [dict(r) for r in rows]
 
     def task_tokens(self, tid: int) -> int:
@@ -1627,6 +1712,7 @@ class Store:
             "tokens": self.token_report(workspace),
         }
 
+    @_atomic
     def update_workspace(self, name: str, **fields) -> dict:
         allowed = {"deploy", "pre_push_review", "merge_method", "ci_required", "review_required", "policy",
                    "required_checks", "rules", "twin", "sandbox", "staffing", "routine_by", "merge_by", "safe_by",
@@ -1887,6 +1973,7 @@ class Store:
                 self._make_current(aid, n)
         return self.get_version(aid, n)
 
+    @_atomic
     def _make_current(self, aid: int, version: int) -> None:
         self._x("update artifact_versions set status='superseded' where artifact_id=? and status='current'"
                 " and version != ?", (aid, version))
@@ -1960,6 +2047,7 @@ class Store:
             args.append(system)
         return [_row(r) for r in self._q(sql + " order by id", tuple(args))]
 
+    @_atomic
     def update_link(self, lid: int, **fields) -> dict:
         bad = set(fields) - {"remote_id", "url", "synced", "error"}
         if bad:
@@ -2002,6 +2090,7 @@ class Store:
         return out
 
     # ---------- internal merge request patches ----------
+    @_atomic
     def set_patch(self, task_id: int, patch: str | None, base_sha: str | None = None) -> None:
         """Keep the patch of a task's current merge request; None removes it (an older one must not be run)."""
         self._x("delete from patches where task_id=?", (task_id,))
@@ -2043,6 +2132,7 @@ class Store:
         }
 
     # ---------- locks ----------
+    @_atomic
     def acquire_lock(self, resource: str, holder: str, ttl: float = 600) -> dict:
         with self._lock:
             now = _now()
@@ -2103,6 +2193,7 @@ class Store:
     MACHINE_ALIVE = 30      # seconds without a report after which a machine counts as away
     WORKER_ALIVE = 150      # a worker asks for work at least this often; longer and it is not running
 
+    @_atomic
     def set_fleet(self, agent: str, machine: str, preset: str, by: str, parallel: int = 1,
                   ask_permission: bool = False, desired: str = "run", managed: bool = False,
                   supervise: bool = False) -> dict:
@@ -2144,6 +2235,7 @@ class Store:
     def remove_fleet(self, agent: str) -> None:
         self._x("delete from fleet where agent=?", (agent,))
 
+    @_atomic
     def machine_seen(self, name: str, host: str, version: str, repos: dict, report: list,
                      clis: list[str] | None = None, owner: str = "", accept: int = 0,
                      accept_in: list[str] | None = None, self_update: bool = False, update_note: str = "") -> dict:
@@ -2192,6 +2284,7 @@ class Store:
             m["online"] = _now() - m["last_seen"] < self.MACHINE_ALIVE
         return out
 
+    @_atomic
     def claim_machine(self, name: str, owner: str) -> tuple[dict, str]:
         """A token for this laptop's daemon. The laptop becomes `owner`'s if it is nobody's; a token it had
         stops working. Only its hash is kept."""
@@ -2220,6 +2313,7 @@ class Store:
         r = self._q("select name from machines where token=?", (_kept(token),))
         return self.get_machine(r[0]["name"]) if r else None
 
+    @_atomic
     def remove_machine(self, name: str) -> None:
         """Forget a laptop: its token stops working, and what was asked to run there is no longer asked for
         (the hub finds another laptop for the workers it runs itself)."""
@@ -2319,6 +2413,7 @@ class Store:
         if not self._x("delete from permission_rules where id=?", (rid,)):
             raise StoreError(f"no standing answer {rid}", 404)
 
+    @_atomic
     def decide_permission(self, aid: int, by: str, decision: str, message: str = "") -> tuple[dict, dict | None]:
         """A person's answer to a permission request. "Always" also becomes a standing answer for that agent,
         that room and that tool (for a command: what begins the same way)."""

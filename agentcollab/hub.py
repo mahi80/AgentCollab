@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import __version__, a2a, alerts, connectors, design, gitutil, metrics, permissions, plainly, skills
 from . import sandbox as sandboxes
@@ -127,7 +127,34 @@ BLIND_SAID_EVERY = 3600.0       # seconds: said once an hour for an agent on a l
 
 
 # ---------- request bodies ----------
-class AgentIn(BaseModel):
+# How long free text sent to the hub may be, by the field's name: names and the like are short, titles a line,
+# prose up to TEXT_MAX. Diffs, patches, logs, file contents and documents are bounded only by the request size.
+SHORT_MAX, TITLE_MAX, TEXT_MAX = 200, 500, 200_000
+SHORT = {"name", "runtime", "kind", "access", "owner", "room", "agent", "status", "email", "workspace", "repo",
+         "default_branch", "merge_method", "purpose", "assignee", "planner", "routine_by", "safe_by", "run_by",
+         "merge_by", "commit_sha", "base_sha", "sha", "ref", "method", "target", "environment", "verdict",
+         "resource", "machine", "preset", "desired", "host", "version", "team", "decision", "filename"}
+TITLE = {"title", "action"}
+UNBOUNDED = {"content_b64", "diff", "patch", "output", "logs", "result", "simulation"}
+
+
+class In(BaseModel):
+    """What clients send. Free text is capped by its field's name (see SHORT, TITLE, TEXT_MAX)."""
+
+    @field_validator("*")
+    @classmethod
+    def _bounded(cls, v, info):
+        own = any(getattr(m, "max_length", None) for m in cls.model_fields[info.field_name].metadata)
+        if isinstance(v, str) and info.field_name not in UNBOUNDED and not own:     # its own limit wins
+            cap = SHORT_MAX if info.field_name in SHORT else TITLE_MAX if info.field_name in TITLE else TEXT_MAX
+            if (cls.__name__.startswith(("Artifact", "Version")) and info.field_name == "text"):
+                return v                               # a document's text: as long as its file may be
+            if len(v) > cap:
+                raise ValueError(f"{info.field_name}: at most {cap} characters ({len(v)} given)")
+        return v
+
+
+class AgentIn(In):
     name: str
     runtime: str = "custom"
     capabilities: list[str] = Field(default_factory=list)
@@ -137,80 +164,80 @@ class AgentIn(BaseModel):
     access: str = ""                                     # a person's: developer | lead | admin (an admin says)
 
 
-class CapsIn(BaseModel):
+class CapsIn(In):
     capabilities: list[str]
 
 
-class OwnerIn(BaseModel):
+class OwnerIn(In):
     owner: str = ""                                      # the person an agent belongs to ('' = nobody)
 
 
-class AccessIn(BaseModel):
+class AccessIn(In):
     access: str                                          # developer | lead | admin
 
 
-class ActionIn(BaseModel):
+class ActionIn(In):
     room: str
     kind: str                                            # email | slack | hubspot | webhook
     payload: dict = Field(default_factory=dict)
     task_id: int | None = None
 
 
-class A2AIn(BaseModel):
+class A2AIn(In):
     card_url: str = Field(default="", max_length=2000)   # its Agent Card; '' takes it away
     token: str = Field(default="", max_length=4000)      # what it asks callers for (Bearer), if anything
 
 
-class CallIn(BaseModel):
+class CallIn(In):
     agent: str
     text: str = Field(default="", max_length=200000)
     data: dict | None = None
     wait: float = Field(default=120, ge=1, le=600)
 
 
-class HookIn(BaseModel):
+class HookIn(In):
     url: str = Field(default="", max_length=2000)        # '' takes the address away
 
 
-class HookReplyIn(BaseModel):
+class HookReplyIn(In):
     result: str = Field(default="", max_length=200000)
     status: str = "done"                                 # done | failed | blocked | working (a note, still at it)
     note: str = Field(default="", max_length=4000)
 
 
-class ProjectsIn(BaseModel):
+class ProjectsIn(In):
     projects: list[str] = Field(default_factory=list, max_length=200)    # none: every project
 
 
-class InviteIn(BaseModel):
+class InviteIn(In):
     email: str                                           # an address, or '@domain' for a Google Workspace domain
     access: str = "developer"
     name: str = ""                                       # the person this address is here, if it should be one
 
 
-class TokenIn(BaseModel):
+class TokenIn(In):
     name: str = Field(default="", max_length=60)         # what its owner calls it ("laptop")
 
 
-class MachineNewIn(BaseModel):
+class MachineNewIn(In):
     name: str
 
 
-class AgentWorkspacesIn(BaseModel):
+class AgentWorkspacesIn(In):
     workspaces: list[str]
 
 
-class RoomIn(BaseModel):
+class RoomIn(In):
     name: str
     topic: str = ""
     workspace: str | None = None
 
 
-class MessageIn(BaseModel):
+class MessageIn(In):
     text: str
 
 
-class WorkspaceIn(BaseModel):
+class WorkspaceIn(In):
     name: str
     repo: str
     default_branch: str = "main"
@@ -222,7 +249,7 @@ class WorkspaceIn(BaseModel):
     policy: dict = Field(default_factory=dict)
 
 
-class RunIn(BaseModel):
+class RunIn(In):
     purpose: str = "work"
     tokens_in: int = 0
     tokens_out: int = 0
@@ -232,7 +259,7 @@ class RunIn(BaseModel):
     estimated: bool = True
 
 
-class TaskIn(BaseModel):
+class TaskIn(In):
     title: str
     detail: str = ""
     assignee: str = "any"
@@ -244,35 +271,35 @@ class TaskIn(BaseModel):
     skills: list[str] = Field(default_factory=list, max_length=20)  # skills the taker loads first
 
 
-class DecisionIn(BaseModel):
+class DecisionIn(In):
     text: str
     workspace: str | None = None
 
 
-class PauseIn(BaseModel):
+class PauseIn(In):
     reason: str
 
 
-class ClaimIn(BaseModel):
+class ClaimIn(In):
     room: str | None = None
     task_id: int | None = None
     workspace: str | None = None  # overrides the instance's X-Workspace scope
     resume: bool = False          # a restarted instance gets back the tasks it already held
 
 
-class CompleteIn(BaseModel):
+class CompleteIn(In):
     result: str = ""
     status: str = "done"
 
 
-class PrIn(BaseModel):
+class PrIn(In):
     title: str | None = None
     body: str = ""
     draft: bool = False
     pr_number: int | None = None  # register a PR you opened yourself instead
 
 
-class ArtifactIn(BaseModel):
+class ArtifactIn(In):
     name: str
     kind: str = "doc"
     workspace: str | None = None
@@ -283,7 +310,7 @@ class ArtifactIn(BaseModel):
     task_id: int | None = None
 
 
-class VersionIn(BaseModel):
+class VersionIn(In):
     filename: str | None = None
     content_b64: str | None = None
     text: str | None = None
@@ -291,12 +318,12 @@ class VersionIn(BaseModel):
     task_id: int | None = None
 
 
-class NoteIn(BaseModel):
+class NoteIn(In):
     text: str
     version: int | None = None
 
 
-class RequirementIn(BaseModel):
+class RequirementIn(In):
     room: str
     title: str
     detail: str = ""
@@ -305,25 +332,25 @@ class RequirementIn(BaseModel):
     artifacts: list[int] = Field(default_factory=list)  # BRD, notes, emails… the planner must read
 
 
-class PlanIn(BaseModel):
+class PlanIn(In):
     summary: str = ""
     tasks: list[dict]
     team: list[dict] | None = None        # the agents the plan needs: [{"role": "backend", "count": 2}]
     design: dict[str, str] | None = None  # the documents it builds on, in Markdown: architecture, stack, detail
 
 
-class DesignIn(BaseModel):
+class DesignIn(In):
     """The architect's answer to a design task: the documents by key (architecture, stack, detail)."""
     design: dict[str, str]
     summary: str = ""
 
 
-class ConsultIn(BaseModel):
+class ConsultIn(In):
     question: str                         # what the person wants worked out
     simulate: bool = False                # rehearse it in a simulated market first
 
 
-class SwarmIn(BaseModel):
+class SwarmIn(In):
     world: str
     people: list[dict]
 
@@ -334,41 +361,41 @@ class ConsultOut(BaseModel):
     simulation: str = ""                  # what the rehearsal showed, when one was asked for
 
 
-class AskDesignIn(BaseModel):
+class AskDesignIn(In):
     inputs: str = ""                      # what the person who asks wants looked at or changed
     planner: str = "any"
 
 
-class ChangeIn(BaseModel):
+class ChangeIn(In):
     """What a new version of a project document changes in its planned work. No changes: nothing to change."""
     summary: str = ""
     changes: list[dict] = Field(default_factory=list, max_length=50)
 
 
-class StaffingIn(BaseModel):
+class StaffingIn(In):
     max_agents: int | None = Field(default=None, ge=0, le=MAX_RUNNING)    # the hub runs this many at once; 0: none
     machine: str | None = Field(default=None, max_length=64)              # only on this machine; "": any
     supervise: bool | None = None         # the forward deployed engineer also watches the work while it is written
     idle_minutes: int | None = Field(default=None, ge=1, le=240)
 
 
-class SkillIn(BaseModel):
+class SkillIn(In):
     text: str = Field(min_length=1, max_length=skills.MAX_TOTAL)   # its SKILL.md, then its files (skills.bundle)
     workspace: str | None = None          # the project it is for; none: every project
     summary: str = Field(default="", max_length=500)                # where it came from, what changed
 
 
-class TeamProposalIn(BaseModel):
+class TeamProposalIn(In):
     team: list[dict] = Field(max_length=40)                               # [{"role", "count", "preset"?}]
     reason: str = Field(default="", max_length=500)
 
 
-class ArchitectDecisionIn(BaseModel):
+class ArchitectDecisionIn(In):
     allow: bool
     reason: str = Field(default="", max_length=1000)
 
 
-class WorkspaceSettingsIn(BaseModel):
+class WorkspaceSettingsIn(In):
     pre_push_review: bool | None = None   # internal MR: another agent approves before anything is pushed
     routine_by: str | None = None         # who answers routine permission requests: architect | people
     safe_by: str | None = None            # who allows safe permission requests: the agent's laptop | hub
@@ -385,17 +412,17 @@ class WorkspaceSettingsIn(BaseModel):
     sandbox: dict | None = None           # {"compose": "compose.sandbox.yml", "test": ["pytest", "-q"]}
 
 
-class PageIn(BaseModel):
+class PageIn(In):
     page: str = Field(min_length=1, max_length=500)   # Confluence page id or URL
     kind: str = "doc"
     artifact: int | None = None                       # tie the page to this existing document instead
 
 
-class IssueIn(BaseModel):
+class IssueIn(In):
     key: str = Field(min_length=3, max_length=40)     # Jira issue key, e.g. APP-12
 
 
-class SandboxRunIn(BaseModel):
+class SandboxRunIn(In):
     status: str                                       # passed | failed | error
     command: str = ""
     services: list[str] = []
@@ -406,80 +433,80 @@ class SandboxRunIn(BaseModel):
     purpose: str = "work"                             # work | review
 
 
-class MrIn(BaseModel):
+class MrIn(In):
     base_sha: str | None = None       # the commit the change applies to (lets a reviewer run the change itself)
     diff: str = ""                    # the change as text; ignored when a patch comes with it
     patch: str | None = None          # the same change as bytes git applies (gitutil.encode_patch): binary files too
     summary: str = ""
 
 
-class MergeIn(BaseModel):
+class MergeIn(In):
     method: str | None = None             # merge | squash | rebase (overrides the project default)
 
 
-class CherryPickIn(BaseModel):
+class CherryPickIn(In):
     target: str                           # branch to apply the merged change to, e.g. release/1.2
 
 
-class DeployIn(BaseModel):
+class DeployIn(In):
     environment: str = "staging"
     ref: str | None = None
 
 
-class StartIn(BaseModel):
+class StartIn(In):
     requirement: str
     artifacts: list[int] = Field(default_factory=list)
 
 
-class HeartbeatIn(BaseModel):
+class HeartbeatIn(In):
     note: str | None = None
     diff: str | None = None  # current uncommitted diff of the agent's worktree (for live review)
 
 
-class OrderIn(BaseModel):
+class OrderIn(In):
     task_ids: list[int]
 
 
-class ReassignIn(BaseModel):
+class ReassignIn(In):
     assignee: str = "any"
     note: str = ""
 
 
-class SubtaskIn(BaseModel):
+class SubtaskIn(In):
     title: str
     detail: str = ""
     assignee: str = "any"
     requires: list[str] = Field(default_factory=list)
 
 
-class SplitIn(BaseModel):
+class SplitIn(In):
     subtasks: list[SubtaskIn]
 
 
-class ReviewIn(BaseModel):
+class ReviewIn(In):
     verdict: str  # approve | changes
     comments: str = ""
     sha: str | None = None      # the PR head the reviewer read (the diff gave it); else the one it last read here
 
 
-class LockIn(BaseModel):
+class LockIn(In):
     resource: str
     ttl: float = 600
 
 
-class ApprovalIn(BaseModel):
+class ApprovalIn(In):
     room: str
     action: str
     detail: str = ""
 
 
-class DecideIn(BaseModel):
+class DecideIn(In):
     approve: bool
     reason: str = ""
     plan: list[dict] | None = None  # plan approvals: the human's edited task list
 
 
-class QuestionIn(BaseModel):
+class QuestionIn(In):
     room: str
     question: str = Field(min_length=1, max_length=2000)
     options: list[str] = Field(default_factory=list, max_length=8)   # choices to offer; empty: any answer
@@ -487,11 +514,11 @@ class QuestionIn(BaseModel):
     task_id: int | None = None
 
 
-class AnswerIn(BaseModel):
+class AnswerIn(In):
     answer: str = Field(min_length=1, max_length=4000)
 
 
-class FleetIn(BaseModel):
+class FleetIn(In):
     machine: str                                         # the daemon that should run this agent's worker
     preset: str                                          # the CLI: claude | qwen | codex | gemini | opencode
     desired: str = "run"                                 # run | stop
@@ -500,7 +527,7 @@ class FleetIn(BaseModel):
     managed: bool = False                                # the hub starts and stops it as the project's work needs
 
 
-class MachineIn(BaseModel):
+class MachineIn(In):
     host: str = ""
     version: str = ""
     repos: dict[str, str] = Field(default_factory=dict)  # project -> where its clone is on that machine
@@ -514,14 +541,14 @@ class MachineIn(BaseModel):
     #                                                      back to what it ran before, or needs a hand)
 
 
-class TeamIn(BaseModel):
+class TeamIn(In):
     team: str                                            # a key of roles.TEAMS
     workspace: str | None = None                         # the project its agents may work in (none: any)
     prefix: str = Field(default="", max_length=24)       # "shop-" makes shop-architect, shop-backend, …
     presets: dict[str, str] = Field(default_factory=dict)   # member name -> CLI, where not the team's default
 
 
-class PermissionIn(BaseModel):
+class PermissionIn(In):
     tool: str = Field(min_length=1, max_length=200)      # as the agent's own tool is called: Bash, Write, …
     input: dict = Field(default_factory=dict)            # what the tool would be called with
     room: str | None = None                              # default: the task's room, else general
@@ -537,23 +564,23 @@ class PermissionLine(BaseModel):
     n: int = Field(default=1, ge=1, le=100_000)          # how many requests this line stands for
 
 
-class PermissionLogIn(BaseModel):
+class PermissionLogIn(In):
     room: str | None = None                              # default: the task's room, else general
     task_id: int | None = None
     allowed: list[PermissionLine] = Field(default_factory=list, max_length=200)   # safe: answered on the laptop
     blocked: list[PermissionLine] = Field(default_factory=list, max_length=50)    # the hub's host turned them away
 
 
-class PermissionDecideIn(BaseModel):
+class PermissionDecideIn(In):
     decision: str                                        # allow_once | allow_always | deny_once | deny_always
     message: str = Field(default="", max_length=2000)    # what the agent is told, most useful with a denial
 
 
-class MemoryIn(BaseModel):
+class MemoryIn(In):
     value: str
 
 
-class StatusIn(BaseModel):
+class StatusIn(In):
     status: str = "online"
 
 
@@ -664,6 +691,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     if metrics_token is None:
         metrics_token = os.environ.get("AGENTCOLLAB_METRICS_TOKEN", "")
     counts: collections.Counter = collections.Counter()
+
+    def paged(response: Response, rows: list[dict], limit: int | None) -> None:
+        """A full page may have more after it: say where the next one starts (the last id it looked at)."""
+        if limit and len(rows) == limit:
+            response.headers["X-Next-After"] = str(rows[-1]["id"])
 
     # The admin token identifies one operator. A database that already ties it to another name (the operator
     # was renamed in the environment) is refused with the way out, not "fixed" by guessing who is who.
@@ -2632,10 +2664,14 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
 
     # ---------- tasks ----------
     @app.get("/api/tasks")
-    async def tasks(room: str | None = None, status: str | None = None, assignee: str | None = None,
-                    me: dict = Depends(principal)):
-        return [t for t in store.list_tasks(room, status, assignee)
-                if may_enter(me, t["workspace"]) and may_enter(me, workspace_of_room(t["room"]))]
+    async def tasks(response: Response, room: str | None = None, status: str | None = None,
+                    assignee: str | None = None, after: int = Query(0, ge=0),
+                    limit: int | None = Query(None, ge=1, le=1000), me: dict = Depends(principal)):
+        """Every task, oldest first; or a page: `limit` of them after the id `after`. A page that may have more
+        says where the next one starts in the X-Next-After header."""
+        rows = store.list_tasks(room, status, assignee, after=after, limit=limit)
+        paged(response, rows, limit)
+        return [t for t in rows if may_enter(me, t["workspace"]) and may_enter(me, workspace_of_room(t["room"]))]
 
     @app.get("/api/tasks/{tid}")
     async def task(tid: int, _: dict = Depends(principal)):
@@ -4740,9 +4776,12 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         return {"workspace": ws, "brief": brief(ws, t)}
 
     @app.get("/api/decisions")
-    async def decisions(workspace: str | None = None, me: dict = Depends(principal)):
+    async def decisions(response: Response, workspace: str | None = None, after: int = Query(0, ge=0),
+                        limit: int | None = Query(None, ge=1, le=1000), me: dict = Depends(principal)):
         fence(me, workspace)
-        return [d for d in store.list_decisions(workspace) if may_enter(me, d.get("workspace"))]
+        rows = store.list_decisions(workspace, after=after, limit=limit)
+        paged(response, rows, limit)
+        return [d for d in rows if may_enter(me, d.get("workspace"))]
 
     @app.post("/api/decisions")
     async def add_decision(body: DecisionIn, me: dict = Depends(principal)):

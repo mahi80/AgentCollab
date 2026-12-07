@@ -11,7 +11,7 @@ import pytest
 from agentcollab import db
 from agentcollab.db import DatabaseUnavailable, PostgresDatabase, postgres_args, postgres_schema, postgres_sql
 from agentcollab.sdk import HubError
-from agentcollab.store import SCHEMA, Store, StoreError
+from agentcollab.store import SCHEMA, SCHEMA_VERSION, Store, StoreError
 
 from .conftest import ADMIN, PG_URL
 
@@ -286,3 +286,59 @@ def test_a_database_that_is_not_utf8_is_refused_with_the_fix():
     finally:
         with psycopg.connect(PG_URL, autocommit=True) as c:
             c.execute(f"drop database {name}")
+
+
+def test_a_write_in_several_steps_is_saved_whole_or_not_at_all(store, monkeypatch):
+    """A project is a workspace row and its room: when the room cannot be made, no half-made project is left."""
+    def broken(*_a, **_kw):
+        raise RuntimeError("the database went away between the two writes")
+    monkeypatch.setattr(store, "create_room", broken)
+    with pytest.raises(RuntimeError, match="went away"):
+        store.create_workspace("app", "mahi80/app")
+    assert store.get_workspace("app") is None
+    monkeypatch.undo()
+    assert store.create_workspace("app", "mahi80/app")["name"] == "app" and store.get_room("app")
+
+
+def test_transactions_nest_and_roll_back_from_the_outermost(store):
+    with pytest.raises(ValueError):
+        with store.transaction():
+            store.audit("a", "first")
+            with store.transaction():
+                store.audit("a", "second")
+            raise ValueError("undo both")
+    assert not [r for r in store.list_audit() if r["actor"] == "a"]
+    with store.transaction(), store.transaction():
+        store.audit("a", "kept")
+    assert [r["action"] for r in store.list_audit() if r["actor"] == "a"] == ["kept"]
+    assert store.db.depth == 0
+
+
+@pg_only
+def test_a_connection_lost_in_a_transaction_fails_it_and_is_reopened_after(store):
+    with pytest.raises(db.DatabaseUnavailable):
+        with store.transaction():
+            store.audit("a", "lost")
+            kill_connection(store)
+            store.audit("a", "after")
+    assert not [r for r in store.list_audit() if r["actor"] == "a"]
+    store.audit("a", "fine")                       # the next write gets a new connection
+    assert [r["action"] for r in store.list_audit() if r["actor"] == "a"] == ["fine"]
+
+
+def test_data_changes_run_once_each_and_a_newer_database_is_refused(database, monkeypatch):
+    calls = []
+    monkeypatch.setattr(Store, "MIGRATIONS", (("0050-test", "_test_change"),), raising=False)
+    monkeypatch.setattr(Store, "_test_change", lambda self: calls.append(1) or self.audit("hub", "changed"),
+                        raising=False)
+    first = Store(database)
+    assert first.ran == ["0050-test"] and calls == [1]
+    first.close()
+    again = Store(database)
+    assert again.ran == [] and calls == [1]                        # recorded: not run twice
+    recorded = {r["id"]: r for r in again._q("select * from schema_migrations")}
+    assert recorded["0050-test"]["by_version"] and recorded["schema"]["by_version"] == str(SCHEMA_VERSION)
+    again._x("update schema_migrations set by_version=? where id='schema'", (str(SCHEMA_VERSION + 1),))
+    again.close()
+    with pytest.raises(RuntimeError, match="opened by a newer AgentCollab"):
+        Store(database)

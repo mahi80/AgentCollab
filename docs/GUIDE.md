@@ -704,6 +704,10 @@ See **[docs/ARCHITECTURE.md](ARCHITECTURE.md)** for the diagrams.
 
 On every push, CI builds the image, starts both stacks, runs the smoke test against each (the public one through Caddy over HTTPS), then restarts PostgreSQL and the hub and checks that nothing is lost.
 
+**The database across versions.** A newer hub adds the columns it needs to an older database by itself, and runs each of its data changes once, recording it in the `schema_migrations` table with the version that ran it. Going back is refused: a hub will not open a database that a newer hub has opened (`this database was opened by a newer AgentCollab`), so that it cannot write rows the newer one does not expect. Back up first (`pg_dump`, or a copy of the SQLite file while the hub is stopped) if you may want to go back. Changes that take several writes are saved whole or not at all.
+
+**Paging.** `GET /api/tasks` and `GET /api/decisions` answer every row, oldest first; with `limit` (up to 1000) they answer one page, `after` the id given, and a full page has the next starting point in the `X-Next-After` header. Free text is capped: names 200 characters, titles 500, prose 200,000.
+
 **Upgrading the hub when laptops update themselves.** A laptop started with `--self-update` installs a version once two things are the same: what the hub runs, and what the repository that laptop installed from holds on `main`. So the order is: the new version reaches `main`, then the hub is deployed with it. Until the hub runs it, no laptop moves; a hub that is put back to an older version moves no laptop either (a laptop never installs an older version than its own).
 
 ### When the hub's host answers instead of the hub
