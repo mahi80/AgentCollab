@@ -19,6 +19,7 @@ from __future__ import annotations
 import calendar
 import threading
 import time
+from urllib.parse import quote
 
 import httpx
 
@@ -63,6 +64,12 @@ class GitHubApp:
     def install_url(self, state: str) -> str:
         return f"{self.web}/apps/{self.slug}/installations/new?state={state}"
 
+    def authorize_url(self, state: str, redirect: str) -> str:
+        """Sign in to GitHub as the app's user: the way back says which installations the person can see, so one
+        installed before (or changed without GitHub sending them back) is found without installing again."""
+        return (f"{self.web}/login/oauth/authorize?client_id={quote(self.client_id)}&state={state}"
+                f"&redirect_uri={quote(redirect, safe='')}")
+
     def token(self, installation: int) -> str:
         """A token of one installation, kept until five minutes before it runs out."""
         with self._lock:
@@ -85,9 +92,11 @@ class GitHubApp:
         with self._client(self.web) as c:
             r = c.post("/login/oauth/access_token", headers={"Accept": "application/json"},
                        data={"client_id": self.client_id, "client_secret": self.client_secret, "code": code})
-        user = r.json().get("access_token") if r.status_code < 400 else None
-        if not user:
-            raise GitHubError("GitHub sign-in did not finish: install the app again")
+        got = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+        user = got.get("access_token") if r.status_code < 400 else None
+        if not user:      # GitHub says why: a wrong client secret, a used or expired code, a wrong way back
+            why = got.get("error_description") or got.get("error") or f"HTTP {r.status_code}"
+            raise GitHubError(f"GitHub sign-in did not finish ({why}): try Connect GitHub again")
         with self._client(self.api) as c:
             r = c.get("/user/installations", headers={"Authorization": f"Bearer {user}"}, params={"per_page": 100})
         if r.status_code >= 400:

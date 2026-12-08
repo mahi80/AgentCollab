@@ -731,7 +731,10 @@ cannot afford to lose; your code lives in your own repositories.</p>
             if not email or not t or t["owner_email"] != email or not me.github_app:
                 return RedirectResponse(base(request) + "/spaces", 303)
             state = me.sign({"k": "github", "t": slug, "e": email, "exp": time.time() + 1800})
-            return RedirectResponse(me.github_app.install_url(quote(state)), 303)
+            # sign in first: an installation the person already has is then linked at once; with none, the way
+            # back sends them on to install (and a new installation always comes back here)
+            return RedirectResponse(me.github_app.authorize_url(quote(state), base(request) + "/github/installed"),
+                                    303)
 
         @app.get("/github/installed", include_in_schema=False)
         async def github_installed(request: Request, installation_id: int = 0, state: str = "", code: str = ""):
@@ -747,6 +750,15 @@ cannot afford to lose; your code lives in your own repositories.</p>
                 seen = await asyncio.to_thread(me.github_app.visible_to, code) if code else set()
             except GitHubError as e:
                 return RedirectResponse(base(request) + "/spaces?error=" + quote(str(e)), 303)
+            if code and not installation_id:      # signed in, not installing: an installation they already have
+                free = sorted(i for i in seen if not (o := me.by_installation(i)) or o["slug"] == slug)
+                if not free:
+                    return RedirectResponse(me.github_app.install_url(quote(state)), 303)
+                if len(free) > 1:
+                    return RedirectResponse(base(request) + "/spaces?error=" + quote(
+                        "you have the app installed on several GitHub accounts: on GitHub, uninstall it where "
+                        "this workspace should not reach, then Connect GitHub again"), 303)
+                installation_id = free[0]
             if not installation_id or installation_id not in seen:
                 return RedirectResponse(base(request) + "/spaces?error=" + quote(
                     "GitHub did not confirm that installation is yours: install the app again"), 303)

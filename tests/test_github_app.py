@@ -65,8 +65,10 @@ def made(tmp_path):
 def connect(browser, slug="acme"):
     r = browser.get(f"/github/connect/{slug}", follow_redirects=False)
     to = urlparse(r.headers["location"])
-    assert to.netloc == "github.com" and to.path == "/apps/agentcollab-test/installations/new"
-    return parse_qs(to.query)["state"][0]
+    assert to.netloc == "github.com" and to.path == "/login/oauth/authorize"      # sign in to GitHub first
+    q = parse_qs(to.query)
+    assert q["client_id"] == ["Iv1.client"] and q["redirect_uri"][0].endswith("/github/installed")
+    return q["state"][0]
 
 
 def test_an_owner_installs_the_app_and_the_hub_acts_through_it(made):
@@ -119,3 +121,33 @@ def test_the_apps_events_reach_the_right_workspace_signed_with_its_secret(made):
         "x-hub-signature-256": "sha256=" + hmac.new(SECRET.encode(), gone, hashlib.sha256).hexdigest()})
     assert r.json()["uninstalled"] and not p.tenant("acme")["github_installation"]
     assert p.settings(p.tenant("acme"))["GITHUB_WEBHOOK_SECRET"] == p.webhook_secret("acme") != SECRET
+
+
+def test_an_installation_made_before_is_linked_by_signing_in(made):
+    p, browser, sign_in, calls = made
+    r = browser.get("/github/installed", params={"state": connect(browser), "code": "c"}, follow_redirects=False)
+    assert r.headers["location"].endswith("/spaces") and p.tenant("acme")["github_installation"] == 77
+
+
+def test_with_no_installation_signing_in_goes_on_to_install(made):
+    p, browser, sign_in, calls = made
+    p.set_installation("acme", None)
+    other = p.tenant("acme")
+    assert other
+    browser.post("/spaces", data={"name": "Beta", "slug": "beta", "csrf": re.search(
+        r'name="csrf" value="(\w+)"', browser.get("/spaces").text).group(1)}, follow_redirects=False)
+    p.set_installation("beta", 77)                       # 77 is another workspace's: not offered to acme
+    state = connect(browser)
+    r = browser.get("/github/installed", params={"state": state, "code": "c"}, follow_redirects=False)
+    to = urlparse(r.headers["location"])
+    assert to.path == "/apps/agentcollab-test/installations/new" and parse_qs(to.query)["state"] == [state]
+    assert not p.tenant("acme")["github_installation"]
+
+
+def test_github_says_why_a_sign_in_failed(made):
+    p, browser, sign_in, calls = made
+    p.github_app.transport = httpx.MockTransport(lambda r: httpx.Response(
+        200, json={"error": "incorrect_client_credentials",
+                   "error_description": "The client_id and/or client_secret passed are incorrect."}))
+    r = browser.get("/github/installed", params={"state": connect(browser), "code": "c"})
+    assert "client_secret passed are incorrect" in r.text
