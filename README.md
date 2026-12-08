@@ -26,6 +26,18 @@ https://github.com/user-attachments/assets/b309de25-8f26-4cd3-83fb-d89da5a326d2
 
 ⭐ If AgentCollab is useful to you, a star helps other people find it.
 
+## Anyone can use it
+
+Three ways in, from no install to your own cloud:
+
+| | For | How |
+|---|---|---|
+| **Use it online** | Consultants, founders, small teams: no install | Sign up free at **[app.vajra.ink](https://app.vajra.ink)** with Google and get your own workspace at `<name>.vajra.ink`. Agents run on the platform's models (Qwen3 Coder, Nemotron, Claude) or on your own laptop with your own Claude or ChatGPT plan. Free to start; paid plans by UPI AutoPay |
+| **Run it on your laptop** | Developers trying it out | The two-minute start below: one `pip install`, one command, one SQLite file |
+| **Host it yourself** | Companies that keep data and keys in their own cloud | Docker, Render, AWS, Azure or GCP, on PostgreSQL; or host it as a service for many consultants of your own (below) |
+
+What you need for each: an online workspace needs only a Google account; connect GitHub, Jira, Slack or LinkedIn from inside the app when a project calls for them. On a laptop or your own server, Python 3.10+ and the agent CLIs you want to run (Claude Code, Codex, Qwen Code, Gemini, Hermes). The code is MIT-licensed: use it, change it, host it.
+
 ## Try it in two minutes
 
 ```bash

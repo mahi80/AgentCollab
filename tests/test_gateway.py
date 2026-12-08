@@ -161,7 +161,8 @@ def test_hermes_on_the_platform_gets_a_home_set_to_the_gateway(agent, monkeypatc
                    "base_url": a.url.rstrip("/") + "/llm/openrouter/v1", "api_key": a.token}
     import os
     import stat
-    assert stat.S_IMODE(os.stat(home + "/config.yaml").st_mode) == 0o600
+    if os.name != "nt":                      # Windows keeps no Unix permission bits
+        assert stat.S_IMODE(os.stat(home + "/config.yaml").st_mode) == 0o600
     monkeypatch.setenv("AGENTCOLLAB_HERMES_MODEL", "z-ai/glm-5.1")
     Worker(client=a, name="writer", command=["hermes"], platform_models=True)._env()
     assert model()["default"] == "z-ai/glm-5.1"

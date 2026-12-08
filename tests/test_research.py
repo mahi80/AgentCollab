@@ -5,6 +5,7 @@ import sys
 import time
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from agentcollab import deck, intake, research
@@ -47,7 +48,7 @@ def test_a_citation_without_its_source_is_caught():
 
 
 def test_notes_go_to_the_presenter_not_the_slide():
-    from pptx import Presentation
+    Presentation = pytest.importorskip("pptx").Presentation      # the deck export is an optional extra
     slides = Presentation(io.BytesIO(deck.pptx("d", DECK[DECK.find("# "):]))).slides
     first = slides[1]
     assert first.notes_slide.notes_text_frame.text == "Lead with the growth."
