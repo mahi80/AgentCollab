@@ -113,6 +113,13 @@ def next_steps(p: dict) -> list[dict]:
     for kind in p["stale"]:
         out.append({"say": f"Your {conns.KINDS[kind]['label']} token is nearly 60 days old and will stop working "
                            "soon.", "do": f"connect {kind}", "label": f"Renew {conns.KINDS[kind]['label']}"})
+    for w in p.get("improving", [])[:1]:
+        out.append({"say": f"“{w['title']}” is answered. Next, send the client the data request to set the "
+                           "baseline.", "do": f"data request #{w['id']}", "label": "Get the data request"})
+        out.append({"say": "Plan the 90-minute baseline workshop with their team.", "do": f"workshop #{w['id']}",
+                    "label": "Plan the workshop"})
+        out.append({"say": "Turn the answer into a board deck.", "do": f"board deck #{w['id']}",
+                    "label": "Make the board deck"})
     for d in p["decks"][:1]:
         out.append({"say": f"Your deck “{d['name']}” is done. Turn it into a LinkedIn series to bring in clients?",
                     "do": f"campaign {d['name']}", "label": "Plan posts from it"})

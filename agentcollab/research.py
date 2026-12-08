@@ -46,7 +46,9 @@ regulators, company filings, peer-reviewed work, reputable press; not content fa
 the publisher and the year of each.""")
     end = ("(leave this section out: it is added from the sources you were given)" if given else
            "(numbered as cited; only sources you actually read; never invent a URL)")
-    return f"""You research a subject and present it as a deck for {scope['audience'].lower()}.
+    how = f"\n\n{scope['guide']}\nFor this deck: follow the method and the pages above as slides." \
+        if scope.get("guide") else ""
+    return f"""You research a subject and present it as a deck for {scope['audience'].lower()}.{how}
 
 {first}
 

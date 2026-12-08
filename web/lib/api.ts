@@ -290,7 +290,7 @@ export type IntakePart = { kind: string; label: string; questions: IntakeQ[]; pl
   sandbox: { size: string; what: string; note: string } | null };
 export type Intake = { kinds: string[]; parts: IntakePart[]; heard: string; missing: string[]; can_connect: boolean; research_here?: boolean; model?: ModeQuote };
 export type IntakeAnswers = Record<string, Record<string, string | string[]>>;
-export const intake = (room: string, question: string) => change("/app/data/consult/intake", { room, question }) as Promise<Intake>;
+export const intake = (room: string, question: string, domain = "") => change("/app/data/consult/intake", { room, question, domain }) as Promise<Intake>;
 export const askConsult = (room: string, question: string, simulate = false, answers: IntakeAnswers = {}, kind = "") =>
   change("/app/data/consult", { room, question, simulate, answers, kind }) as Promise<{ id: number }>;
 export const newIntake = (text: string, kind = "", domain = "") => change("/app/data/intake", { text, kind, domain }) as Promise<Intake & { can_draft?: boolean }>;

@@ -305,6 +305,29 @@ banking; DPDP Act, GDPR, SOC 2 and accessibility otherwise), and **by when**. So
 (personal, health, payments) and what it must connect to (email, WhatsApp, a CRM, an ERP, payments, an AI model);
 research and advice add the market.
 
+### Improvement work, done as a top consulting team would
+
+When the work is about improving finance, gas distribution, a supply chain or procurement, the agent's task carries
+a playbook, written the way McKinsey, BCG and Kearney teach their consultants:
+
+- **The method:** define the question so it can be answered; break it into a MECE issue tree; write the Day-1
+  answer and the ghost deck that would prove it; spend the effort where 80% of the value is (80/20); work from the
+  client's data, with estimates marked; synthesise with "so what"; write top-down (Minto's pyramid, SCQA); and plan
+  for people and process, where most of the value is (BCG's 10-20-70).
+- **For the area:** the issue tree to start from (SCOR for supply chain; measurement, network, commercial, data and
+  process for gas), the hypotheses that often hold, the analyses (a gas balance from city gate through each DRS; a
+  close critical path; ABC-XYZ; a spend cube and Kearney's Purchasing Chessboard), the levers, the data to ask the
+  client for, and the deliverable's pages.
+- **A gate:** an answer is accepted only with the answer first, the baseline today, the target, the value in
+  rupees, the plan (30 days, 90 days, owners), how it is measured, and numbers. Otherwise it goes back to the agent
+  with what is missing.
+- **Next steps from the coach** once it is answered: the data request, ready to send to the client; a 90-minute
+  baseline workshop; the board deck, started for you; and what to track each month.
+
+The same playbook goes to a researched deck written on our servers, and to a software project's requirement when
+it is improvement work. In Consult, choosing the area changes the questions, and a box takes the numbers now and the
+target.
+
 ### New project: from a brief
 
 **Improvement work, asked as a specialist would.** When a request is about improving finance, a gas distribution

@@ -21,6 +21,9 @@ const STARTERS = [
   "Plan a 4-week LinkedIn and Instagram campaign announcing our new product, 3 posts a week.",
   "Which architecture should we choose for this, and what does each option cost over three years?",
   "Where is the largest saving in our procurement, and in which order should we go after it?",
+  "Unaccounted-for gas in our city gas network is about 4%: where is it lost, and how do we get under 2%?",
+  "Our month-end close takes 12 days in SAP and Excel: how do we get it to 5?",
+  "Distributors run out of fast movers while slow ones pile up: how do we fix OTIF and inventory together?",
   "Which market should we enter first, and what would make that the wrong call?",
 ];
 
@@ -34,24 +37,30 @@ export default function Consult({ room, tick, onDoc }: { room: string; tick: num
   const [it, setIt] = useState<Intake | null>(null);
   const [answers, setAnswers] = useState<IntakeAnswers>({});
   const [connect, setConnect] = useState<string[] | null>(null);
+  const [domain, setDomain] = useState("");        // the area of improvement picked, over what the words read as
+  const [numbers, setNumbers] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const read = useCallback((q: string) => {
     if (timer.current) clearTimeout(timer.current);
     if (q.trim().length < 12) { setIt(null); return; }
-    timer.current = setTimeout(() => { api.intake(room, q).then(setIt).catch(() => setIt(null)); }, 500);
-  }, [room]);
+    timer.current = setTimeout(() => { api.intake(room, q, domain).then(setIt).catch(() => setIt(null)); }, 500);
+  }, [room, domain]);
   useEffect(() => { read(text); }, [text, read]);
   const picked = (kind: string, key: string, dflt: string | string[]) => answers[kind]?.[key] ?? dflt;
-  const choose = (kind: string, key: string, value: string, many: boolean, dflt: string | string[]) => setAnswers((a) => {
+  const choose = (kind: string, key: string, value: string, many: boolean, dflt: string | string[]) => { if (key === "domain") setDomain(value); setAnswers((a) => {
     let v: string | string[] = value;
     if (many) { const now = (a[kind]?.[key] ?? dflt) as string[]; v = now.includes(value) ? now.filter((x) => x !== value) : [...now, value]; if (!v.length) return a; }
     return { ...a, [kind]: { ...(a[kind] || {}), [key]: v } };
-  });
+  }); };
+  // improvement work: the measures picked, for "where they are now, and where they should be"
+  const mq = it?.parts[0]?.questions.find((q) => q.key === "measure");
+  const measures: string[] = mq && it ? ([] as string[]).concat(picked(it.parts[0].kind, "measure", mq.picked)) : [];
   const load = useCallback(() => { api.consults(room).then(setD).catch((e) => setNote(String(e.message || e))); }, [room]);
   useEffect(() => { load(); }, [load, tick]);
   const send = async () => {
     setBusy(true); setNote("");
-    try { await api.askConsult(room, text, sim, answers); setText(""); setSim(false); setAnswers({}); setIt(null); load(); } catch (e) { setNote(String((e as Error).message || e)); } finally { setBusy(false); }
+    const asked = text + (numbers.trim() ? `\n\nThe numbers, now and the target: ${numbers.trim()}` : "");
+    try { await api.askConsult(room, asked, sim, answers); setText(""); setSim(false); setAnswers({}); setIt(null); setDomain(""); setNumbers(""); load(); } catch (e) { setNote(String((e as Error).message || e)); } finally { setBusy(false); }
   };
   const build = async (id: number) => {
     setBusy(true); setNote("");
@@ -106,6 +115,13 @@ export default function Consult({ room, tick, onDoc }: { room: string; tick: num
                   {" "}Change it under Team → Model.</p>;
               })()}
               {it.missing.length > 0 && <p className="trouble">Before the work can run, connect {it.missing.map((m) => CONN[m] || m).join(" and ")}. You can still ask now.</p>}
+              {measures.length > 0 && (
+                <label>Where are the numbers now, and where should they be? <span className="opt">rough is fine</span>
+                  <textarea rows={3} value={numbers} onChange={(e) => setNumbers(e.target.value)} disabled={busy}
+                    placeholder={measures.map((m) => `${m}: now …, target …`).join("\n")} />
+                  <small className="quiet">The team works as a top consulting firm would on this: the answer first, the baseline and the target, the value in rupees, quick wins in 30 days and a 90-day plan.</small>
+                </label>
+              )}
             </div>
           )}
           <div className="chips starters">{STARTERS.map((s) => <button key={s} type="button" className="chip" disabled={busy} onClick={() => setText(s)}>{s}</button>)}</div>

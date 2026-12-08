@@ -1407,7 +1407,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         if not ws:
             raise HTTPException(404, "no such project")
         status, got = await api(request, "POST", f"/api/workspaces/{quote(ws, safe='')}/consult/intake",
-                                json={"question": str(body.get("question") or "")[:8000]})
+                                json={"question": str(body.get("question") or "")[:8000],
+                                      "domain": str(body.get("domain") or "")[:60]})
         if status >= 400:
             raise HTTPException(status, err(status, got) or "no intake")
         return got

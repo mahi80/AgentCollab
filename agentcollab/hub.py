@@ -24,7 +24,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
-from . import __version__, a2a, alerts, connectors, design, gitutil, metrics, permissions, plainly, skills
+from . import __version__, a2a, alerts, connectors, design, gitutil, metrics, permissions, plainly, playbooks, skills
 from . import sandbox as sandboxes
 from .atlassian import Confluence, Jira
 from .db import DatabaseUnavailable, is_postgres
@@ -4060,7 +4060,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         from . import research
         t = store.require_task(tid)
         asked = t["detail"].split(":\n", 1)[-1].split("\n\n" + intake.SCOPE_HEAD)[0]
-        scope = research.scope_of(t["detail"])
+        scope = {**research.scope_of(t["detail"]), "guide": playbooks.guide(playbooks.area_in(t["detail"]))}
 
         def alive(what: str) -> None:
             store.note(tid, what)
@@ -4161,7 +4161,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         words, at once; nothing is made."""
         store.require_workspace(name)
         fence(me, name)
-        got = intake.read(body.question, my_profile(me).get("industries", ""), body.kind)
+        got = intake.read(body.question, my_profile(me).get("industries", ""), body.kind, body.domain)
         have = {k["kind"]: k["connected"] for k in connections_view()["kinds"]}
         if gh.target.enabled:
             have["github"] = True
@@ -4195,6 +4195,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                        if isinstance(v, dict) and isinstance(v.get("domain"), str)), "")
         scope = intake.answered(intake.read(asked, my_profile(me).get("industries", ""), body.kind, chosen),
                                 body.answers or {}, asked)
+        area = playbooks.area_in(intake.brief(scope))
         # a campaign is its own task beside the rest: its drafts are approved post by post, not read as advice
         groups = [[p for p in scope["parts"] if p["kind"] != "campaign"], [p for p in scope["parts"]
                                                                             if p["kind"] == "campaign"]]
@@ -4205,7 +4206,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             t = store.create_task(room, ("Campaign: " if campaign else "Consult: ") + consult.title(asked),
                                   f"What {me['name']} asks:\n{asked[:8000]}\n\n"
                                   + (consult.SIM_MARK + "\n\n" if body.simulate and not campaign else "")
-                                  + intake.brief({**scope, "parts": parts}) + "\n\n" + consult.ANSWER_IS,
+                                  + intake.brief({**scope, "parts": parts}) + "\n\n" + consult.ANSWER_IS
+                                  + ("" if campaign or not area else "\n\n" + playbooks.guide(area)),
                                   me["name"], "any", requires=["plan"], workspace=name, kind=consult.KIND)
             if campaign:
                 cfg, job = await asyncio.to_thread(hub_swarm), campaign_on_hub
@@ -4281,6 +4283,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if len(text) < 200:
             raise StoreError("a consulting answer is a document: the recommendation, how it was reached, three "
                              "scenarios, the next steps")
+        area = playbooks.area_in(t["detail"])
+        if area and "## Sources" not in text and (lack := playbooks.check(area, text)):
+            store.note(tid, "sent back: it lacks " + "; ".join(lack))
+            raise StoreError("not accepted yet: an improvement answer needs " + "; ".join(lack)
+                             + ". Add them and send it again (see the playbook in the task)", 422)
         return await consult_answered(t, text, body.summary or "", body.simulation, me["name"])
 
     @app.post("/api/tasks/{tid}/design")
@@ -5025,7 +5032,13 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         stale = [k for k in ("linkedin",) if k in connected and view[k].get("updated_at")
                  and time.time() - view[k]["updated_at"] > 50 * 86400]
         waiting_ = [a for a in store.list_approvals("pending") if not a.get("workspace") or a["workspace"] in seen]
+        improving = [{"id": t["id"], "workspace": t["workspace"], "title": t["title"].split(": ", 1)[-1][:80],
+                      "area": playbooks.area_in(t.get("detail") or "")}
+                     for t in sorted(own, key=lambda t: -(t.get("updated_at") or 0))
+                     if t["status"] == "done" and playbooks.area_in(t.get("detail") or "")
+                     and not t["title"].startswith("Campaign")][:1]
         return {"projects": projects, "connected": connected, "needs": needs, "recent": recent, "decks": decks,
+                "improving": improving,
                 "drafts": sum(1 for x in posts if x["status"] == "draft"), "waiting": len(waiting_),
                 "stale": stale, "profile": my_profile(me), "admin": is_admin(me), "elsewhere": elsewhere(me)}
 
@@ -5157,6 +5170,35 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         except (httpx.HTTPError, KeyError, IndexError, ValueError):
             return ""
 
+    async def coach_follow_up(me: dict, what: str, tid: int) -> dict:
+        """The next step after improvement work: the data request and the workshop, ready to send; the board
+        deck, started; the measures to track."""
+        t = store.get_task(tid)
+        if not t or not playbooks.area_in(t.get("detail") or ""):
+            return coach_view(me, f"I can't find improvement work #{tid}.")
+        fence(me, t["workspace"])
+        area, ws = playbooks.area_in(t["detail"]), t["workspace"]
+        if what == "data request":
+            return coach_view(me, "Here is the data request, ready to send to the client:\n\n"
+                              + playbooks.data_request(area, ws), chips=[f"workshop #{tid}"])
+        if what == "workshop":
+            return coach_view(me, "A baseline workshop you can run with the client's team:\n\n"
+                              + playbooks.workshop(area), chips=[f"data request #{tid}"])
+        if what == "board deck":
+            if not decides(me):
+                return coach_view(me, "A lead or an admin asks for a deck.")
+            got = await ask_consult(ws, ConsultIn(
+                question=f"Turn the answer to #{tid} ({t['title'].split(': ', 1)[-1][:120]}) into a board deck: the "
+                         "answer and the value first, then the baseline, where the value is, the plan and how it is "
+                         "measured. Use the project's documents.", kind="deck",
+                answers={"deck": {"audience": "Board or leadership", "length": "10 to 12 slides"}}), me)
+            return coach_view(me, f"Started #{got['id']}: the board deck from #{tid}. It will be in Documents.",
+                              action=f"room:{ws}")
+        meas = intake.DOMAINS[area]["measure"][:3]
+        return coach_view(me, "Track these every month, with one owner each, against the baseline and the target "
+                              "in the answer: " + ", ".join(meas) + ". Put the numbers in the project's chat on the "
+                              "first working day of each month and I'll keep them in view.")
+
     @app.get("/api/coach")
     async def coach_hello(me: dict = Depends(human)):
         """The coach's opening: a greeting from what the person did last, and their next steps."""
@@ -5181,6 +5223,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if text and coach.CANCEL.match(text) and flow:
             store.save_coach(me["name"], flow={})
             return coach_view(me, "Stopped. Anything else?")
+        if m := re.match(r"^\s*(data request|workshop|board deck|track) #(\d+)\s*$", text, re.I):
+            return await coach_follow_up(me, m.group(1).lower(), int(m.group(2)))
         if flow.get("flow") == "connect":
             return await coach_connect(me, flow["kind"], text)
         if flow.get("flow") == "profile" and (text.endswith("?") or coach.wants_connect(text)
@@ -5580,7 +5624,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             raise StoreError(f"{name} is already in stage {ws['stage']}", 409)
         if not store.artifact_by_name(name, "Requirement"):
             art = store.create_artifact(name, "Requirement", "brd", me["name"])
-            fname, data = _payload(None, None, body.requirement, "Requirement")
+            how = playbooks.guide(playbooks.area_in(body.requirement))
+            fname, data = _payload(None, None, body.requirement + (f"\n\n{how}" if how else ""), "Requirement")
             await save_version(art, fname, data, "initial requirement", me, None)
         refs = [store.require_artifact(a) for a in body.artifacts]
         store.set_stage(name, "discovery")
