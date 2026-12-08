@@ -1303,6 +1303,45 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                             "says": (t["result"] or "")[:600] if t["status"] == "done" else ""})
         return {"can": bool(me.get("decides")), "asked": out[::-1]}
 
+    @app.get("/app/data/posts", include_in_schema=False)
+    async def app_posts(request: Request, room: str):
+        """A project's social posts: drafts to approve, what is approved and when it goes out, what was posted."""
+        me = app_need(request)
+        ws = room_ws(room)
+        if not ws:
+            raise HTTPException(404, "this room is not a project")
+        status, got = await api(request, "GET", f"/api/workspaces/{quote(ws, safe='')}/posts")
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "no posts")
+        return {"can": bool(me.get("decides")), "posts": got}
+
+    @app.post("/app/data/posts/report", include_in_schema=False)
+    async def app_posts_report(request: Request):
+        app_need(request, mutate=True)
+        ws = room_ws(str((await request.json()).get("room") or ""))
+        if not ws:
+            raise HTTPException(404, "no such project")
+        status, got = await api(request, "POST", f"/api/workspaces/{quote(ws, safe='')}/posts/report")
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "no report")
+        return got
+
+    @app.post("/app/data/posts/{pid}/{what}", include_in_schema=False)
+    async def app_post_do(request: Request, pid: int, what: str):
+        """approve, reject, retry, or edit (text, at, image_url, link) one post."""
+        app_need(request, mutate=True)
+        body = await request.json()
+        if what == "edit":
+            status, got = await api(request, "PUT", f"/api/posts/{pid}", json={
+                k: body[k] for k in ("text", "at", "image_url", "link") if k in body})
+        elif what in ("approve", "reject", "retry"):
+            status, got = await api(request, "POST", f"/api/posts/{pid}/{what}")
+        else:
+            raise HTTPException(404, "unknown change")
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "that did not happen")
+        return got
+
     @app.post("/app/data/consult/intake", include_in_schema=False)
     async def app_consult_intake(request: Request):
         """What a request reads as, and what to settle before it starts (the hub's intake)."""

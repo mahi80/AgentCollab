@@ -29,7 +29,7 @@ SIGNS = {
     "deck": {3: ["deck", "presentation", "slides", "pitch", "pptx", "powerpoint", "deep research", "research report",
                  "white paper", "whitepaper", "market research", "literature review", "board pack"],
              1: ["research", "report", "study", "analysis", "landscape", "benchmark", "trends", "sources"]},
-    "campaign": {3: ["linkedin", "instagram", "facebook", "social media", "campaign", "posts", "post on",
+    "campaign": {3: ["linkedin", "instagram", "facebook", "social media", "campaign", "posts", "post",
                      "content calendar", "reel", "reels", "carousel", "hashtag", "followers"],
                  1: ["brand", "marketing", "audience", "engagement", "launch", "announce", "promote", "publish"]},
     "advice": {3: ["should we", "should i", "which market", "strategy", "go to market", "go-to-market", "pricing",
@@ -51,7 +51,10 @@ def scores(text: str) -> dict[str, int]:
 def kinds_of(text: str) -> list[str]:
     """The kinds of work in a request, strongest first; a question that is none of the others is advice."""
     s = scores(text)
-    found = sorted((k for k in KINDS if k != "advice" and s[k] >= ENOUGH), key=lambda k: -s[k])
+    top = max(s[k] for k in KINDS if k != "advice")
+    # a kind counts when its signs are strong enough, and not a passing word beside a much stronger one ("an app"
+    # in a request for posts about it)
+    found = sorted((k for k in KINDS if k != "advice" and s[k] >= max(ENOUGH, top / 2)), key=lambda k: -s[k])
     if not found:
         return ["advice"]
     if s["advice"] >= ENOUGH:

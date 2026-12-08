@@ -395,6 +395,13 @@ class Client:
         return self._call("POST", f"/api/workspaces/{workspace}/consult",
                           json={"question": question, "simulate": simulate})
 
+    def submit_campaign(self, task_id: int, plan: str, posts: list[dict]) -> dict:
+        """A campaign's drafts: each post waits for a person's approval before the hub posts it."""
+        return self._call("POST", f"/api/tasks/{task_id}/posts", json={"plan": plan, "posts": posts})
+
+    def posts(self, workspace: str) -> list[dict]:
+        return self._call("GET", f"/api/workspaces/{workspace}/posts")
+
     def swarm(self) -> dict:
         """Whether the hub plays a simulation's rounds itself: {"ready": bool, "model": str}."""
         return self._call("GET", "/api/swarm")

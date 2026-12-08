@@ -1184,10 +1184,13 @@ class Worker:
     def do_consult(self, t: dict) -> None:
         """A consulting question: worked out from the project's documents and what the agent knows, answered as
         one document that takes a position. Nothing in the code is changed."""
-        from . import consult, research
+        from . import consult, research, social
         head = self.preamble(t["room"], t) + f"\nConsulting question (task #{t['id']}):\n\n{t['detail']}\n"
         if research.wanted(t["detail"]):
             self.do_deck(t, head)
+            return
+        if social.wanted(t["detail"]):
+            self.do_campaign(t, head)
             return
         sim = ""
         with self.at_base(t) as code_at:
@@ -1216,6 +1219,23 @@ class Worker:
         text = text[start:] if 0 <= start < 600 else text
         said = re.search(r"## Recommendation\s+(.+?)(?:\n\s*\n|\n## )", text + "\n\n", re.S)
         self.client.submit_consult(t["id"], text[:200000], said.group(1).strip()[:600] if said else "", sim[:200000])
+
+    def do_campaign(self, t: dict, head: str) -> None:
+        """A social media campaign: the agent plans it and drafts every post; the hub keeps each as a draft that a
+        person approves before it is posted."""
+        from . import social
+        scope = social.scope_of(t["detail"])
+        prompt, _ = self.with_documents(
+            t, lambda docs: head + ("\nProject documents:" + docs if docs else "") + "\n\n"
+            + social.rules(scope, social.first_day()))
+        code, out = self.run_cli(prompt, task_id=t["id"], purpose="consult", edits=False)
+        if code == PAUSED:
+            return
+        plan, drafts = social.drafts(out, scope, time.time()) if code == 0 else ("", [])
+        if not drafts:
+            self.report(t["id"], f"could not draft the campaign: {out[-2000:]}", "open")
+            return
+        self.client.submit_campaign(t["id"], plan, drafts)
 
     def do_deck(self, t: dict, head: str) -> None:
         """Research and a deck: the agent searches the web with its own tools and writes the deck as one document,

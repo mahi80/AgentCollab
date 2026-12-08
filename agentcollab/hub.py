@@ -358,6 +358,28 @@ class ConsultIn(In):
     answers: dict = Field(default_factory=dict)   # the intake's questions, answered: {kind: {key: value}}
 
 
+class PostDraft(In):
+    network: str
+    text: str = Field(max_length=70000)
+    at: float = 0
+    theme: str = Field("", max_length=600)
+    image_url: str = Field("", max_length=2000)
+    image_note: str = Field("", max_length=600)
+    link: str = Field("", max_length=2000)
+
+
+class CampaignIn(In):
+    plan: str = Field("", max_length=8000)
+    posts: list[PostDraft] = Field(default_factory=list, max_length=200)
+
+
+class PostEdit(In):
+    text: str | None = Field(None, max_length=70000)
+    at: float | None = None
+    image_url: str | None = Field(None, max_length=2000)
+    link: str | None = Field(None, max_length=2000)
+
+
 class IntakeIn(In):
     question: str = Field(max_length=8000)
 
@@ -687,7 +709,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     from collections import ChainMap
 
     from . import connections as conns
-    from . import intake
+    from . import intake, social
     base_env = os.environ if env is None else env
     conn_settings: dict[str, str] = {}             # what the hub's admin connected in the app, over base_env
     env = ChainMap(conn_settings, base_env)
@@ -1006,6 +1028,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 await alert_once()
                 await tend_hooks()
                 await tend_a2a()
+                await post_due()
                 if loop.time() - last_reconcile > reconcile_interval:
                     last_reconcile = loop.time()
                     await asyncio.to_thread(lambda: None)
@@ -1025,6 +1048,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         for name, client in (("Jira", jira), ("Confluence", confluence)):
             if client.enabled:
                 print(f"  {name}: {client.url} ({'Cloud' if client.cloud else 'Data Center'})", flush=True)
+        store.posts_interrupted()
         tasks_ = [asyncio.create_task(reaper())]
         if twin.enabled:
             tasks_.append(asyncio.create_task(twin.run()))
@@ -4022,6 +4046,22 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             store.note(tid, f"the hub could not research it ({str(e)[:200] or type(e).__name__}): an agent takes it")
             await task_changed(store.update_task(tid, status="open", claimed_by=None, lease_expires=None))
 
+    async def campaign_on_hub(tid: int, cfg: dict) -> None:
+        """Draft a campaign on the hub's model; if it fails, the task goes back open for an agent."""
+        t = store.require_task(tid)
+        asked = t["detail"].split(":\n", 1)[-1].split("\n\n" + intake.SCOPE_HEAD)[0]
+        scope = social.scope_of(t["detail"])
+        try:
+            reply = await asyncio.to_thread(social.on_hub, cfg, asked, scope, app.state.http_transport)
+            plan, drafts = social.drafts(reply, scope, time.time())
+            if not drafts:
+                raise ValueError("the model drafted no post")
+            await submit_campaign(tid, CampaignIn(plan=plan, posts=[PostDraft(**d) for d in drafts]),
+                                  {"name": HUB, "kind": "agent", "admin": True})
+        except Exception as e:  # noqa: BLE001  any failure hands the work to an agent instead
+            store.note(tid, f"the hub could not draft it ({str(e)[:200] or type(e).__name__}): an agent takes it")
+            await task_changed(store.update_task(tid, status="open", claimed_by=None, lease_expires=None))
+
     @app.post("/api/workspaces/{name}/consult/intake")
     async def consult_intake(name: str, body: IntakeIn, me: dict = Depends(human)):
         """What a request is (software, a researched deck, a social campaign, advice), what to settle before it
@@ -4057,25 +4097,37 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             raise StoreError("say what you want worked out, in a sentence or more")
         room = name if store.get_room(name) else "general"
         scope = intake.answered(intake.read(asked), body.answers or {}, asked)
-        t = store.create_task(room, "Consult: " + consult.title(asked),
-                              f"What {me['name']} asks:\n{asked[:8000]}\n\n"
-                              + (consult.SIM_MARK + "\n\n" if body.simulate else "")
-                              + intake.brief(scope) + "\n\n" + consult.ANSWER_IS,
-                              me["name"], "any",
-                              requires=["plan"], workspace=name, kind=consult.KIND)
-        cfg = await asyncio.to_thread(research_here) if "deck" in scope["kinds"] else None
-        if cfg:                                   # the hub researches it itself, on its own model
-            t = store.update_task(t["id"], status="claimed", claimed_by=HUB, lease_expires=time.time() + 3600)
-            job = asyncio.create_task(research_on_hub(t["id"], cfg))
-            background.add(job)
-            job.add_done_callback(background.discard)
-        await task_changed(t)
-        await log(me["name"], "consult.asked", f"task:{t['id']}", {"workspace": name, "on_hub": bool(cfg)})
-        await say(room, f"🧭 #{t['id']}: {me['name']} asks for a consulting answer. "
-                        + ("The hub researches it on the web and writes the deck" if cfg else
-                           "The forward deployed engineer works it out")
-                        + "; the answer will be in Documents.", sender=HUB)
-        return t
+        # a campaign is its own task beside the rest: its drafts are approved post by post, not read as advice
+        groups = [[p for p in scope["parts"] if p["kind"] != "campaign"], [p for p in scope["parts"]
+                                                                            if p["kind"] == "campaign"]]
+        made = []
+        for parts in (g for g in groups if g):
+            kinds = [p["kind"] for p in parts]
+            campaign = kinds == ["campaign"]
+            t = store.create_task(room, ("Campaign: " if campaign else "Consult: ") + consult.title(asked),
+                                  f"What {me['name']} asks:\n{asked[:8000]}\n\n"
+                                  + (consult.SIM_MARK + "\n\n" if body.simulate and not campaign else "")
+                                  + intake.brief({**scope, "parts": parts}) + "\n\n" + consult.ANSWER_IS,
+                                  me["name"], "any", requires=["plan"], workspace=name, kind=consult.KIND)
+            if campaign:
+                cfg, job = await asyncio.to_thread(hub_swarm), campaign_on_hub
+            else:
+                cfg, job = (await asyncio.to_thread(research_here) if "deck" in kinds else None), research_on_hub
+            if cfg:                                   # the hub does it itself, on its own model
+                t = store.update_task(t["id"], status="claimed", claimed_by=HUB, lease_expires=time.time() + 3600)
+                run = asyncio.create_task(job(t["id"], cfg))
+                background.add(run)
+                run.add_done_callback(background.discard)
+            await task_changed(t)
+            await log(me["name"], "consult.asked", f"task:{t['id']}", {"workspace": name, "on_hub": bool(cfg)})
+            what = ("drafts the posts; each waits for your approval under Posts" if campaign else
+                    "researches it on the web and writes the deck" if "deck" in kinds else "works it out")
+            await say(room, f"{'📣' if campaign else '🧭'} #{t['id']}: {me['name']} asks for "
+                            f"{'a campaign' if campaign else 'a consulting answer'}. "
+                            + ("The hub " if cfg else "The forward deployed engineer ") + what
+                            + ("." if campaign else "; the answer will be in Documents."), sender=HUB)
+            made.append(t)
+        return {**made[0], "also": [t["id"] for t in made[1:]]}
 
     swarm_seen: dict = {"at": 0.0, "cfg": None}
 
@@ -4610,6 +4662,144 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             return {"ok": True, "said": await asyncio.to_thread(run)}
         except Exception as e:  # noqa: BLE001  whatever a service says goes back to the admin as it is
             return {"ok": False, "said": str(e)[:300] or type(e).__name__}
+
+    # ---------- social posts: drafted by an agent, approved post by post by a person, posted on time ----------
+    def post_view(p: dict) -> dict:
+        return {**p, "label": social.NETWORKS.get(p["network"], p["network"]),
+                "problems": social.problems(p["network"], p["text"], p["image_url"]),
+                "ready": social.ready(p["network"], env)}
+
+    @app.post("/api/tasks/{tid}/posts")
+    async def submit_campaign(tid: int, body: CampaignIn, me: dict = Depends(principal)):
+        """A campaign's drafts, from the agent that holds it: every post a draft until a person approves it."""
+        from . import consult
+        t = store.require_task(tid)
+        if t["kind"] != consult.KIND or not social.wanted(t["detail"]):
+            raise StoreError(f"task {tid} is not a social media campaign")
+        if t["claimed_by"] != me["name"] and not over(me, t):
+            raise HTTPException(403, f"claim task {tid} first")
+        scope = social.scope_of(t["detail"])
+        now = time.time()
+        made = []
+        for d in body.posts:
+            if d.network not in scope["networks"] or not d.text.strip():
+                continue
+            theme = (d.theme.strip() + (f" | Image: {d.image_note.strip()}" if d.image_note.strip() else "")).strip()
+            made.append(store.add_post(t["workspace"], tid, d.network, d.text.strip()[:social.LIMITS[d.network]],
+                                       d.at if d.at > now else now + 86400 * (1 + len(made)), me["name"],
+                                       d.image_url if d.image_url.startswith("https://") else "",
+                                       d.link if d.link.startswith("https://") else "", theme[:600]))
+        if not made:
+            raise StoreError("no post for the networks this campaign is for")
+        asked = t["title"].split(": ", 1)[-1]
+        plan = "# Campaign: " + asked + "\n\n## The plan\n" + (body.plan.strip() or "(none given)") + \
+            "\n\n## The posts\n| When | Where | Theme |\n|---|---|---|\n" + "\n".join(
+                f"| {time.strftime('%Y-%m-%d %H:%M', time.gmtime(p['at'] + 19800))} IST | "
+                f"{social.NETWORKS[p['network']]} | {p['theme'].split(' | Image:')[0] or '-'} |" for p in made) + \
+            "\n\nEvery post waits for a person's approval under Posts before it goes out.\n"
+        art = store.create_artifact(t["workspace"], consult.doc_name(asked, tid, "Campaign"), "doc", me["name"])
+        keep_version(art, f"campaign-{tid}.md", plan.encode(), f"the campaign of #{tid}", me["name"], "current", tid)
+        await events.emit("artifact", store.get_artifact(art["id"]))
+        t = await task_changed(store.update_task(
+            tid, status="done", lease_expires=None, result=f"{len(made)} posts drafted: each waits for your approval",
+            plan=json.dumps({"doc": {"artifact": art["id"], "name": art["name"], "posts": len(made)}})))
+        await log(me["name"], "campaign.drafted", f"task:{tid}", {"posts": len(made)})
+        await say(t["room"], f"📣 #{tid}: {len(made)} posts are drafted @{t['created_by']}. Nothing goes out until "
+                             "you approve each one under Posts.", sender=me["name"])
+        return {"task": tid, "posts": [p["id"] for p in made]}
+
+    @app.get("/api/workspaces/{name}/posts")
+    async def posts_list(name: str, me: dict = Depends(principal)):
+        store.require_workspace(name)
+        fence(me, name)
+        return [post_view(p) for p in store.list_posts(workspace=name)]
+
+    def post_for(pid: int, me: dict) -> dict:
+        p = store.require_post(pid)
+        fence(me, p["workspace"])
+        if not decides(me):
+            raise HTTPException(403, "a lead or an admin decides what is posted")
+        return p
+
+    @app.put("/api/posts/{pid}")
+    async def post_edit(pid: int, body: PostEdit, me: dict = Depends(human)):
+        """Change a post before it goes out; an approved post goes back to draft, to be approved as it now is."""
+        p = post_for(pid, me)
+        if p["status"] in ("posted", "posting"):
+            raise StoreError("it has been posted: change it on the network itself", 409)
+        fields = {k: v for k, v in body.model_dump().items() if v is not None}
+        if "image_url" in fields and fields["image_url"] and not fields["image_url"].startswith("https://"):
+            raise StoreError("the image must be a public https link")
+        if "link" in fields and fields["link"] and not fields["link"].startswith("https://"):
+            raise StoreError("the link must start with https://")
+        fields.update(status="draft", approved_by="", approved_at=None, error="")
+        p = store.update_post(pid, **fields)
+        await log(me["name"], "post.edit", f"post:{pid}", {"fields": sorted(body.model_dump(exclude_none=True))})
+        await events.emit("post", post_view(p))
+        return post_view(p)
+
+    @app.post("/api/posts/{pid}/{what}")
+    async def post_decide(pid: int, what: str, me: dict = Depends(human)):
+        """approve (it goes out at its time), reject, or retry one that failed."""
+        p = post_for(pid, me)
+        if what == "approve":
+            if p["status"] not in ("draft", "rejected"):
+                raise StoreError(f"it is {p['status']}", 409)
+            wrong = social.problems(p["network"], p["text"], p["image_url"]) or [social.ready(p["network"], env)]
+            if wrong[0]:
+                raise StoreError(wrong[0], 409)
+            p = store.update_post(pid, status="approved", approved_by=me["name"], approved_at=time.time(), error="")
+        elif what == "reject":
+            if p["status"] in ("posted", "posting"):
+                raise StoreError("it has been posted", 409)
+            p = store.update_post(pid, status="rejected", approved_by="", approved_at=None)
+        elif what == "retry":
+            if p["status"] != "failed":
+                raise StoreError("only a post that failed is tried again", 409)
+            p = store.update_post(pid, status="approved", approved_by=me["name"], approved_at=time.time(),
+                                  at=max(p["at"], time.time()), error="")
+        else:
+            raise HTTPException(404, "approve, reject or retry")
+        await log(me["name"], f"post.{what}", f"post:{pid}", {"network": p["network"]})
+        await events.emit("post", post_view(p))
+        return post_view(p)
+
+    @app.post("/api/workspaces/{name}/posts/report")
+    async def posts_report(name: str, me: dict = Depends(principal)):
+        """How the posted ones did: likes, comments and shares as each network says now."""
+        store.require_workspace(name)
+        fence(me, name)
+        out = []
+        for p in store.list_posts(workspace=name, status="posted"):
+            try:
+                got = await asyncio.to_thread(social.metrics, p, env, app.state.http_transport)
+            except (social.PostError, httpx.HTTPError):
+                got = {}
+            if got:
+                p = store.update_post(p["id"], metrics={**got, "at": time.time()})
+            out.append(post_view(p))
+        total: dict = {}
+        for p in out:
+            for k, v in (p["metrics"] or {}).items():
+                if k != "at" and isinstance(v, int):
+                    total.setdefault(p["network"], {}).setdefault(k, 0)
+                    total[p["network"]][k] += v
+        return {"posts": out, "total": total}
+
+    async def post_due() -> None:
+        """Post what is approved and due, one at a time; a failure is kept with what the network said."""
+        while (p := store.take_due_post(time.time())) is not None:
+            try:
+                pid, url = await asyncio.to_thread(social.publish, p, env, app.state.http_transport)
+                p = store.update_post(p["id"], status="posted", posted_id=pid, url=url, posted_at=time.time())
+                await log(HUB, "post.posted", f"post:{p['id']}", {"network": p["network"], "url": url})
+                room = p["workspace"] if store.get_room(p["workspace"]) else "general"
+                await say(room, f"📣 Posted on {social.NETWORKS[p['network']]}: {url or p['text'][:80]}", sender=HUB)
+            except (social.PostError, httpx.HTTPError, KeyError) as e:
+                p = store.update_post(p["id"], status="failed", error=str(e)[:500] or type(e).__name__)
+                await log(HUB, "post.failed", f"post:{p['id']}", {"network": p["network"], "why": p["error"]})
+            await events.emit("post", post_view(p))
+    app.state.post_due = post_due               # the recovery loop runs it; tests run it once
 
     # ---------- git over the hub, for workers that hold no GitHub credential (gitproxy.py) ----------
     app.state.git_transport = None             # tests put GitHub's stand-in here

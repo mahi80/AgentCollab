@@ -284,4 +284,11 @@ export type IntakeAnswers = Record<string, Record<string, string | string[]>>;
 export const intake = (room: string, question: string) => change("/app/data/consult/intake", { room, question }) as Promise<Intake>;
 export const askConsult = (room: string, question: string, simulate = false, answers: IntakeAnswers = {}) =>
   change("/app/data/consult", { room, question, simulate, answers }) as Promise<{ id: number }>;
+export type Post = { id: number; network: string; label: string; theme: string; text: string; image_url: string; link: string;
+  at: number; status: "draft" | "approved" | "posting" | "posted" | "failed" | "rejected"; approved_by: string; url: string;
+  error: string; metrics: Record<string, number>; problems: string[]; ready: string; task_id: number | null };
+export const posts = (room: string) => ask<{ can: boolean; posts: Post[] }>(`/app/data/posts?room=${encodeURIComponent(room)}`);
+export const postDo = (id: number, what: "approve" | "reject" | "retry" | "edit", body: Partial<Pick<Post, "text" | "at" | "image_url" | "link">> = {}) =>
+  change(`/app/data/posts/${id}/${what}`, body) as Promise<Post>;
+export const postsReport = (room: string) => change("/app/data/posts/report", { room }) as Promise<{ posts: Post[]; total: Record<string, Record<string, number>> }>;
 export const buildConsult = (id: number) => change(`/app/data/consult/${id}/build`, {}) as Promise<{ plan: number }>;

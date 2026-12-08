@@ -85,6 +85,29 @@ SCHEMA_VERSION = 51
 
 SCHEMA = """
 -- the hub's connections (connections.py): what its admin entered in the app, encrypted with the hub's secret
+create table if not exists posts (
+    id integer primary key,
+    workspace text not null,
+    task_id integer,
+    network text not null,
+    theme text not null default '',
+    text text not null,
+    image_url text not null default '',
+    link text not null default '',
+    at real not null,
+    status text not null default 'draft',
+    approved_by text not null default '',
+    approved_at real,
+    posted_id text not null default '',
+    url text not null default '',
+    error text not null default '',
+    metrics text not null default '{}',
+    posted_at real,
+    created_by text not null default '',
+    created_at real not null
+);
+create index if not exists posts_due on posts(status, at);
+
 create table if not exists connections (
     kind text primary key,
     data text not null,
@@ -584,7 +607,6 @@ class Store:
                 (_now(), str(SCHEMA_VERSION)))
         return ran
 
-    @_atomic
     # ---------- connections (kept encrypted; connections.py reads them) ----------
     def connections(self) -> list[dict]:
         return self._q("select * from connections order by kind")
@@ -597,6 +619,64 @@ class Store:
     def remove_connection(self, kind: str) -> int:
         return self._x("delete from connections where kind=?", (kind,))
 
+    # ---------- social posts: drafted by agents, approved by a person, posted by the hub (social.py) ----------
+    POST_FIELDS = ("network", "text", "image_url", "link", "at", "status", "approved_by", "approved_at",
+                   "posted_id", "url", "error", "metrics", "posted_at")
+
+    def add_post(self, workspace: str, task_id: int | None, network: str, text: str, at: float, by: str,
+                 image_url: str = "", link: str = "", theme: str = "") -> dict:
+        pid = self._insert("insert into posts(workspace, task_id, network, theme, text, image_url, link, at, "
+                           "status, created_by, created_at) values(?,?,?,?,?,?,?,?,'draft',?,?)",
+                           (workspace, task_id, network, theme, text, image_url, link, at, by, _now()))
+        return self.require_post(pid)
+
+    def get_post(self, pid: int) -> dict | None:
+        rows = self._q("select * from posts where id=?", (pid,))
+        if not rows:
+            return None
+        r = rows[0]
+        r["metrics"] = json.loads(r["metrics"] or "{}")
+        return r
+
+    def require_post(self, pid: int) -> dict:
+        p = self.get_post(pid)
+        if not p:
+            raise StoreError(f"no post {pid}", 404)
+        return p
+
+    def list_posts(self, workspace: str | None = None, status: str | None = None, task_id: int | None = None) \
+            -> list[dict]:
+        sql, args = "select id from posts where 1=1", []
+        for col, v in (("workspace", workspace), ("status", status), ("task_id", task_id)):
+            if v is not None:
+                sql += f" and {col}=?"
+                args.append(v)
+        return [self.require_post(r["id"]) for r in self._q(sql + " order by at, id", tuple(args))]
+
+    def update_post(self, pid: int, **fields) -> dict:
+        bad = set(fields) - set(self.POST_FIELDS)
+        if bad:
+            raise StoreError(f"not a post field: {', '.join(sorted(bad))}")
+        if "metrics" in fields:
+            fields["metrics"] = json.dumps(fields["metrics"] or {})
+        if fields:
+            sets = ", ".join(f"{k}=?" for k in fields)
+            self._x(f"update posts set {sets} where id=?", (*fields.values(), pid))  # noqa: S608 # nosec B608
+        return self.require_post(pid)
+
+    def posts_interrupted(self) -> int:
+        """Posts the hub was posting when it stopped: whether they went out is not known, so a person looks."""
+        return self._x("update posts set status='failed', error='the hub stopped while posting it: check the network "
+                       "before you post it again' where status='posting'")
+
+    def take_due_post(self, now: float) -> dict | None:
+        """One approved post whose time has come, marked as being posted so that no other loop posts it too."""
+        for r in self._q("select id from posts where status='approved' and at<=? order by at, id limit 5", (now,)):
+            if self._x("update posts set status='posting' where id=? and status='approved'", (r["id"],)):
+                return self.require_post(r["id"])
+        return None
+
+    @_atomic
     def _hash_stored_tokens(self) -> int:
         """Before 0.8 the table held tokens as they were issued. Replace each by its hash, once; the tokens
         people and agents hold keep working."""

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Sheet from "@/components/Sheet";
 import Connections from "@/components/Connections";
+import Posts from "@/components/Posts";
 import * as api from "@/lib/api";
 import { Who } from "@/lib/actors";
 import { ago, type Consult as Data, type Intake, type IntakeAnswers } from "@/lib/api";
@@ -107,6 +108,7 @@ export default function Consult({ room, tick, onDoc }: { room: string; tick: num
         {note && <p className="trouble" role="alert">{note}</p>}
         {connect && <Sheet title="Connect" onClose={() => setConnect(null)}><Connections only={connect} onChange={() => read(text)} /></Sheet>}
       </section>
+      <Posts room={room} tick={tick} />
       <section className="block">
         <h2>Questions and answers</h2>
         {!d && <p className="quiet">One moment…</p>}

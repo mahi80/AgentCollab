@@ -658,3 +658,20 @@ body:has(.home) { background-image: radial-gradient(rgba(19, 32, 28, .09) 1.2px,
 .ineeds li.miss span:first-child { color: #b3261e; font-weight: 600; }
 .iplan { margin: 6px 0 0; padding-left: 20px; font-size: 13px; color: #555; }
 @media (max-width: 640px) { .iq { grid-template-columns: 1fr; } .ineeds li { grid-template-columns: 1fr auto; } .ineeds li .quiet { display: none; } }
+
+/* social posts: each waits for a person's approval */
+.postlist { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 10px; }
+.post { border: 1px solid #e3e3ea; border-radius: 14px; padding: 12px 14px; background: #fff; }
+.post.draft { border-color: #ffd28a; background: #fffaf0; }
+.post.posted { border-color: #b9e4c9; }
+.post.failed { border-color: #f2b8b5; }
+.post-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.post .net { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: #fff; font-weight: 700; font-size: 13px; }
+.post.linkedin .net { background: #0a66c2; } .post.facebook .net { background: #1877f2; }
+.post.instagram .net { background: linear-gradient(45deg, #f58529, #dd2a7b, #8134af); }
+.post .pill { margin-left: auto; font-size: 12px; padding: 2px 10px; border-radius: 99px; background: #f1f1f5; }
+.post .pill.draft { background: #ffe9c2; } .post .pill.posted { background: #e3f7ea; color: #17643a; } .post .pill.failed { background: #fde7e6; color: #b3261e; }
+.post-text { white-space: pre-wrap; margin: 8px 0; line-height: 1.5; }
+.post-edit { display: grid; gap: 8px; margin-top: 8px; }
+.post-edit label { display: grid; gap: 4px; font-size: 13px; }
+.posts .count { font-size: 14px; color: #a15c00; font-weight: 600; }

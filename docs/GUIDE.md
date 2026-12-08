@@ -312,6 +312,25 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   searches run through OpenRouter's web plugin and the sources are taken from its citations, so every link was
   really read. No laptop is needed. If it fails, the task goes back open for an agent.
 
+### Social posts: drafted for you, approved by you
+
+A campaign from Consult (LinkedIn, a Facebook Page, Instagram Business) is planned and drafted by an agent, or by
+the hub on its own model. Every post lands under **Posts** in the Consult tab as a draft. Nothing is posted until a
+lead or an admin presses **Approve**; **Edit** changes the text, time, image or link (an approved post goes back to
+draft), **Turn down** drops it. The hub posts each approved post at its time and reports a failure with what the
+network said (**Try again** after fixing it). **How did they do** reads likes, comments and shares.
+
+Connect the networks under Account → Connections:
+
+| Network | What to give | Where it comes from |
+|---|---|---|
+| LinkedIn | an access token, and who posts (`urn:li:person:…` or `urn:li:organization:…`) | a LinkedIn developer app: *Share on LinkedIn* (`w_member_social`) to post as a person; posting as a company page needs the *Community Management API* (`w_organization_social`), which LinkedIn reviews. Tokens last 60 days. |
+| Facebook Page | the Page ID and a Page access token | a Meta developer app (Business type) with `pages_manage_posts` and `pages_read_engagement`; a long-lived Page token from the Graph API Explorer |
+| Instagram Business | the Instagram business account ID and the token of the Page it is linked to | the same Meta app, with `instagram_basic` and `instagram_content_publish`. Instagram posts need an image at a public https link. |
+
+While a Meta app is in development mode it can post to the pages of people who have a role on the app, which is
+enough for your own pages; posting for other businesses needs Meta's App Review.
+
 ### Connections: GitHub, Jira and the rest, set in the app
 
 An admin opens their account (top right) → **Connections** and fills in what the hub's projects may reach:
