@@ -119,3 +119,21 @@ def test_an_improvement_brief_is_drafted_as_a_specialist_would(database, tmp_pat
         said = asked[-1]["messages"][-1]["content"]
         assert "Value at stake" in said and "gas distribution (cgd) improvement" in said
         assert "UFG: now 4%, target 2%" in said and "Where does it hurt today?" in said
+
+
+def test_five_more_areas_are_read_from_the_words():
+    cases = {
+        "Our discom has 22% AT&C losses and collection efficiency of 85%": ("Power distribution", "AT&C loss %"),
+        "Attrition in our call centre is 45% and hiring takes 40 days on Darwinbox": (
+            "HR and workforce", "Attrition % (and in the first year)"),
+        "Too many deviations and repeat OOS before a USFDA audit; batch release takes 20 days": (
+            "Pharma manufacturing and quality", "Batch release cycle time"),
+        "Loan turnaround time from application to disbursal is 9 days; drop-offs during KYC are high": (
+            "Banking operations", "Turnaround time (application to disbursal)"),
+        "OEE on our press line is 55% with long changeovers and scrap at 6%": ("Manufacturing operations", "OEE %"),
+    }
+    for text, (label, measure) in cases.items():
+        q = pick(text)
+        assert q["domain"] == label and measure in q["measure"], (text, q["domain"], q["measure"])
+    assert pick("Too many deviations and repeat OOS before a USFDA audit")["industry"] == "Pharma and life sciences"
+    assert "People leave too soon (attrition)" in pick("Attrition is 45%")["pain"]

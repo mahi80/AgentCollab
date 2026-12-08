@@ -88,3 +88,13 @@ def test_a_researched_deck_follows_the_areas_pages():
     scope = {"audience": "Board or leadership", "sources": 10, "slides": 11, "out": "Both",
              "guide": playbooks.guide("supply_chain")}
     assert "ABC-XYZ" in research.rules(scope, given=True)
+
+
+def test_every_area_has_a_full_playbook():
+    for k, d in intake.DOMAINS.items():
+        p = playbooks.PLAYBOOKS[k]
+        assert all(len(p[x]) >= 4 for x in ("tree", "hypotheses", "analyses", "levers", "data", "pages")), k
+        assert playbooks.follow_ups(d["label"])[-1] == playbooks.FOLLOW[k]
+        assert playbooks.data_request(k) and playbooks.workshop(k)
+    assert "energy audit by feeder" in playbooks.guide("power").lower()
+    assert "SMED" in playbooks.guide("Manufacturing operations")
