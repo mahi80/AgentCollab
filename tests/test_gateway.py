@@ -90,16 +90,16 @@ def test_streams_pass_through_and_are_counted(gw):
 def test_strangers_unknown_providers_missing_keys_and_the_budget(gw, monkeypatch):
     p, c, token, seen, slug = gw
     url = f"{at(slug)}/llm/openai/v1/chat/completions"
-    assert c.post(url, json={"model": "m"}).status_code == 401
+    assert c.post(url, json={"model": "nemotron"}).status_code == 401
     assert c.post(url, headers={"Authorization": "Bearer sk-someone-elses"}, json={}).status_code == 401
     assert c.post(f"{at(slug)}/llm/mistral/v1/x", headers={"x-api-key": token}).status_code == 404
     p.gateway.keys.pop("openai")
     assert c.post(url, headers={"x-api-key": token}, json={}).status_code == 503
     p.gateway.keys["openai"] = KEYS["openai"]
     monkeypatch.setitem(plat.PLANS["free"], "window", 15)
-    assert c.post(url, headers={"x-api-key": token}, json={"model": "m"}).status_code == 200     # 10 tokens
-    assert c.post(url, headers={"x-api-key": token}, json={"model": "m"}).status_code == 200     # 20: now over
-    r = c.post(url, headers={"x-api-key": token}, json={"model": "m"})
+    assert c.post(url, headers={"x-api-key": token}, json={"model": "nemotron"}).status_code == 200     # 10 tokens
+    assert c.post(url, headers={"x-api-key": token}, json={"model": "nemotron"}).status_code == 200     # 20: now over
+    r = c.post(url, headers={"x-api-key": token}, json={"model": "nemotron"})
     assert r.status_code == 429 and "five-hour model allowance" in r.text and "frees up in about 4 h" in r.text
     assert len(seen) == 2
     used = c.get(f"{at(slug)}/llm/usage", headers={"x-api-key": token}).json()
@@ -107,9 +107,9 @@ def test_strangers_unknown_providers_missing_keys_and_the_budget(gw, monkeypatch
     assert used["providers"] == ["anthropic", "openai", "openrouter"]
     # what was used more than five hours ago no longer counts
     p.gateway.db.execute("update spend set at=at-?", (5 * 3600 + 1,))
-    assert c.post(url, headers={"x-api-key": token}, json={"model": "m"}).status_code == 200
+    assert c.post(url, headers={"x-api-key": token}, json={"model": "nemotron"}).status_code == 200
     monkeypatch.setitem(plat.PLANS["free"], "week", 25)
-    r = c.post(url, headers={"x-api-key": token}, json={"model": "m"})
+    r = c.post(url, headers={"x-api-key": token}, json={"model": "nemotron"})
     assert r.status_code == 429 and "this week's" in r.text
     assert c.get(f"{at(slug)}/llm/usage").status_code == 401
 
@@ -230,5 +230,24 @@ def test_a_paid_plan_carries_on_as_extra_usage(gw, monkeypatch):
     monkeypatch.setitem(plat.PLANS["free"], "window", 5)
     monkeypatch.setattr(p, "limits", lambda s, plan: {"window": 5, "week": None, "extra": True})
     for _ in range(3):
-        assert c.post(url, headers={"x-api-key": token}, json={"model": "m"}).status_code == 200
+        assert c.post(url, headers={"x-api-key": token}, json={"model": "nemotron"}).status_code == 200
     assert p.gateway.extra_used(slug) == 20            # the first call was inside the allowance; the next two extra
+
+
+def test_a_stronger_model_spends_more_of_the_allowance(gw):
+    p, c, token, seen, slug = gw
+    url = f"{at(slug)}/llm/openai/v1/chat/completions"
+    c.post(url, headers={"x-api-key": token}, json={"model": "claude-sonnet-5-5"})           # 10 tokens, 3 a token
+    c.post(url, headers={"x-api-key": token}, json={"model": "qwen/qwen3-coder"})            # 10 tokens, 0.4
+    assert p.gateway.window(slug, 3600) == 30 + 4
+    assert p.gateway.used(slug)["tokens"] == 20                                             # tokens kept as tokens
+
+
+def test_qwen_code_on_the_platform_uses_qwen3_coder_through_the_gateway(agent, monkeypatch):
+    from agentcollab.worker import QWEN_MODEL, Worker
+    a = agent("coder", "qwen-code")
+    env = Worker(client=a, name="coder", command=["qwen"], platform_models=True)._env()
+    assert env["OPENAI_BASE_URL"] == a.url.rstrip("/") + "/llm/openrouter/v1" and env["OPENAI_MODEL"] == QWEN_MODEL
+    monkeypatch.setenv("AGENTCOLLAB_QWEN_MODEL", "qwen/qwen3-coder-30b-a3b-instruct")
+    again = Worker(client=a, name="coder", command=["qwen"], platform_models=True)._env()
+    assert again["OPENAI_MODEL"].endswith("30b-a3b-instruct")

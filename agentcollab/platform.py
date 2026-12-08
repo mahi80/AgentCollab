@@ -42,6 +42,7 @@ from urllib.parse import quote
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
+from . import credits
 from . import db as dbmod
 from .billing import MAX_DEBIT, Billing, PaymentError, PhonePe, buys, guide_rows, rupees
 from .gateway import Gateway
@@ -131,6 +132,7 @@ class Platform:
         dbmod.add_missing_columns(self.db, SCHEMA)
         self.github_app = github_app
         self.gateway = Gateway(self.db, gateway_keys or {}, gateway_transport, gateway_bases)
+        self.gateway.rates = credits.table(billing_env or {})
         self.searxng = searxng.rstrip("/")
         self.funds: dict = {}                   # OpenRouter credit, as last read (check_funds)
         self.low_funds = float((billing_env or {}).get("AGENTCOLLAB_GATEWAY_LOW_FUNDS") or 5)
@@ -667,6 +669,7 @@ cannot afford to lose; your code lives in your own repositories.</p>
 
             def allowance(n: int | None) -> str:
                 return "no limit" if n is None else f"{n:,}"
+            extra_said = f"; extra usage: {extra_now:,} credits" if extra_now else ""
             frees = ("" if not stand["over"] else
                      f" Over the {'weekly' if 'week' in stand['over'] else 'five-hour'} limit"
                      + (": carrying on as extra usage." if stand["extra"] else
@@ -678,7 +681,7 @@ cannot afford to lose; your code lives in your own repositories.</p>
             plans = "".join(
                 f"<tr><td><b>{p.title()}</b></td><td>{rupees(bl.prices[p]) + ' a month' if bl.prices[p] else 'free'}"
                 f"</td><td>{lim['projects'] or 'any'} projects, {lim['agents'] or 'any'} agents, "
-                f"{lim['people'] or 'any'} people<br>{allowance(lim['window'])} tokens in any five hours, "
+                f"{lim['people'] or 'any'} people<br>{allowance(lim['window'])} credits in any five hours, "
                 f"{allowance(lim['week'])} a week<br><span class='note'>a month of steady use: roughly "
                 f"{buys(lim['tokens'])}</span></td><td>"
                 + ("current" if p == t["plan"] else (
@@ -693,17 +696,29 @@ cannot afford to lose; your code lives in your own repositories.</p>
                 + (f"<a href='{base(request)}/billing/{slug}/invoice/{c['order_id']}'>Invoice</a>"
                    if c["state"] == "paid" else "") + "</td></tr>" for c in bl.charges(slug))
             guide = "".join(f"<tr><td>{html.escape(w)}</td><td>{t_}</td><td>{n}</td></tr>" for w, t_, n in guide_rows())
+            week = PLANS["pro"]["week"] or 0
+            models = "".join(
+                f"<tr><td>{html.escape(name)}</td><td>{credits.rate(key, '', me.gateway.rates):g}</td>"
+                f"<td>{html.escape(good)}</td><td>{int(week / max(credits.rate(key, '', me.gateway.rates), 0.01)):,}"
+                f" tokens</td></tr>" for name, key, good in credits.GUIDE)
             cancel = (f"<form method='post' action='{base(request)}/billing/{slug}/cancel'>"
                       f"<input type='hidden' name='csrf' value='{csrf(email)}'><button class='link'>Cancel the paid "
                       f"plan</button></form>" if b and b["state"] in ("active", "pending") else "")
             return page("Billing", f"""
 <h1>{html.escape(t['name'])}: billing</h1>
-<p class="lede">Plan <b>{t['plan'].title()}</b>{f' · {state}' if state else ''}. Model tokens in the last five hours:
+<p class="lede">Plan <b>{t['plan'].title()}</b>{f' · {state}' if state else ''}. Credits used in the last five hours:
 {stand['five_hours']:,} of {allowance(stand['window'])}; in the last seven days: {stand['week']:,} of
-{allowance(stand['week_cap'])}.{frees} This month: {used:,}{f', of which {extra_now:,} extra' if extra_now else ''}.</p>
+{allowance(stand['week_cap'])}.{frees} Model tokens this month: {used:,}{extra_said}.</p>
 {f'<p class="error">{html.escape(error)}</p>' if error else ''}
 {'' if bl.on else '<p class="note">Payments are not switched on for this platform yet.</p>'}
 <table><tr><th>Plan</th><th>Price</th><th>Includes</th><th></th></tr>{plans}</table>
+<h2>Credits and models</h2>
+<p class="note">A plan's allowance is in credits, so it means the same whichever model your agents use. A token of
+Nemotron 3 Ultra, the default, is one credit; a model that costs more counts for more. Choose the stronger model
+where accuracy matters and the lighter one for the rest.</p>
+<table><tr><th>Model</th><th>Credits a token</th><th>Good for</th><th>A Pro week buys about</th></tr>
+{models}
+</table>
 <h2>What tokens get you</h2>
 <p class="note">Rough guides: agents re-read the code and documents they work on, so a large repository, a stronger
 model or more review rounds take more. Agents that run on your own laptop with your own Claude or ChatGPT plan use
@@ -713,7 +728,7 @@ none of these.</p>
 </table>
 <p class="note">Prices include 18% GST. Like Claude's own plans, each plan's allowance refills as it goes: what you used
 more than five hours ago (or seven days, for the weekly limit) no longer counts. On the free plan, past a limit you
-wait for it to free up. A paid plan carries on as extra usage at {rupees(bl.rate)} per million tokens, added to the
+wait for it to free up. A paid plan carries on as extra usage at {rupees(bl.rate)} per million credits, added to the
 next month's payment; one payment is at most {rupees(MAX_DEBIT)}. You approve the monthly payment once
 in your UPI app; PhonePe tells you a day before each one.</p>
 {cancel}

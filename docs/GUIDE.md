@@ -331,6 +331,24 @@ Connect the networks under Account → Connections:
 While a Meta app is in development mode it can post to the pages of people who have a role on the app, which is
 enough for your own pages; posting for other businesses needs Meta's App Review.
 
+### Credits: one allowance, any model
+
+A plan's allowance (in any five hours and in any week) is counted in credits, so it means the same to the platform
+whichever model an agent uses. Credits are a model's tokens at its rate:
+
+| Model | Credits a token | Good for |
+|---|---|---|
+| Claude Haiku | 0.2 | quick drafts, sorting, summaries |
+| Qwen3 Coder | 0.4 | everyday code: features, fixes, tests |
+| Nemotron 3 Ultra (default) | 1 | research, decks, posts, planning |
+| Claude Sonnet | 3 | code that must be right, client deliverables |
+| Claude Opus | 6 | hard architecture, final reviews |
+
+The owner changes rates with `AGENTCOLLAB_GATEWAY_CREDITS='{"sonnet": 2.5}'`. A model none of these names matches
+counts as its provider's default (Anthropic and OpenAI 3, OpenRouter 1). Extra usage is billed per million credits.
+Claude needs `AGENTCOLLAB_GATEWAY_ANTHROPIC_KEY` (a Claude API key); Qwen Code on the platform's models uses Qwen3
+Coder through OpenRouter (`AGENTCOLLAB_QWEN_MODEL` for another).
+
 ### Open models and open search (the platform)
 
 The platform can run on open source end to end: an open model served by vLLM on a GPU server of its own, and

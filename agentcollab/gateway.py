@@ -3,7 +3,8 @@
 A workspace calls https://<name>.<domain>/llm/<provider>/... with one of its own tokens (an agent's, a person's,
 or its hub's) where the provider's key would go. The gateway checks the token against that workspace, puts the
 platform's key in its place, passes the call on (streams included), and records the tokens it used against the
-workspace, per month, model and agent. Its plan allows so many tokens in any five hours and in any seven days, as
+workspace, per month, model and agent. Its plan allows so many credits (tokens at their model's rate: credits.py) in
+any five hours and in any seven days, as
 Claude's own plans do; past either, calls wait for the window to move on, or, on a paid plan with AutoPay, go on as
 extra usage, billed at the end of the month.
 
@@ -25,6 +26,8 @@ import time
 from typing import Any
 
 import httpx
+
+from . import credits
 
 PROVIDERS: dict[str, dict[str, Any]] = {
     "anthropic": {"base": "https://api.anthropic.com", "env": "AGENTCOLLAB_GATEWAY_ANTHROPIC_KEY",
@@ -105,12 +108,15 @@ class Gateway:
         if self.bases.get("open"):           # an open-model server may want no key at all
             given.setdefault("open", "none")
         self.keys = {p: k for p, k in given.items() if self.bases.get(p)}
+        self.rates = credits.table()
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(600, connect=15), transport=transport)
 
     @classmethod
     def from_env(cls, db, env, transport=None) -> Gateway:
-        return cls(db, {p: env.get(c["env"], "") for p, c in PROVIDERS.items()}, transport,
-                   {p: env.get(c["url_env"], "") for p, c in PROVIDERS.items() if c.get("url_env")})
+        g = cls(db, {p: env.get(c["env"], "") for p, c in PROVIDERS.items()}, transport,
+                {p: env.get(c["url_env"], "") for p, c in PROVIDERS.items() if c.get("url_env")})
+        g.rates = credits.table(env)
+        return g
 
     async def funds(self) -> dict:
         """What is left to spend at OpenRouter: the account's credit, and this key's own limit if it has one. {}
@@ -149,13 +155,13 @@ class Gateway:
                 "models": [dict(r) for r in rows]}
 
     def window(self, slug: str, seconds: int, now: float | None = None) -> int:
-        """Tokens a workspace used in the last `seconds`."""
+        """Credits a workspace used in the last `seconds`."""
         since = (now or time.time()) - seconds
         rows = self.db.query("select coalesce(sum(tokens), 0) as n from spend where slug=? and at>?", (slug, since))
         return int(rows[0]["n"] or 0)
 
     def extra_used(self, slug: str, when: str | None = None) -> int:
-        """Tokens used past the plan's limits in a month (YYYY-MM): what is billed as extra usage."""
+        """Credits used past the plan's limits in a month (YYYY-MM): what is billed as extra usage."""
         when = when or month()
         y, m = int(when[:4]), int(when[5:7])
         start = calendar.timegm((y, m, 1, 0, 0, 0))
@@ -185,8 +191,10 @@ class Gateway:
         self.db.execute("delete from spend where at<?", ((now or time.time()) - 35 * 86400,))
 
     def record(self, slug: str, provider: str, model: str, agent: str, seen: dict, extra: bool = False) -> None:
+        # the windows and the bill count credits: tokens at the model's rate (credits.py); `usage` keeps the tokens
+        used = credits.of(seen["in"] + seen["out"], model, provider, self.rates)
         self.db.execute("insert into spend(slug, at, tokens, extra) values(?,?,?,?)",
-                        (slug, time.time(), seen["in"] + seen["out"], 1 if extra else 0))
+                        (slug, time.time(), used, 1 if extra else 0))
         self.db.execute(
             "insert into usage(slug, month, provider, model, agent, requests, input_tokens, output_tokens) "
             "values(?,?,?,?,?,1,?,?) on conflict(slug, month, provider, model, agent) do update set "

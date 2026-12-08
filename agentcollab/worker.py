@@ -31,6 +31,7 @@ from .sdk import Client, HubBlocked, HubError
 from .winproc import NO_WINDOW
 
 HERMES_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"   # Hermes's model on the platform's gateway, unless set
+QWEN_MODEL = "qwen/qwen3-coder"                     # Qwen Code's model on the platform's gateway, unless set
 
 PRESETS: dict[str, list[str]] = {
     # JSON = exact token usage and cost. `--setting-sources user`: a headless claude otherwise runs the hooks in
@@ -532,6 +533,10 @@ class Worker:
         out = {"ANTHROPIC_BASE_URL": f"{llm}/anthropic", "ANTHROPIC_AUTH_TOKEN": token, "ANTHROPIC_API_KEY": "",
                "OPENAI_BASE_URL": f"{llm}/openai/v1", "OPENAI_API_KEY": token,
                "OPENROUTER_BASE_URL": f"{llm}/openrouter/v1", "OPENROUTER_API_KEY": token}
+        if self.command and Path(self.command[0]).name.split(".")[0] == "qwen":
+            # Qwen Code speaks OpenAI's API: here it is pointed at OpenRouter for Qwen3 Coder, through the gateway
+            out.update({"OPENAI_BASE_URL": f"{llm}/openrouter/v1",
+                        "OPENAI_MODEL": os.environ.get("AGENTCOLLAB_QWEN_MODEL") or QWEN_MODEL})
         if self.command and Path(self.command[0]).name.split(".")[0] == "hermes":
             via = "open" if os.environ.get("AGENTCOLLAB_HERMES_VIA") == "open" else "openrouter"
             out["HERMES_HOME"] = self.hermes_home(f"{llm}/{via}/v1", token)
