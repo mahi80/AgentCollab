@@ -55,7 +55,9 @@ PLANS: dict[str, dict[str, int | None]] = {
 }
 RESERVED = {"app", "www", "api", "admin", "console", "platform", "mail", "smtp", "status", "docs", "help", "support",
             "static", "auth", "login", "signup", "billing", "dashboard", "hub", "agentcollab", "blog", "cdn", "ns1",
-            "ns2", "test", "dev", "staging", "gateway", "runner", "runners"}
+            "ns2", "test", "dev", "staging", "gateway", "runner", "runners", "pilot"}
+# more names the operator's DNS already uses for something else: AGENTCOLLAB_PLATFORM_RESERVED=pilot,demo
+RESERVED |= {n.strip().lower() for n in os.environ.get("AGENTCOLLAB_PLATFORM_RESERVED", "").split(",") if n.strip()}
 SLUG = re.compile(r"^[a-z][a-z0-9-]{1,28}[a-z0-9]$")
 SESSION = "acp_session"       # the platform's own sign-in (on the platform's address only)
 SIGNIN = "acp_signin"         # what a Google sign-in remembers while the browser is away
