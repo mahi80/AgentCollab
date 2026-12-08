@@ -105,3 +105,12 @@ def test_with_a_model_the_coach_answers_from_the_persons_profile(database, tmp_p
         assert got["say"].startswith("Pitch the GLP-1 deck") and not got.get("fallback")
         system = asked[-1]["messages"][0]["content"]
         assert "Pharma and healthcare" in system and "Never ask for a password" in system
+
+
+def test_the_coach_learns_the_persons_name(database, tmp_path):
+    assert coach.name_in("Maahi my name") == "Maahi" and coach.name_in("call me maahi") == "Maahi"
+    assert coach.name_in("I'm busy") == "" and coach.name_in("I am done.") == ""
+    with TestClient(hub(database, tmp_path)) as c:
+        c.get("/api/coach", headers=H)                       # it starts asking about the person
+        assert say(c, "my name is Maahi")["say"].startswith("Nice to meet you, Maahi")
+        assert ", Maahi!" in c.get("/api/coach", headers=H).json()["say"]

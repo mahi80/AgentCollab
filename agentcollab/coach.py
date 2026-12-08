@@ -125,9 +125,27 @@ def next_steps(p: dict) -> list[dict]:
     return out[:4]
 
 
+NAMED = re.compile(r"^\s*(?:my name is|my name's|call me|i am|i'm|this is)\s+([A-Za-z][A-Za-z'-]{0,30})"
+                   r"(?:\s+([A-Za-z][A-Za-z'-]{0,30}))?\s*[.!]?\s*$", re.I)
+
+
+NAMED_AFTER = re.compile(r"^\s*([A-Za-z][A-Za-z'-]{0,30})(?:\s+(?!is\b)([A-Za-z][A-Za-z'-]{0,30}))?\s+(?:is\s+)?my name"
+                         r"\s*[.!]?\s*$", re.I)
+
+
+def name_in(text: str) -> str:
+    """The name a person gives ("call me Maahi", "Maahi is my name"), or ''. Only a name: "I'm busy" is not."""
+    m = NAMED.match(text) or NAMED_AFTER.match(text)
+    if not m or m.group(1).lower() in {"a", "an", "the", "not", "busy", "fine", "good", "ok", "okay", "done",
+                                        "here", "back", "new", "working", "looking", "trying", "going", "sure"}:
+        return ""
+    return " ".join(w[:1].upper() + w[1:] for w in m.groups() if w)
+
+
 def greeting(name: str, p: dict, hour: int) -> str:
     when = "Good morning" if hour < 12 else "Good afternoon" if hour < 17 else "Good evening"
-    first = name.split()[0].split("@")[0].capitalize() if name else ""
+    given = (p.get("profile") or {}).get("name") or ""
+    first = given.split()[0] if given else name.split()[0].split("@")[0].capitalize() if name else ""
     lines = [f"{when}{', ' + first if first else ''}!"]
     if p["recent"]:
         r = p["recent"][0]
@@ -141,6 +159,7 @@ def greeting(name: str, p: dict, hour: int) -> str:
 def context(name: str, p: dict) -> str:
     """The person, as the model is told about them before it answers."""
     prof = p["profile"]
+    name = prof.get("name") or name
     parts = [f"You coach {name}, an independent consultant using Vajra (AgentCollab): agents build software, "
              "research decks and draft social posts for their clients, and people approve what matters.",
              "Their profile: " + ("; ".join(f"{k}: {v}" for k, v in prof.items() if k != "coach") or "not told yet"),

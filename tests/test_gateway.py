@@ -199,3 +199,19 @@ def test_without_an_open_server_there_is_no_open_provider(tmp_path):
     from agentcollab.gateway import Gateway
     g = Gateway(connect(str(tmp_path / "g.db")), {"open": "k"})
     assert "open" not in g.keys
+
+
+def test_what_is_left_at_openrouter_is_read(tmp_path):
+    import asyncio
+
+    from agentcollab.db import connect
+    from agentcollab.gateway import Gateway
+
+    def answer(r: httpx.Request) -> httpx.Response:
+        assert r.headers["authorization"] == "Bearer sk-or-x"
+        if r.url.path == "/api/v1/credits":
+            return httpx.Response(200, json={"data": {"total_credits": 10, "total_usage": 7.25}})
+        return httpx.Response(200, json={"data": {"usage": 7.25, "limit": 20, "limit_remaining": 12.75}})
+    g = Gateway(connect(str(tmp_path / "g.db")), {"openrouter": "sk-or-x"}, httpx.MockTransport(answer))
+    assert asyncio.run(g.funds()) == {"balance": 2.75, "key_left": 12.75, "used": 7.25}
+    assert asyncio.run(Gateway(connect(str(tmp_path / "h.db")), {}).funds()) == {}

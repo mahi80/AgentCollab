@@ -4938,7 +4938,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             return coach_view(me, "Stopped. Anything else?")
         if flow.get("flow") == "connect":
             return await coach_connect(me, flow["kind"], text)
-        if flow.get("flow") == "profile" and (text.endswith("?") or coach.wants_connect(text)):
+        if flow.get("flow") == "profile" and (text.endswith("?") or coach.wants_connect(text)
+                                               or coach.name_in(text)):
             store.save_coach(me["name"], flow={})      # a question or a request, not an answer: the rest can wait
             flow = {}
         if flow.get("flow") == "profile":
@@ -4960,6 +4961,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                                       "approval under Posts.", action=f"room:{flow['workspace']}")
             return coach_view(me, "OK, not now.")
         low = text.lower()
+        if given := coach.name_in(text):
+            store.save_coach(me["name"], profile={**c["profile"], "name": given})
+            return coach_view(me, f"Nice to meet you, {given}! I'll call you that from now on.")
         if kind := coach.wants_connect(text):
             store.save_coach(me["name"], flow={})
             return await coach_connect(me, kind, None)

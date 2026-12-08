@@ -30,6 +30,7 @@ import hashlib
 import hmac
 import html
 import json
+import logging
 import os
 import re
 import secrets
@@ -47,6 +48,8 @@ from .gateway import Gateway
 from .github import GitHubError, verify_signature
 from .github_app import GitHubApp
 from .signin import Google, SignInError
+
+log = logging.getLogger("agentcollab.platform")
 
 # What each plan allows. None: no limit.
 # What each plan allows: projects, agents and people in the workspace, and the model tokens a month it gets through
@@ -127,6 +130,8 @@ class Platform:
         self.github_app = github_app
         self.gateway = Gateway(self.db, gateway_keys or {}, gateway_transport, gateway_bases)
         self.searxng = searxng.rstrip("/")
+        self.funds: dict = {}                   # OpenRouter credit, as last read (check_funds)
+        self.low_funds = float((billing_env or {}).get("AGENTCOLLAB_GATEWAY_LOW_FUNDS") or 5)
         self.swarm_model = swarm_model
         self.research_model = research_model
         self.billing = Billing(self.db, phonepe, PLANS, billing_env or {},
@@ -278,6 +283,17 @@ class Platform:
     async def tick(self, now: float | None = None) -> None:
         for slug, _ in await asyncio.to_thread(self.billing.tick, now):
             await self.apply_billing(slug)
+        await self.check_funds()
+
+    async def check_funds(self) -> dict:
+        """What is left at OpenRouter, kept for the console; a warning in the log when it runs low."""
+        got = await self.gateway.funds()
+        self.funds = {**got, "at": time.time()} if got else {}
+        known = [v for k, v in got.items() if k in ("balance", "key_left")]
+        left = min(known) if known else None
+        if left is not None and left < self.low_funds:
+            log.warning("OpenRouter credit is low: $%.2f left. Top it up at https://openrouter.ai/credits", left)
+        return self.funds
 
     async def _tick_forever(self) -> None:
         while True:
@@ -778,9 +794,20 @@ in your UPI app; PhonePe tells you a day before each one.</p>
                 f"<input name='name' value='hosted-runner-1' aria-label='Runner name' size='14'>"
                 f"<button>Runner token</button></form></td></tr>"
                 for t in me.tenants())
+            if "openrouter" in me.gateway.keys and time.time() - me.funds.get("at", 0) > 300:
+                await me.check_funds()
+            f = me.funds
+            left = [v for k, v in f.items() if k in ("balance", "key_left")]
+            money = "" if not f else (
+                "<p class='lede'>OpenRouter: "
+                + (f"${f['balance']:,.2f} credit left" if "balance" in f else "")
+                + (f" · this key may spend ${f['key_left']:,.2f} more" if "key_left" in f else "")
+                + (f" · ${f['used']:,.2f} spent by this key" if "used" in f else "")
+                + (" · <b>low: <a href='https://openrouter.ai/credits'>top it up</a></b>"
+                   if left and min(left) < me.low_funds else "") + "</p>")
             return page("Owner console", f"""
 <h1>Workspaces</h1>
-<p class="lede">{len(me.tenants())} workspaces, {len(me.hubs)} running.</p>
+<p class="lede">{len(me.tenants())} workspaces, {len(me.hubs)} running.</p>{money}
 <table><tr><th>Workspace</th><th>Owner</th><th>Plan</th><th>Status</th><th>Since</th><th></th></tr>{rows}</table>
 <p><a href="{base(request)}/spaces">Back</a></p>""")
 

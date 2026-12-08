@@ -101,6 +101,29 @@ class Gateway:
         return cls(db, {p: env.get(c["env"], "") for p, c in PROVIDERS.items()}, transport,
                    {p: env.get(c["url_env"], "") for p, c in PROVIDERS.items() if c.get("url_env")})
 
+    async def funds(self) -> dict:
+        """What is left to spend at OpenRouter: the account's credit, and this key's own limit if it has one. {}
+        when there is no OpenRouter key or it does not answer. The platform's owner tops it up from what the
+        workspaces pay; this says when."""
+        if "openrouter" not in self.keys:
+            return {}
+        out: dict = {}
+        head = {"authorization": f"Bearer {self.keys['openrouter']}"}
+        try:
+            r = await self.client.get(f"{self.bases['openrouter']}/v1/credits", headers=head, timeout=15)
+            if r.status_code == 200:
+                d = r.json().get("data") or {}
+                out["balance"] = round(float(d.get("total_credits") or 0) - float(d.get("total_usage") or 0), 2)
+            r = await self.client.get(f"{self.bases['openrouter']}/v1/key", headers=head, timeout=15)
+            if r.status_code == 200:
+                d = r.json().get("data") or {}
+                if d.get("limit_remaining") is not None:
+                    out["key_left"] = round(float(d["limit_remaining"]), 2)
+                out["used"] = round(float(d.get("usage") or 0), 2)
+        except (httpx.HTTPError, ValueError, TypeError):
+            return out
+        return out
+
     @property
     def on(self) -> bool:
         return bool(self.keys)
