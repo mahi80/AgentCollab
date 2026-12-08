@@ -449,6 +449,7 @@ class WorkspaceSettingsIn(In):
     required_checks: list[str] | None = None
     twin: dict | None = None              # {"jira": {"project": "APP"}, "confluence": {"space": "ENG"}}
     sandbox: dict | None = None           # {"compose": "compose.sandbox.yml", "test": ["pytest", "-q"]}
+    model: str | None = None              # the models its agents use on the platform: fast | balanced | accurate
 
 
 class PageIn(In):
@@ -713,7 +714,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     `secret_key`: what the connections its admin enters are encrypted with (connections.py)."""
     from collections import ChainMap
 
-    from . import coach, intake, social
+    from . import coach, credits, intake, social
     from . import connections as conns
     base_env = os.environ if env is None else env
     conn_settings: dict[str, str] = {}             # what the hub's admin connected in the app, over base_env
@@ -4067,6 +4068,17 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             store.note(tid, f"the hub could not draft it ({str(e)[:200] or type(e).__name__}): an agent takes it")
             await task_changed(store.update_task(tid, status="open", claimed_by=None, lease_expires=None))
 
+    @app.get("/api/workspaces/{name}/model")
+    async def workspace_model(name: str, me: dict = Depends(principal)):
+        """The project's model mode, and what each mode costs on this workspace's plan: the models, their credit
+        rates, what a week of the plan buys on each, and a million tokens past it."""
+        w = store.require_workspace(name)
+        fence(me, name)
+        lim = limits or {}
+        return {"mode": w.get("model") or credits.DEFAULT_MODE, "plan": lim.get("plan") or "",
+                "week": lim.get("week"), "window": lim.get("window"), "extra_rate": lim.get("extra_rate"),
+                "modes": [credits.quote(m, lim.get("week"), lim.get("extra_rate")) for m in credits.MODES]}
+
     @app.post("/api/workspaces/{name}/consult/intake")
     async def consult_intake(name: str, body: IntakeIn, me: dict = Depends(human)):
         """What a request is (software, a researched deck, a social campaign, advice), what to settle before it
@@ -4085,6 +4097,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                                  if n["required"] and not n["connected"]})
         got["can_connect"] = is_admin(me)
         got["research_here"] = "deck" in got["kinds"] and bool(await asyncio.to_thread(research_here))
+        lim = limits or {}
+        got["model"] = credits.quote(store.require_workspace(name).get("model") or credits.DEFAULT_MODE,
+                                     lim.get("week"), lim.get("extra_rate"))
         return got
 
     @app.post("/api/workspaces/{name}/consult")
@@ -4118,6 +4133,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 cfg, job = await asyncio.to_thread(hub_swarm), campaign_on_hub
             else:
                 cfg, job = (await asyncio.to_thread(research_here) if "deck" in kinds else None), research_on_hub
+            mode = store.require_workspace(name).get("model") or credits.DEFAULT_MODE
+            if cfg and mode != credits.DEFAULT_MODE and "openrouter" in cfg["url"]:
+                cfg = {**cfg, "model": credits.MODES[mode]["open"]}      # the project's chosen model
             if cfg:                                   # the hub does it itself, on its own model
                 t = store.update_task(t["id"], status="claimed", claimed_by=HUB, lease_expires=time.time() + 3600)
                 run = asyncio.create_task(job(t["id"], cfg))

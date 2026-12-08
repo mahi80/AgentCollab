@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import MCP_ARGS, __version__, design, envguard, gitutil, skills, winproc
+from . import MCP_ARGS, __version__, credits, design, envguard, gitutil, skills, winproc
 from . import sandbox as sandboxes
 from .sdk import Client, HubBlocked, HubError
 from .winproc import NO_WINDOW
@@ -368,6 +368,7 @@ class Worker:
         self._seen_diffs: dict[int, float] = {}
         self._seen_matters: set[str] = set()   # what the team view already put to this orchestrator
         self._task_env: dict[str, dict] = {}   # worktree -> how to reach that task's sandbox services
+        self._mode: tuple[str, float] = (credits.DEFAULT_MODE, 0.0)   # the project's model mode, and when read
         self._pool = ThreadPoolExecutor(self.parallel) if self.parallel > 1 else None
         self._running: set = set()
         self._working: set[int] = set()        # the tasks this worker is on, from claim to hand-over
@@ -533,21 +534,42 @@ class Worker:
         out = {"ANTHROPIC_BASE_URL": f"{llm}/anthropic", "ANTHROPIC_AUTH_TOKEN": token, "ANTHROPIC_API_KEY": "",
                "OPENAI_BASE_URL": f"{llm}/openai/v1", "OPENAI_API_KEY": token,
                "OPENROUTER_BASE_URL": f"{llm}/openrouter/v1", "OPENROUTER_API_KEY": token}
-        if self.command and Path(self.command[0]).name.split(".")[0] == "qwen":
-            # Qwen Code speaks OpenAI's API: here it is pointed at OpenRouter for Qwen3 Coder, through the gateway
+        mode = credits.MODES.get(self.model_mode()) or credits.MODES[credits.DEFAULT_MODE]
+        cli = Path(self.command[0]).name.split(".")[0] if self.command else ""
+        if cli == "claude":                 # Claude Code speaks only Anthropic's API: the mode's Claude model
+            out["ANTHROPIC_MODEL"] = os.environ.get("AGENTCOLLAB_CLAUDE_MODEL") or mode["claude"]
+        if cli == "qwen":
+            # Qwen Code speaks OpenAI's API: pointed at OpenRouter through the gateway, with the project's model
+            # (Qwen3 Coder unless the project's lead chose another mode)
+            chosen = mode["open"] if self.model_mode() != credits.DEFAULT_MODE else QWEN_MODEL
             out.update({"OPENAI_BASE_URL": f"{llm}/openrouter/v1",
-                        "OPENAI_MODEL": os.environ.get("AGENTCOLLAB_QWEN_MODEL") or QWEN_MODEL})
+                        "OPENAI_MODEL": os.environ.get("AGENTCOLLAB_QWEN_MODEL") or chosen})
         if self.command and Path(self.command[0]).name.split(".")[0] == "hermes":
             via = "open" if os.environ.get("AGENTCOLLAB_HERMES_VIA") == "open" else "openrouter"
             out["HERMES_HOME"] = self.hermes_home(f"{llm}/{via}/v1", token)
         return out
+
+    def model_mode(self) -> str:
+        """The project's model mode (fast, balanced, accurate), as its lead set it; looked up once a minute."""
+        now = time.time()
+        if now - self._mode[1] > 60:
+            mode = credits.DEFAULT_MODE
+            try:
+                for w in self.client.workspaces():
+                    if w.get("name") == self.workspace:
+                        mode = w.get("model") or credits.DEFAULT_MODE
+            except Exception:  # noqa: BLE001  the hub not answering keeps the last mode known
+                mode = self._mode[0]
+            self._mode = (mode, now)
+        return self._mode[0]
 
     def hermes_home(self, base_url: str, token: str) -> str:
         """Hermes reads its model from its own config, not from the environment. On the platform it gets a home of
         its own for this agent, set to the workspace's gateway (an OpenAI-compatible endpoint) with the agent's
         token, and the model in AGENTCOLLAB_HERMES_MODEL: by default NVIDIA's open Nemotron 3 Ultra, made for
         long agent runs and cheap. The person's own ~/.hermes is not touched."""
-        model = os.environ.get("AGENTCOLLAB_HERMES_MODEL") or HERMES_MODEL
+        model = os.environ.get("AGENTCOLLAB_HERMES_MODEL") or (
+            credits.MODES[self.model_mode()]["open"] if self.model_mode() in credits.MODES else HERMES_MODEL)
         home = Path(tempfile.gettempdir()) / "agentcollab-hermes" / hashlib.sha256(
             f"{self.client.url}\0{self.name}".encode()).hexdigest()[:16]
         home.mkdir(parents=True, exist_ok=True, mode=0o700)

@@ -98,6 +98,13 @@ export default function Consult({ room, tick, onDoc }: { room: string; tick: num
                   <ol className="iplan">{p.plan.map((s) => <li key={s}>{s}</li>)}</ol>
                 </div>
               ))}
+              {it.model && (() => {
+                const m = it.model.models[0];
+                return <p className="quiet modeline">Runs on <b>{it.model.label}</b> ({m.model.split("/").pop()}): {m.credits}× credits
+                  {m.week_tokens ? `, a plan week ≈ ${m.week_tokens.toLocaleString("en-IN")} tokens` : ""}
+                  {m.extra_per_m != null ? `, past the plan ₹${Math.round(m.extra_per_m / 100).toLocaleString("en-IN")} per 1M tokens` : ""}.
+                  {" "}Change it under Team → Model.</p>;
+              })()}
               {it.missing.length > 0 && <p className="trouble">Before the work can run, connect {it.missing.map((m) => CONN[m] || m).join(" and ")}. You can still ask now.</p>}
             </div>
           )}

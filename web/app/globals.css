@@ -694,3 +694,11 @@ body:has(.home) { background-image: radial-gradient(rgba(19, 32, 28, .09) 1.2px,
   .face .eye { animation: blink 5s infinite; transform-box: fill-box; transform-origin: center; }
   @keyframes blink { 0%, 95%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.1); } }
 }
+
+/* a project's model: three modes, each with what it costs */
+.modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.mode { display: grid; gap: 6px; text-align: left; border: 1px solid #e3e3ea; border-radius: 14px; padding: 12px 14px; background: #fff; cursor: pointer; }
+.mode.on { border: 2px solid #6b5cff; background: #f6f4ff; }
+.mode:disabled { cursor: default; }
+.mode .price { display: grid; gap: 2px; font-size: 12.5px; border-top: 1px dashed #e3e3ea; padding-top: 6px; }
+.mode .price .who { color: #555; } .mode code { font-size: 11.5px; }

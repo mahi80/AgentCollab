@@ -349,6 +349,21 @@ counts as its provider's default (Anthropic and OpenAI 3, OpenRouter 1). Extra u
 Claude needs `AGENTCOLLAB_GATEWAY_ANTHROPIC_KEY` (a Claude API key); Qwen Code on the platform's models uses Qwen3
 Coder through OpenRouter (`AGENTCOLLAB_QWEN_MODEL` for another).
 
+### A model per project
+
+Under **Team → Model** a lead picks how strong (and how costly) the project's models are:
+
+| Mode | Hermes, Qwen Code, the hub | Claude Code agents | Credits a token |
+|---|---|---|---|
+| Fast | Qwen3 Coder | Claude Haiku | 0.4 / 0.2 |
+| Balanced (default) | Nemotron 3 Ultra | Claude Sonnet | 1 / 3 |
+| Accurate | Claude Sonnet 5.5 (via OpenRouter) | Claude Opus | 3 / 6 |
+
+Each mode shows what a week of the workspace's plan buys on it and what a million tokens past the plan costs, and
+Consult shows the same for the project's mode before work starts. Agents on the platform's models pick it up on
+their next task. `AGENTCOLLAB_CLAUDE_MODEL`, `AGENTCOLLAB_QWEN_MODEL` and `AGENTCOLLAB_HERMES_MODEL` on a runner still
+override it.
+
 ### Open models and open search (the platform)
 
 The platform can run on open source end to end: an open model served by vLLM on a GPU server of its own, and

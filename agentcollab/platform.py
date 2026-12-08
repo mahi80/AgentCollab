@@ -264,7 +264,8 @@ class Platform:
         gh = self.github_app.github(inst) if self.github_app and inst else None    # None: it may connect its own
         app = self.make_hub(self.target(slug), self.admin_token(slug), t["owner_name"], github=gh,
                             files_dir=str(self.files_root / slug), env=self.settings(t), hosted=True,
-                            limits=PLANS.get(t["plan"], PLANS["free"]),
+                            limits={**PLANS.get(t["plan"], PLANS["free"]), "plan": t["plan"],
+                                    "extra_rate": self.billing.rate if t["plan"] != "free" else None},
                             secret_key=hmac.new(self.key, b"connections:" + slug.encode(), hashlib.sha256).hexdigest(),
                             handoff=lambda code, s=slug: self.check_handoff(code, s), **self.hub_options)
         store = app.state.store

@@ -21,6 +21,7 @@ const RULES: Rule[] = [
     { value: "ask", word: "Ask as routine", means: "Somebody looks at each. Cloud, cluster, database and deploy tools are asked about either way." },
     { value: "agents", word: "Run without asking", means: "Nobody sees these before they run. Leave this on only where agents run in a sandbox or a container." }] },
 ];
+const fmt = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : String(n);
 const STATE: Record<string, string> = { working: "Working", idle: "Free", waiting: "Waiting", offline: "Not running", stopped: "Stopped", failing: "Failing", starting: "Starting" };
 
 function Agent({ m, laptops, busy, onRun }: { m: Member; laptops: string[]; busy: boolean; onRun: (m: Member, a: "start" | "stop", on: string) => void }) {
@@ -233,6 +234,33 @@ export default function Team({ room, tick }: { room: string; tick: number }) {
               <span>The forward deployed engineer supervises the work <small>It reads each fresh change against the plan and corrects or pauses an agent.</small></span></label>
           </form>
         </section>
+
+        {s.model && (
+          <section className="block">
+            <h2>Model</h2>
+            <p className="quiet">Which models this project&apos;s agents use on the platform. Your plan&apos;s allowance is in credits, so a
+              stronger model uses it faster{s.model.plan ? <> (plan <b>{s.model.plan}</b>{s.model.week ? `, ${s.model.week.toLocaleString("en-IN")} credits a week` : ""})</> : null}.</p>
+            <div className="modes" role="radiogroup" aria-label="Model">
+              {s.model.modes.map((q) => {
+                const on = s.model!.mode === q.mode;
+                return (
+                  <button key={q.mode} type="button" role="radio" aria-checked={on} className={`mode ${on ? "on" : ""}`} disabled={!s.can || busy}
+                    onClick={() => { if (!on) void doing(() => api.setProject(room, { model: q.mode }), `Model: ${q.label}. New tasks use it.`); }}>
+                    <b>{q.label}</b>
+                    <span className="quiet">{q.good}</span>
+                    {q.models.map((m) => (
+                      <span key={m.for} className="price">
+                        <span className="who">{m.for}: <code>{m.model}</code></span>
+                        <span>{m.credits}× credits{m.week_tokens ? ` · a week ≈ ${fmt(m.week_tokens)} tokens` : ""}
+                          {m.extra_per_m != null ? ` · past the plan ₹${Math.round(m.extra_per_m / 100).toLocaleString("en-IN")} per 1M` : ""}</span>
+                      </span>
+                    ))}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         <section className="block">
           <h2>Who decides what</h2>

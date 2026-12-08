@@ -213,6 +213,7 @@ create table if not exists workspaces(
     twin text not null default '{}',              -- mirrors in real systems: {"jira": {...}, "confluence": {...}}
     sandbox text not null default '{}',           -- per-task Docker environment: {"compose": ..., "test": [...]}
     staffing text not null default '{}',          -- the architect's team and how many the hub may run (staffing.py)
+    model text not null default 'balanced',       -- the models its agents use on the platform: credits.MODES
     created_at real not null
 );
 create table if not exists tasks(
@@ -1841,7 +1842,9 @@ class Store:
     def update_workspace(self, name: str, **fields) -> dict:
         allowed = {"deploy", "pre_push_review", "merge_method", "ci_required", "review_required", "policy",
                    "required_checks", "rules", "twin", "sandbox", "staffing", "routine_by", "merge_by", "safe_by",
-                   "run_by"}
+                   "run_by", "model"}
+        if fields.get("model") not in (None, "fast", "balanced", "accurate"):
+            raise StoreError("model is fast, balanced or accurate")
         if fields.get("routine_by") not in (None, "architect", "people"):
             raise StoreError("routine_by is forward deployed engineer or people")
         if fields.get("safe_by") not in (None, "laptop", "hub"):

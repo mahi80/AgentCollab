@@ -70,3 +70,31 @@ def of(tokens: int, model: str, provider: str = "", rates: dict[str, float] | No
     if tokens <= 0:
         return 0
     return max(1, round(tokens * rate(model, provider, rates)))
+
+
+# A project's model, chosen by its lead: which model its agents use on the platform's gateway. "open" is the model
+# for agents that speak OpenAI's API (Hermes, Qwen Code, the hub's own research and drafting), through OpenRouter;
+# "claude" is the one for Claude Code agents, which speak only Anthropic's.
+MODES: dict[str, dict[str, str]] = {
+    "fast": {"label": "Fast", "open": "qwen/qwen3-coder", "claude": "claude-haiku-5-5",
+             "good": "Everyday code, fixes, tests and quick drafts. The cheapest."},
+    "balanced": {"label": "Balanced", "open": "nvidia/nemotron-3-ultra-550b-a55b", "claude": "claude-sonnet-5-5",
+                 "good": "Research, decks, posts, planning and most code. The default."},
+    "accurate": {"label": "Accurate", "open": "anthropic/claude-sonnet-5.5", "claude": "claude-opus-5-5",
+                 "good": "Code that must be right, client deliverables, final reviews. Costs the most."},
+}
+DEFAULT_MODE = "balanced"
+
+
+def quote(mode: str, week: int | None, extra_paise_per_m: int | None, rates: dict[str, float] | None = None) -> dict:
+    """What a mode means for a customer: its models, their credit rates, what a week of the plan buys on each, and
+    what a million tokens past the plan costs (in paise)."""
+    m = MODES.get(mode) or MODES[DEFAULT_MODE]
+    out = {"mode": mode if mode in MODES else DEFAULT_MODE, "label": m["label"], "good": m["good"], "models": []}
+    for kind, name in (("open", m["open"]), ("claude", m["claude"])):
+        r = rate(name, "openrouter" if kind == "open" else "anthropic", rates)
+        out["models"].append({
+            "for": "Hermes, Qwen Code and the hub" if kind == "open" else "Claude Code agents", "model": name,
+            "credits": r, "week_tokens": int(week / r) if week and r else None,
+            "extra_per_m": round(extra_paise_per_m * r) if extra_paise_per_m is not None else None})
+    return out

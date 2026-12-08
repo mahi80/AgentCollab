@@ -909,11 +909,13 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         w = store.require_workspace(ws)
         team = (await api(request, "GET", f"/api/workspaces/{quote(ws, safe='')}/team"))[1]
         stage = (await api(request, "GET", f"/api/workspaces/{quote(ws, safe='')}/stage"))[1]
+        model = (await api(request, "GET", f"/api/workspaces/{quote(ws, safe='')}/model"))[1]
         team, stage = (team if isinstance(team, dict) else {}), (stage if isinstance(stage, dict) else {})
         fleet = {f["agent"]: f for f in store.fleet_view()["agents"]}
         mine = me.get("mine") or set()
         return {"room": room, "project": ws, "repo": w.get("repo") or "", "can": bool(me.get("decides")),
                 "rules": {k: w.get(k) or RULE_DEFAULT[k] for k in RULES},
+                "model": model if isinstance(model, dict) and "modes" in model else None,
                 "limit": team.get("limit") or 0, "supervise": bool(team.get("supervise")),
                 "running": team.get("running") or 0, "attention": [str(x.get("why") or x.get("text") or x)[:300]
                                                                    for x in (team.get("attention") or [])][:8],
@@ -941,6 +943,10 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         for k, v in rules.items():
             if v not in RULES[k]:
                 raise HTTPException(422, f"{k} is one of: {', '.join(RULES[k])}")
+        if "model" in body:
+            if body["model"] not in ("fast", "balanced", "accurate"):
+                raise HTTPException(422, "model is one of: fast, balanced, accurate")
+            rules["model"] = body["model"]
         staff: dict = {}
         if "max_agents" in body:
             if not isinstance(body["max_agents"], int) or not 0 <= body["max_agents"] <= 16:

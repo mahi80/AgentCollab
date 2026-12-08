@@ -170,7 +170,11 @@ export type Settings = {
   rules: { merge_by: string; safe_by: string; run_by: string; routine_by: string };
   limit: number; supervise: boolean; running: number; attention: string[]; members: Member[]; laptops: string[];
   stage: { name: string | null; title: string; next: string | null; blockers: string[] };
+  model: ModelChoice | null;
 };
+export type ModeQuote = { mode: string; label: string; good: string;
+  models: { for: string; model: string; credits: number; week_tokens: number | null; extra_per_m: number | null }[] };
+export type ModelChoice = { mode: string; plan: string; week: number | null; window: number | null; extra_rate: number | null; modes: ModeQuote[] };
 export const settings = (room: string) => ask<Settings>(`/app/data/settings?room=${encodeURIComponent(room)}`);
 export const setProject = (room: string, part: Record<string, string | number | boolean>) =>
   change("/app/data/settings", { room, ...part }) as Promise<{ ok: boolean }>;
@@ -284,7 +288,7 @@ export type IntakeQ = { key: string; ask: string; options: string[]; picked: str
 export type IntakePart = { kind: string; label: string; questions: IntakeQ[]; plan: string[];
   needs: { kind: string; why: string; required: boolean; connected: boolean }[];
   sandbox: { size: string; what: string; note: string } | null };
-export type Intake = { kinds: string[]; parts: IntakePart[]; heard: string; missing: string[]; can_connect: boolean; research_here?: boolean };
+export type Intake = { kinds: string[]; parts: IntakePart[]; heard: string; missing: string[]; can_connect: boolean; research_here?: boolean; model?: ModeQuote };
 export type IntakeAnswers = Record<string, Record<string, string | string[]>>;
 export const intake = (room: string, question: string) => change("/app/data/consult/intake", { room, question }) as Promise<Intake>;
 export const askConsult = (room: string, question: string, simulate = false, answers: IntakeAnswers = {}) =>
