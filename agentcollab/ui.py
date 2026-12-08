@@ -1203,6 +1203,32 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             raise HTTPException(status, err(status, got) or "that did not happen")
         return got
 
+    @app.get("/app/data/my-connections", include_in_schema=False)
+    async def app_my_connections(request: Request):
+        """This person's own LinkedIn, Facebook Page and Instagram."""
+        app_need(request)
+        status, got = await api(request, "GET", "/api/me/connections")
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "not here")
+        return got
+
+    @app.post("/app/data/my-connections/{kind}/{what}", include_in_schema=False)
+    async def app_my_connection_do(request: Request, kind: str, what: str):
+        """save, remove or test one of this person's own accounts."""
+        app_need(request, mutate=True)
+        body = await request.json() if what == "save" else None
+        k = quote(kind, safe="")
+        calls = {"save": ("PUT", f"/api/me/connections/{k}"), "remove": ("DELETE", f"/api/me/connections/{k}"),
+                 "test": ("POST", f"/api/me/connections/{k}/test")}
+        if what not in calls:
+            raise HTTPException(404, "unknown change")
+        method, path = calls[what]
+        status, got = await (api(request, method, path, json={"values": (body or {}).get("values") or {}})
+                             if what == "save" else api(request, method, path))
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "that did not happen")
+        return got
+
     @app.post("/app/data/account/{what}", include_in_schema=False)
     async def app_account_do(request: Request, what: str):
         """One change to what is this person's or to who is here: token (a new one, shown this once),
@@ -1386,7 +1412,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         body = await request.json()
         if what == "edit":
             status, got = await api(request, "PUT", f"/api/posts/{pid}", json={
-                k: body[k] for k in ("text", "at", "image_url", "link") if k in body})
+                k: body[k] for k in ("text", "at", "image_url", "link", "owner") if k in body})
         elif what == "card":
             status, got = await api(request, "POST", f"/api/posts/{pid}/card", json={
                 k: body[k] for k in ("words", "style") if k in body})

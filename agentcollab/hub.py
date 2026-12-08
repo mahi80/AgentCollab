@@ -375,6 +375,7 @@ class CampaignIn(In):
 
 
 class PostEdit(In):
+    owner: str | None = Field(None, max_length=120)   # whose own account it goes out on; "" the workspace's
     text: str | None = Field(None, max_length=70000)
     at: float | None = None
     image_url: str | None = Field(None, max_length=2000)
@@ -4763,6 +4764,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                     if env.get("AGENTCOLLAB_SMTP_USER"):
                         m.login(env["AGENTCOLLAB_SMTP_USER"], env.get("AGENTCOLLAB_SMTP_PASSWORD", ""))
                 return f"signed in to {host}"
+            if kind in ("linkedin", "facebook", "instagram"):
+                values = {n: env.get(setting, "") for n, _, _, setting in conns.KINDS[kind]["fields"]}
+                return social.whoami(kind, values, t)[0]
             raise ValueError("this connection has nothing to try")
         if kind not in conns.KINDS:
             raise HTTPException(404, f"no such connection: {kind}")
@@ -4771,11 +4775,97 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         except Exception as e:  # noqa: BLE001  whatever a service says goes back to the admin as it is
             return {"ok": False, "said": str(e)[:300] or type(e).__name__}
 
+    SOCIAL = ("linkedin", "facebook", "instagram")
+
+    def own_view(person: str) -> dict:
+        mine = own_accounts(person)
+        rows = {r["kind"]: r for r in store.person_connections(person)}
+        return {"ready": bool(sealed), "kinds": [conns.view(k, mine.get(k, {}), {}, {"updated_at": rows[k][
+            "updated_at"]} if k in rows else None) for k in SOCIAL]}
+
+    async def own_try(kind: str, values: dict, person: str = "") -> tuple[dict, str, bool]:
+        """Try a person's account; fill in what the token can tell (their LinkedIn id, the Page; for Instagram,
+        the account linked to their Facebook Page). (values, said, ok)."""
+        asked = dict(values)
+        fb = own_accounts(person).get("facebook", {}) if person else {}
+        if kind == "instagram" and not asked.get("account") and fb.get("page"):
+            asked["account"] = fb["page"]                    # whoami finds the business account linked to it
+            asked.setdefault("token", fb.get("token", ""))
+        try:
+            said, found = await asyncio.to_thread(social.whoami, kind, asked, app.state.http_transport)
+            return {**asked, **found}, said, True
+        except (social.PostError, httpx.HTTPError) as e:
+            return values, str(e)[:300] or type(e).__name__, False
+
+    @app.get("/api/me/connections")
+    async def my_connections(me: dict = Depends(human)):
+        """Your own LinkedIn, Facebook Page and Instagram: posts you ask for go out there once you approve them."""
+        return own_view(me["name"])
+
+    @app.put("/api/me/connections/{kind}")
+    async def my_connection_save(kind: str, body: ConnectionIn, me: dict = Depends(human)):
+        """Connect your own account; it is tried at once, and what the token tells (your LinkedIn id, your Page)
+        is filled in for you."""
+        if kind not in SOCIAL:
+            raise HTTPException(404, "your own accounts are LinkedIn, Facebook and Instagram")
+        if not sealed:
+            raise HTTPException(409, connections_view()["why"])
+        try:
+            values = conns.merged(own_accounts(me["name"]).get(kind, {}), body.values, kind)
+        except ValueError as e:
+            raise StoreError(str(e)) from e
+        via_page = kind == "instagram" and own_accounts(me["name"]).get("facebook", {}).get("page")
+        if not values and not via_page:
+            store.remove_person_connection(me["name"], kind)
+            return {**own_view(me["name"]), "said": "removed", "ok": True}
+        values, said, ok = await own_try(kind, values, me["name"])
+        store.save_person_connection(me["name"], kind, sealed.seal(values))
+        await log(me["name"], "connection.own", kind, {"fields": sorted(values), "works": ok})
+        return {**own_view(me["name"]), "said": said, "ok": ok}
+
+    @app.delete("/api/me/connections/{kind}")
+    async def my_connection_remove(kind: str, me: dict = Depends(human)):
+        if not store.remove_person_connection(me["name"], kind):
+            raise HTTPException(404, f"your {kind} is not connected")
+        await log(me["name"], "connection.own_remove", kind)
+        return own_view(me["name"])
+
+    @app.post("/api/me/connections/{kind}/test")
+    async def my_connection_test(kind: str, me: dict = Depends(human)):
+        values = own_accounts(me["name"]).get(kind)
+        if not values:
+            return {"ok": False, "said": f"your {kind} is not connected"}
+        _, said, ok = await own_try(kind, values, me["name"])
+        return {"ok": ok, "said": said}
+
     # ---------- social posts: drafted by an agent, approved post by post by a person, posted on time ----------
+    def own_accounts(person: str) -> dict[str, dict]:
+        """A person's own social accounts (kind -> its values), opened."""
+        if not sealed or not person:
+            return {}
+        return {r["kind"]: sealed.open(r["data"]) for r in store.person_connections(person)}
+
+    def own_on(p: dict) -> bool:
+        """Whether a post goes out on its owner's own account (else on the workspace's)."""
+        return bool(p.get("owner")) and p["network"] in own_accounts(p["owner"])
+
+    def post_env(p: dict):
+        """The settings a post goes out with: its owner's own account for that network, if they connected one
+        (never mixed with the workspace's), else the workspace's."""
+        mine = own_accounts(p.get("owner") or "").get(p["network"])
+        if not mine:
+            return env
+        layer = {k: "" for k in social.SETTINGS[p["network"]]}
+        layer.update(conns.settings_of({p["network"]: mine}))
+        return ChainMap(layer, env)
+
     def post_view(p: dict) -> dict:
+        mine = own_on(p)
         return {**p, "label": social.NETWORKS.get(p["network"], p["network"]),
                 "problems": social.problems(p["network"], p["text"], p["image_url"]),
-                "ready": social.ready(p["network"], env)}
+                "ready": social.ready(p["network"], post_env(p)),
+                "goes_as": f"{p['owner']}'s own {social.NETWORKS[p['network']]}" if mine
+                else f"the workspace's {social.NETWORKS[p['network']]}"}
 
     @app.post("/api/tasks/{tid}/posts")
     async def submit_campaign(tid: int, body: CampaignIn, me: dict = Depends(principal)):
@@ -4793,10 +4883,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             if d.network not in scope["networks"] or not d.text.strip():
                 continue
             theme = (d.theme.strip() + (f" | Image: {d.image_note.strip()}" if d.image_note.strip() else "")).strip()
-            made.append(store.add_post(t["workspace"], tid, d.network, d.text.strip()[:social.LIMITS[d.network]],
-                                       d.at if d.at > now else now + 86400 * (1 + len(made)), me["name"],
-                                       d.image_url if d.image_url.startswith("https://") else "",
-                                       d.link if d.link.startswith("https://") else "", theme[:600]))
+            made.append(store.update_post(store.add_post(
+                t["workspace"], tid, d.network, d.text.strip()[:social.LIMITS[d.network]],
+                d.at if d.at > now else now + 86400 * (1 + len(made)), me["name"],
+                d.image_url if d.image_url.startswith("https://") else "",
+                d.link if d.link.startswith("https://") else "", theme[:600])["id"], owner=t["created_by"]))
         if not made:
             raise StoreError("no post for the networks this campaign is for")
         for i, p in enumerate(made):    # Instagram will not post without a picture: a card until a person picks one
@@ -4907,6 +4998,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             raise StoreError("the image must be a public https link")
         if "link" in fields and fields["link"] and not fields["link"].startswith("https://"):
             raise StoreError("the link must start with https://")
+        if fields.get("owner") and fields["owner"] != me["name"]:
+            raise StoreError("a post goes out on your own account or on the workspace's, not on someone else's", 403)
         fields.update(status="draft", approved_by="", approved_at=None, error="")
         p = store.update_post(pid, **fields)
         await log(me["name"], "post.edit", f"post:{pid}", {"fields": sorted(body.model_dump(exclude_none=True))})
@@ -4920,7 +5013,10 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if what == "approve":
             if p["status"] not in ("draft", "rejected"):
                 raise StoreError(f"it is {p['status']}", 409)
-            wrong = social.problems(p["network"], p["text"], p["image_url"]) or [social.ready(p["network"], env)]
+            if own_on(p) and p["owner"] != me["name"]:
+                raise StoreError(f"it goes out on {p['owner']}'s own account: only {p['owner']} approves it", 403)
+            wrong = social.problems(p["network"], p["text"], p["image_url"]) or \
+                [social.ready(p["network"], post_env(p))]
             if wrong[0]:
                 raise StoreError(wrong[0], 409)
             p = store.update_post(pid, status="approved", approved_by=me["name"], approved_at=time.time(), error="")
@@ -4947,7 +5043,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         out = []
         for p in store.list_posts(workspace=name, status="posted"):
             try:
-                got = await asyncio.to_thread(social.metrics, p, env, app.state.http_transport)
+                got = await asyncio.to_thread(social.metrics, p, post_env(p), app.state.http_transport)
             except (social.PostError, httpx.HTTPError):
                 got = {}
             if got:
@@ -4965,7 +5061,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         """Post what is approved and due, one at a time; a failure is kept with what the network said."""
         while (p := store.take_due_post(time.time())) is not None:
             try:
-                pid, url = await asyncio.to_thread(social.publish, p, env, app.state.http_transport)
+                pid, url = await asyncio.to_thread(social.publish, p, post_env(p), app.state.http_transport)
                 p = store.update_post(p["id"], status="posted", posted_id=pid, url=url, posted_at=time.time())
                 await log(HUB, "post.posted", f"post:{p['id']}", {"network": p["network"], "url": url})
                 room = p["workspace"] if store.get_room(p["workspace"]) else "general"
@@ -5059,7 +5155,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     async def coach_connect(me: dict, kind: str, answer: str | None) -> dict:
         """One turn of connecting a tool: take the answer to the field asked, save it at once, ask the next."""
         label = conns.KINDS[kind]["label"]
-        if not is_admin(me):
+        own = kind in SOCIAL           # a social account is the person's own: anyone connects theirs
+        if not own and not is_admin(me):
             store.save_coach(me["name"], flow={})
             return coach_view(me, f"Connecting {label} is for an admin of this workspace. Ask one of them, or I can "
                                   "tell you what they will need.", chips=[f"What does {label} need?"])
@@ -5067,7 +5164,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             store.save_coach(me["name"], flow={})
             return coach_view(me, connections_view()["why"])
         flow = store.coach_of(me["name"])["flow"]
-        saved, _ = connections_saved()
+        saved = {kind: own_accounts(me["name"]).get(kind, {})} if own else connections_saved()[0]
         if answer is not None and flow.get("field"):
             if not coach.SKIP.match(answer):
                 try:
@@ -5076,13 +5173,22 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                     return coach_view(me, f"That did not fit: {e}. Try again, or say cancel.",
                                       **coach.question(kind, next(f for f in conns.KINDS[kind]["fields"]
                                                                   if f[0] == flow["field"])))
-                store.save_connection(kind, sealed.seal(values), me["name"])
-                connections_apply()
-                await log(me["name"], "connection.save", kind, {"fields": [flow["field"]], "by": "coach"})
+                if own:
+                    store.save_person_connection(me["name"], kind, sealed.seal(values))
+                else:
+                    store.save_connection(kind, sealed.seal(values), me["name"])
+                    connections_apply()
+                await log(me["name"], "connection.own" if own else "connection.save", kind,
+                          {"fields": [flow["field"]], "by": "coach"})
                 saved[kind] = values
         skipped = set(flow.get("skipped") or []) | ({flow["field"]} if answer is not None and flow.get("field")
                                                     and coach.SKIP.match(answer) else set())
-        left = [f for f in coach.fields_to_ask(kind, saved.get(kind, {})) if f[0] not in skipped]
+        # what the token can tell (your LinkedIn id, your Page) is not asked: it is found when the token is tried
+        findable = {"linkedin": {"author"}, "facebook": {"page"},
+                    "instagram": {"account"} if own_accounts(me["name"]).get("facebook", {}).get("page") else set()
+                    }.get(kind, set()) if own else set()
+        left = [f for f in coach.fields_to_ask(kind, saved.get(kind, {})) if f[0] not in skipped
+                and not (f[0] in findable and saved.get(kind, {}).get("token"))]
         if left:
             store.save_coach(me["name"], flow={"flow": "connect", "kind": kind, "field": left[0][0],
                                                "skipped": sorted(skipped)})
@@ -5092,9 +5198,16 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         store.save_coach(me["name"], flow={})
         if not saved.get(kind):
             return coach_view(me, f"Nothing was saved for {label}. Say 'connect {kind}' when you have the details.")
-        tried = await connection_test(kind, me)
+        if own:
+            values, said, ok = await own_try(kind, saved[kind], me["name"])
+            store.save_person_connection(me["name"], kind, sealed.seal(values))
+            tried = {"ok": ok, "said": said}
+        else:
+            tried = await connection_test(kind, me)
         if tried["ok"]:
-            return coach_view(me, f"{label} is connected and works: {tried['said']}. ✓", chips=["What next?"])
+            return coach_view(me, f"{'Your own ' if own else ''}{label} is connected and works: {tried['said']}. ✓"
+                              + (" Posts you ask for go out there once you approve each." if own else ""),
+                              chips=["What next?"])
         return coach_view(me, f"I saved it, but trying {label} said: {tried['said']}. Want to enter it again?",
                           chips=[f"Connect {kind}", "Later"])
 

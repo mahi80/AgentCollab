@@ -72,6 +72,7 @@ export default function Posts({ room, tick }: { room: string; tick: number }) {
             <span className={`pill ${p.status}`}>{STATE[p.status]}</span>
           </div>
           {p.theme && <p className="quiet">{p.theme}</p>}
+          <p className="quiet">Goes out on {p.goes_as}.{p.owner && !p.goes_as.startsWith(p.owner) ? ` ${p.owner} can connect their own under Account → Your social accounts.` : ""}</p>
           {edit === p.id ? (
             <div className="post-edit">
               <label className="sr" htmlFor={`pt-${p.id}`}>Text</label>

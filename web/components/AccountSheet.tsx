@@ -16,7 +16,7 @@ const MAY: Record<string, string> = {
 /** Your tokens and laptops, and who is here. A new token is shown once, here, and nowhere after. */
 export default function AccountSheet({ onClose }: { onClose: () => void }) {
   const [a, setA] = useState<Account | null>(null);
-  const [part, setPart] = useState<"yours" | "people" | "tools">("yours");
+  const [part, setPart] = useState<"yours" | "people" | "tools" | "social">("yours");
   const [note, setNote] = useState("");
   const [said, setSaid] = useState("");
   const [busy, setBusy] = useState(false);
@@ -53,12 +53,14 @@ export default function AccountSheet({ onClose }: { onClose: () => void }) {
       {a && (<div className="account">
         <div className="seg" role="tablist" aria-label="Yours or everyone's">
           <button role="tab" aria-selected={part === "yours"} className={part === "yours" ? "on" : ""} onClick={() => setPart("yours")}>Tokens and laptops</button>
+          <button role="tab" aria-selected={part === "social"} className={part === "social" ? "on" : ""} onClick={() => setPart("social")}>Your social accounts</button>
           <button role="tab" aria-selected={part === "people"} className={part === "people" ? "on" : ""} onClick={() => setPart("people")}>People</button>
           {a.me.admin && <button role="tab" aria-selected={part === "tools"} className={part === "tools" ? "on" : ""} onClick={() => setPart("tools")}>Connections</button>}
         </div>
         {said && <p className="said" role="status">{said}</p>}
 
         {part === "tools" && <Connections />}
+        {part === "social" && <Connections mine />}
 
         {part === "yours" && (<>
           {made && (

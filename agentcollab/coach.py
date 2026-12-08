@@ -54,8 +54,8 @@ HOW = {   # where each secret or address comes from, said when it is asked
 }
 REQUIRED = {"github": ["token"], "jira": ["url", "email", "token"], "confluence": ["token"],
             "slack": ["alerts"], "teams": ["alerts"], "email": ["host", "user", "password"],
-            "hubspot": ["token"], "linkedin": ["token", "author"], "facebook": ["page", "token"],
-            "instagram": ["account", "token"], "webhooks": []}
+            "hubspot": ["token"], "linkedin": ["token", "author"], "facebook": ["token", "page"],
+            "instagram": ["token", "account"], "webhooks": []}
 NAMES = {"github": ["github", "git hub", "repo access"], "jira": ["jira"], "confluence": ["confluence", "wiki"],
          "slack": ["slack"], "teams": ["teams", "microsoft teams"], "email": ["email", "smtp", "mail"],
          "hubspot": ["hubspot", "crm"], "linkedin": ["linkedin"], "facebook": ["facebook", "fb page"],

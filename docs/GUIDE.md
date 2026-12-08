@@ -393,6 +393,15 @@ Connect the networks under Account → Connections:
 While a Meta app is in development mode it can post to the pages of people who have a role on the app, which is
 enough for your own pages; posting for other businesses needs Meta's App Review.
 
+
+**Your own accounts.** Each person can connect their own LinkedIn, Facebook Page and Instagram under **Account → Your
+social accounts**, or by telling the coach *connect linkedin* (no admin needed). Give the token; the rest is found
+from it: your LinkedIn id (so posts go out as you), the Page your Facebook token manages (and its Page token), and
+the Instagram business account linked to that Page. A campaign you ask for goes out on your own accounts where you
+connected them, and on the workspace's otherwise; each post says where (*Goes out on Maahi's own LinkedIn*). A post
+on your own account is approved only by you; a lead can move it to the workspace's page instead, but never onto
+someone else's account. Your accounts are kept encrypted, per workspace, and never shown again.
+
 ### Credits: one allowance, any model
 
 A plan's allowance (in any five hours and in any week) is counted in credits, so it means the same to the platform

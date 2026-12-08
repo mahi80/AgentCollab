@@ -104,9 +104,18 @@ create table if not exists posts (
     metrics text not null default '{}',
     posted_at real,
     created_by text not null default '',
-    created_at real not null
+    created_at real not null,
+    owner text not null default ''                -- the person whose own account it goes out on ('' the workspace's)
 );
 create index if not exists posts_due on posts(status, at);
+
+create table if not exists person_connections (  -- a person's own accounts (LinkedIn, Facebook, Instagram), sealed
+    person text not null,
+    kind text not null,
+    data text not null,
+    updated_at real not null,
+    primary key (person, kind)
+);
 
 create table if not exists coach (
     person text primary key,
@@ -627,6 +636,18 @@ class Store:
     def remove_connection(self, kind: str) -> int:
         return self._x("delete from connections where kind=?", (kind,))
 
+    def person_connections(self, person: str | None = None) -> list[dict]:
+        if person is None:
+            return self._q("select * from person_connections order by person, kind")
+        return self._q("select * from person_connections where person=? order by kind", (person,))
+
+    def save_person_connection(self, person: str, kind: str, data: str) -> None:
+        self._x("insert into person_connections(person, kind, data, updated_at) values(?,?,?,?) on conflict(person, "
+                "kind) do update set data=excluded.data, updated_at=excluded.updated_at", (person, kind, data, _now()))
+
+    def remove_person_connection(self, person: str, kind: str) -> int:
+        return self._x("delete from person_connections where person=? and kind=?", (person, kind))
+
     # ---------- the coach: what each person told it, and where a conversation stands (coach.py) ----------
     def coach_of(self, person: str) -> dict:
         rows = self._q("select * from coach where person=?", (person,))
@@ -646,7 +667,7 @@ class Store:
 
     # ---------- social posts: drafted by agents, approved by a person, posted by the hub (social.py) ----------
     POST_FIELDS = ("network", "text", "image_url", "link", "at", "status", "approved_by", "approved_at",
-                   "posted_id", "url", "error", "metrics", "posted_at")
+                   "posted_id", "url", "error", "metrics", "posted_at", "owner")
 
     def add_post(self, workspace: str, task_id: int | None, network: str, text: str, at: float, by: str,
                  image_url: str = "", link: str = "", theme: str = "") -> dict:

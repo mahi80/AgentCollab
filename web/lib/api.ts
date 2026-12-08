@@ -231,6 +231,10 @@ export const connections = () => ask<{ ready: boolean; why: string; kinds: Conne
 export const connectionDo = (kind: string, what: "save" | "remove" | "test", values?: Record<string, string | null>) =>
   change(`/app/data/connections/${encodeURIComponent(kind)}/${what}`, { values: values || {} }) as Promise<Connection & { ok?: boolean; said?: string }>;
 
+export const myConnections = () => ask<{ ready: boolean; why?: string; kinds: Connection[] }>("/app/data/my-connections");
+export const myConnectionDo = (kind: string, what: "save" | "remove" | "test", values?: Record<string, string | null>) =>
+  change(`/app/data/my-connections/${encodeURIComponent(kind)}/${what}`, { values: values || {} }) as Promise<{ ok?: boolean; said?: string }>;
+
 /* ---- adding agents to a project ---- */
 export type Library = { teams: { key: string; title: string; about: string; members: string[] }[];
   roles: { role: string; title: string; about: string; preset: string }[]; presets: string[]; laptops: string[] };
@@ -298,10 +302,10 @@ export const draftBrief = (text: string, kind: string, client: string, answers: 
   change("/app/data/intake/draft", { text, kind, client, answers, domain, numbers }) as Promise<{ brief: string }>;
 export type Post = { id: number; network: string; label: string; theme: string; text: string; image_url: string; link: string;
   at: number; status: "draft" | "approved" | "posting" | "posted" | "failed" | "rejected"; approved_by: string; url: string;
-  error: string; metrics: Record<string, number>; problems: string[]; ready: string; task_id: number | null };
+  error: string; metrics: Record<string, number>; problems: string[]; ready: string; task_id: number | null; owner: string; goes_as: string };
 export const posts = (room: string) => ask<{ can: boolean; posts: Post[] }>(`/app/data/posts?room=${encodeURIComponent(room)}`);
 export const postDo = (id: number, what: "approve" | "reject" | "retry" | "edit" | "card",
-  body: Partial<Pick<Post, "text" | "at" | "image_url" | "link">> & { words?: string; style?: number } = {}) =>
+  body: Partial<Pick<Post, "text" | "at" | "image_url" | "link" | "owner">> & { words?: string; style?: number } = {}) =>
   change(`/app/data/posts/${id}/${what}`, body) as Promise<Post>;
 export const postImage = (id: number, file: File) =>
   ask<Post>(`/app/data/posts/${id}/image`, { method: "POST", headers: { "Content-Type": "application/octet-stream", "X-AgentCollab": "app" }, body: file });

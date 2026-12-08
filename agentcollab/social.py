@@ -52,10 +52,61 @@ def problems(network: str, text: str, image_url: str) -> list[str]:
 
 def ready(network: str, env) -> str:
     """'' when the hub can post there; else what is missing."""
-    need = {"linkedin": ("AGENTCOLLAB_LINKEDIN_TOKEN", "AGENTCOLLAB_LINKEDIN_AUTHOR"),
+    return "" if all(env.get(k) for k in SETTINGS[network]) else \
+        f"connect {NETWORKS[network]} first: your own (Connections → Your accounts) or the workspace's"
+
+
+SETTINGS = {"linkedin": ("AGENTCOLLAB_LINKEDIN_TOKEN", "AGENTCOLLAB_LINKEDIN_AUTHOR"),
             "facebook": ("AGENTCOLLAB_FACEBOOK_PAGE", "AGENTCOLLAB_FACEBOOK_TOKEN"),
-            "instagram": ("AGENTCOLLAB_INSTAGRAM_ACCOUNT", "AGENTCOLLAB_INSTAGRAM_TOKEN")}[network]
-    return "" if all(env.get(k) for k in need) else f"connect {NETWORKS[network]} first (Account → Connections)"
+            "instagram": ("AGENTCOLLAB_INSTAGRAM_ACCOUNT", "AGENTCOLLAB_INSTAGRAM_TOKEN")}
+
+
+def whoami(network: str, values: dict, transport=None) -> tuple[str, dict]:
+    """Try an account with what was given, the way posting will use it. Returns what it said, and the fields that
+    were left blank and could be found from the token (so a person need not hunt for IDs):
+    - LinkedIn: the person's own urn:li:person:… from the token (OpenID userinfo)
+    - Facebook: the Page and its Page token, when the token manages exactly one Page
+    - Instagram: the business account linked to the Page, when a Page is given instead of an account"""
+    token = values.get("token", "")
+    if not token:
+        raise PostError("give the access token")
+    found: dict = {}
+    with httpx.Client(timeout=20, transport=transport) as c:
+        if network == "linkedin":
+            me = _ok(c.get("https://api.linkedin.com/v2/userinfo", headers={"Authorization": f"Bearer {token}"}),
+                     "LinkedIn")
+            if not values.get("author") and me.get("sub"):
+                found["author"] = f"urn:li:person:{me['sub']}"
+            author = values.get("author") or found.get("author", "")
+            who = me.get("name") or "you"
+            return (f"signed in as {who}; posts go out as "
+                    + ("your profile" if author.startswith("urn:li:person:") else author or "nobody yet")), found
+        if network == "facebook":
+            page = values.get("page", "")
+            if not page:
+                pages = _ok(c.get(f"{GRAPH}/me/accounts", params={"access_token": token}), "Facebook").get("data")
+                if not pages:
+                    raise PostError("this token manages no Facebook Page: sign in as a Page admin")
+                if len(pages) > 1:
+                    raise PostError("this token manages several Pages: give the Page ID (" + ", ".join(
+                        f"{x.get('name')}: {x.get('id')}" for x in pages[:5]) + ")")
+                found = {"page": pages[0]["id"], "token": pages[0].get("access_token") or token}
+                page, token = found["page"], found["token"]
+            got = _ok(c.get(f"{GRAPH}/{page}", params={"fields": "name", "access_token": token}), "Facebook")
+            return f"posts go out on the Page {got.get('name') or page}", found
+        account = values.get("account", "")
+        if not account:
+            raise PostError("give the Instagram business account ID")
+        got = _ok(c.get(f"{GRAPH}/{account}", params={"fields": "username", "access_token": token}), "Instagram")
+        if not got.get("username"):      # a Page's ID given: its linked business account
+            linked = _ok(c.get(f"{GRAPH}/{account}", params={"fields": "instagram_business_account",
+                                                             "access_token": token}), "Instagram")
+            acc = (linked.get("instagram_business_account") or {}).get("id")
+            if not acc:
+                raise PostError("that is not an Instagram business account, nor a Page linked to one")
+            found["account"] = acc
+            got = _ok(c.get(f"{GRAPH}/{acc}", params={"fields": "username", "access_token": token}), "Instagram")
+        return f"posts go out as @{got.get('username', '?')} on Instagram", found
 
 
 def _ok(r: httpx.Response, where: str) -> dict:
