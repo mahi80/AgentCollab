@@ -17,6 +17,7 @@ Settings (the platform's own; a workspace never sees them):
     AGENTCOLLAB_GATEWAY_ANTHROPIC_KEY / _OPENAI_KEY / _OPENROUTER_KEY   the platform's model keys (gateway.py)
     AGENTCOLLAB_GATEWAY_SWARM_MODEL   the OpenRouter model a workspace's simulation uses through the gateway
     AGENTCOLLAB_GITHUB_APP_*      the platform's GitHub App (github_app.py), installed by each workspace
+    AGENTCOLLAB_PLATFORM_NAME, AGENTCOLLAB_PLATFORM_LOGO   the brand on its pages (the logo: a file in static/)
 """
 
 from __future__ import annotations
@@ -347,6 +348,16 @@ class Platform:
         def csrf(email: str) -> str:
             return hmac.new(me.key, b"csrf:" + email.encode(), hashlib.sha256).hexdigest()[:32]
 
+        @app.get("/brand/logo", include_in_schema=False)
+        async def logo():
+            """The platform's logo (AGENTCOLLAB_PLATFORM_LOGO: a file in the package's static folder)."""
+            from fastapi.responses import FileResponse, Response
+            name = os.environ.get("AGENTCOLLAB_PLATFORM_LOGO", "")
+            path = Path(__file__).parent / "static" / name
+            if not name or "/" in name or "\\" in name or not path.is_file():
+                return Response(status_code=404)
+            return FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
+
         @app.get("/healthz", include_in_schema=False)
         async def healthz():
             return {"ok": True, "platform": me.domain, "workspaces": len(me.tenants()), "running": len(me.hubs)}
@@ -356,7 +367,7 @@ class Platform:
             email = me.who(request)
             if email:
                 return RedirectResponse(base(request) + "/spaces", 303)
-            return page("AgentCollab", f"""
+            return page(brand(), f"""
 <h1>A team of AI agents for every client engagement.</h1>
 <p class="lede">Your own workspace: projects, agents on your laptop or ours, and the people you invite.
 Nothing of it is shared with anybody else's.</p>
@@ -613,29 +624,43 @@ cannot afford to lose; your code lives in your own repositories.</p>
         return app
 
 
+def brand() -> str:
+    return os.environ.get("AGENTCOLLAB_PLATFORM_NAME") or "AgentCollab"
+
+
 def page(title: str, body: str, status: int = 200) -> HTMLResponse:
+    name = html.escape(brand())
+    mark = (f'<img src="/brand/logo" alt="{name}" height="44">' if os.environ.get("AGENTCOLLAB_PLATFORM_LOGO")
+            else f"<b>{name}</b>")
     return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)}</title>
 <style>
-:root{{--ink:#1d2433;--soft:#5b6478;--line:#d9dde6;--bg:#f6f7f9;--accent:#2f5bd3}}
+:root{{--ink:#141a2e;--soft:#59617a;--line:#d8dce6;--bg:#f5f6f9;--navy:#030a22;--gold:#e9a520;--link:#2a4cb3}}
 *{{box-sizing:border-box}}body{{margin:0;font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);
-background:var(--bg)}}main{{max-width:44rem;margin:0 auto;padding:4rem 1.25rem}}
-h2{{font-size:1.15rem;margin:2rem 0 .4rem}}
-h1{{font-size:2rem;line-height:1.2;margin:0 0 .75rem}}.lede{{color:var(--soft);font-size:1.1rem;margin:0 0 2rem}}
-a{{color:var(--accent)}}.button,button{{display:inline-block;background:var(--accent);color:#fff;border:0;
-border-radius:6px;padding:.7rem 1.2rem;font:inherit;text-decoration:none;cursor:pointer}}
-button.link{{background:none;color:var(--soft);padding:0;text-decoration:underline}}
+background:var(--bg)}}header{{background:var(--navy);padding:.9rem 1.25rem}}
+header a{{display:inline-flex;align-items:center;color:#fff;text-decoration:none;font-size:1.3rem;letter-spacing:.02em}}
+header img{{display:block;height:44px;width:auto}}
+main{{max-width:44rem;margin:0 auto;padding:3.5rem 1.25rem}}
+h1{{font-size:2rem;line-height:1.2;margin:0 0 .75rem}}h2{{font-size:1.15rem;margin:2rem 0 .4rem}}
+.lede{{color:var(--soft);font-size:1.1rem;margin:0 0 2rem}}a{{color:var(--link)}}
+.button,button{{display:inline-block;background:var(--gold);color:var(--navy);font-weight:600;border:0;
+border-radius:6px;padding:.7rem 1.2rem;font:inherit;font-weight:600;text-decoration:none;cursor:pointer}}
+.button:hover,button:hover{{filter:brightness(1.05)}}
+button.link{{background:none;color:var(--soft);padding:0;text-decoration:underline;font-weight:400}}
 .note{{color:var(--soft);font-size:.9rem}}.error{{color:#b42318}}
 form{{display:grid;gap:.9rem;margin:2rem 0}}label{{display:grid;gap:.3rem;font-weight:600}}
 input,select{{font:inherit;padding:.55rem .7rem;border:1px solid var(--line);border-radius:6px;background:#fff}}
 .addr{{display:flex;align-items:center;gap:.3rem;font-weight:400}}.addr input{{flex:1}}
-ul.spaces{{list-style:none;padding:0;display:grid;gap:.6rem}}ul.spaces a{{display:flex;justify-content:space-between;
-padding:.9rem 1rem;background:#fff;border:1px solid var(--line);border-radius:8px;text-decoration:none;color:inherit}}
+ul.spaces{{list-style:none;padding:0;display:grid;gap:.6rem}}ul.spaces li{{display:grid;gap:.2rem}}
+ul.spaces a{{display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;padding:.9rem 1rem;background:#fff;
+border:1px solid var(--line);border-radius:8px;text-decoration:none;color:inherit}}
+ul.spaces small a{{display:inline;padding:0;border:0;background:none;color:var(--link)}}
 ul.spaces span{{color:var(--soft)}}table{{border-collapse:collapse;width:100%;background:#fff}}
 td,th{{border-bottom:1px solid var(--line);padding:.5rem;text-align:left;vertical-align:top;font-size:.9rem}}
 td form{{margin:0;display:flex;gap:.4rem;flex-wrap:wrap}}td button{{padding:.35rem .7rem}}
-:focus-visible{{outline:3px solid var(--accent);outline-offset:2px}}
-</style></head><body><main>{body}</main></body></html>""", status_code=status)
+:focus-visible{{outline:3px solid var(--gold);outline-offset:2px}}
+</style></head><body><header><a href="/">{mark}</a></header><main>{body}</main></body></html>""",
+                        status_code=status)
 
 
 def from_env() -> Platform:

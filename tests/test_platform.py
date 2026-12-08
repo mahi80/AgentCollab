@@ -214,6 +214,19 @@ def test_addresses_names_and_the_owner_console(made):
     assert p.tenant(slug)["plan"] == "pro" and p.tenant(slug)["status"] == "active"
 
 
+def test_the_pages_carry_the_platforms_brand(made, monkeypatch):
+    p, browser, sign_in, space, enter = made
+    assert "<b>AgentCollab</b>" in browser.get("/").text and browser.get("/brand/logo").status_code == 404
+    monkeypatch.setenv("AGENTCOLLAB_PLATFORM_NAME", "Vajra")
+    monkeypatch.setenv("AGENTCOLLAB_PLATFORM_LOGO", "platform-logo.webp")
+    r = browser.get("/")
+    assert "<title>Vajra</title>" in r.text and 'src="/brand/logo"' in r.text
+    logo = browser.get("/brand/logo")
+    assert logo.status_code == 200 and logo.headers["content-type"] == "image/webp"
+    monkeypatch.setenv("AGENTCOLLAB_PLATFORM_LOGO", "../platform.py")
+    assert browser.get("/brand/logo").status_code == 404
+
+
 def test_the_server_starts_the_platform_when_a_domain_is_set(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTCOLLAB_PLATFORM_DOMAIN", DOMAIN)
     monkeypatch.setenv("AGENTCOLLAB_PLATFORM_KEY", KEY)
