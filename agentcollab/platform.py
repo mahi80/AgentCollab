@@ -467,8 +467,60 @@ Nothing of it is shared with anybody else's.</p>
 {f'<p class="error">{html.escape(error)}</p>' if error else ''}
 <a class="button" href="{base(request)}/auth/start">Continue with Google</a>
 <p class="note">We never see your password. Free to start: {PLANS['free']['projects']} projects,
-{PLANS['free']['agents']} agents, {PLANS['free']['people']} people.</p>
-<p class="note"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>""")
+{PLANS['free']['agents']} agents, {PLANS['free']['people']} people. <a href="/pricing">Plans and pricing</a></p>
+<p class="note"><a href="/pricing">Pricing</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>""")
+
+        @app.get("/pricing", response_class=HTMLResponse)
+        async def pricing(request: Request):
+            """The plans, what a credit buys on each model, and what past the plan costs: before anybody signs up."""
+            bl = me.billing
+
+            def n(x: int | None) -> str:
+                return "no limit" if x is None else (f"{x / 1_000_000:g}M" if x >= 1_000_000 else f"{x // 1000}K")
+            plans = "".join(
+                f"<tr><td><b>{p.title()}</b></td><td>{rupees(bl.prices[p]) + ' a month' if bl.prices[p] else 'Free'}"
+                f"</td><td>{lim['projects'] or 'Any'} projects · {lim['agents'] or 'Any'} agents · "
+                f"{lim['people'] or 'Any'} people</td><td>{n(lim['window'])} credits in any 5 hours<br>"
+                f"{n(lim['week'])} a week</td><td>"
+                + ("Waits for the allowance to refill" if p == "free" else "Carries on as extra usage")
+                + "</td></tr>" for p, lim in PLANS.items())
+            week = PLANS["pro"]["week"] or 0
+            models = "".join(
+                f"<tr><td>{html.escape(name)}</td><td>{credits.rate(key, '', me.gateway.rates):g}×</td>"
+                f"<td>{html.escape(good)}</td><td>{n(int(week / max(credits.rate(key, '', me.gateway.rates), .01)))} "
+                f"tokens</td><td>{rupees(round(bl.rate * credits.rate(key, '', me.gateway.rates)))}</td></tr>"
+                for name, key, good in credits.GUIDE)
+            modes = "".join(
+                f"<tr><td><b>{m['label']}</b></td><td>{html.escape(m['good'])}</td><td><code>{html.escape(m['open'])}"
+                f"</code></td></tr>" for m in credits.MODES.values())
+            return page("Pricing", f"""
+<h1>Plans that refill, on the model you choose.</h1>
+<p class="lede">Every plan gets the whole team: a coach who knows your work, a forward deployed engineer who plans,
+agents who build, research and draft, and you approving what matters. The allowance refills every five hours and
+every week, like Claude's own plans, and is counted in credits, so it means the same on any model.</p>
+<a class="button" href="{base(request)}/auth/start">Start free with Google</a>
+<h2>Plans</h2>
+<table><tr><th>Plan</th><th>Price</th><th>Workspace</th><th>Model allowance</th><th>Past the allowance</th></tr>
+{plans}</table>
+<p class="note">Prices include 18% GST and are paid monthly by UPI AutoPay; cancel any time. Extra usage costs
+{rupees(bl.rate)} per million credits, added to the next month's payment, never more than the limit you approve in
+your UPI app.</p>
+<h2>Credits and models</h2>
+<p class="note">A token of Nemotron 3 Ultra, the default, is one credit. A stronger model counts for more, a lighter
+one for less, in step with what it costs us.</p>
+<table><tr><th>Model</th><th>Credits a token</th><th>Good for</th><th>A Pro week buys</th><th>Per 1M tokens past
+the plan</th></tr>{models}</table>
+<h2>Choose per project</h2>
+<table><tr><th>Mode</th><th>For</th><th>Model</th></tr>{modes}</table>
+<h2>Bring your own</h2>
+<p>Agents can also run on your own laptop with your own Claude or ChatGPT plan, for your own work. Those use none of
+your credits.</p>
+<h2>Questions</h2>
+<p><b>What is a token?</b> A piece of a word: a page of text is roughly 500 to 800. Agents also read the code and
+documents they work on, which is where most tokens go.<br><b>What if I run out?</b> On the free plan, work waits until
+the allowance refills (the page says when). On a paid plan it carries on as extra usage.<br><b>Can I change plans?</b>
+Yes, from your workspace's billing page, at any time.</p>
+<p class="note"><a href="/">Home</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>""")
 
         @app.get("/privacy", response_class=HTMLResponse)
         async def privacy():

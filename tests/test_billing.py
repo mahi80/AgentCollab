@@ -191,3 +191,11 @@ def test_without_phonepe_the_page_says_so(tmp_path):
     with pytest.raises(bil.PaymentError, match="not set up"):
         p.billing.start("acme", "pro", "https://x")
     p.db.close()
+
+
+def test_the_pricing_page_shows_plans_models_and_modes(made):
+    p, browser, fake, sign_in = made
+    page = browser.get("/pricing").text
+    assert "Plans that refill" in page and "credits in any 5 hours" in page and "Qwen3 Coder" in page
+    assert "Accurate" in page and "anthropic/claude-sonnet-5.5" in page and "Bring your own" in page
+    assert "₹2,499" in page or "2,499" in page

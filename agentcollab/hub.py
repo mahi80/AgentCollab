@@ -4913,6 +4913,60 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         return coach_view(me, f"I saved it, but trying {label} said: {tried['said']}. Want to enter it again?",
                           chips=[f"Connect {kind}", "Later"])
 
+    async def coach_first(me: dict, flow: dict, text: str) -> dict:
+        """One turn of setting up a project by talking: what kind of work, for whom, its repository if it is code,
+        and what is needed; then the project is made and the request goes to Consult, with the usual intake."""
+        steps = {k: (q, chips) for k, q, chips in coach.FIRST}
+        got = dict(flow.get("got") or {})
+        step = flow.get("step", "what")
+        if step == "what" and re.match(r"^\s*(later|not now|no)\b", text, re.I):
+            store.save_coach(me["name"], flow={})
+            return coach_view(me, "No problem. Say 'start a project' whenever you're ready.")
+        if step == "what":
+            got["what"] = text if text in coach.EXAMPLES else "Work out a question"
+            nxt = "name"
+        elif step == "name":
+            name = coach.slug(text)
+            if not name or store.get_workspace(name):
+                q, chips = steps["name"]
+                why = "That name is taken" if name else "I need a short name"
+                return coach_view(me, f"{why}: try another, such as {coach.slug(text) or 'acme'}-2. {q}")
+            got["name"] = name
+            nxt = "repo" if got["what"] == "Build software" else "ask"
+        elif step == "repo":
+            repo = text.strip()
+            if coach.SKIP.match(repo) or not repo:
+                repo = ""
+            elif not re.fullmatch(r"[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+", repo):
+                return coach_view(me, "Write it owner/name, as in acme/shop, or say skip.", chips=["Skip"])
+            got["repo"] = repo
+            nxt = "ask"
+        else:                                    # "ask": everything is known; make it and start the work
+            asked = text.strip()
+            if len(asked) < 8:
+                return coach_view(me, "A little more, please: what should come out of it?")
+            name = got["name"]
+            try:
+                await create_workspace(WorkspaceIn(name=name, repo=got.get("repo") or f"local/{name}"), me)
+            except HTTPException as e:
+                store.save_coach(me["name"], flow={})
+                return coach_view(me, f"I couldn't make the project: {e.detail}")
+            except StoreError as e:
+                store.save_coach(me["name"], flow={})
+                return coach_view(me, f"I couldn't make the project: {e}")
+            store.save_coach(me["name"], flow={})
+            t = await ask_consult(name, ConsultIn(question=asked), me)
+            more = (" Connect GitHub when you add the repository (say 'connect github')."
+                    if got["what"] == "Build software" and not got.get("repo") else "")
+            return coach_view(me, f"Done! Project {name} is made and #{t['id']} is under way: Consult works out the "
+                                  f"plan and asks you what to settle.{more}", action=f"room:{name}",
+                              chips=["What should I do next?"])
+        store.save_coach(me["name"], flow={"flow": "first", "step": nxt, "got": got})
+        q, chips = steps[nxt]
+        if nxt == "ask":
+            q = q + f"\n{coach.EXAMPLES.get(got['what'], '')}"
+        return coach_view(me, q, chips=chips + ["Cancel"])
+
     def coach_model_answer(me: dict, text: str) -> str:
         """A free question, answered by the hub's model with the person's profile and history; '' without one."""
         cfg = hub_swarm()
@@ -4970,7 +5024,13 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             store.save_coach(me["name"], profile=prof, flow={})
             if step + 1 < len(coach.PROFILE):
                 return coach_ask_profile(me, step + 1)
+            if not coach_facts(me)["projects"] and decides(me):
+                store.save_coach(me["name"], flow={"flow": "first", "step": "what"})
+                return coach_view(me, "Thanks, that helps. Let's get your first project going: it takes a minute. "
+                                      + coach.FIRST[0][1], chips=coach.FIRST[0][2] + ["Later"])
             return coach_view(me, "Thanks, that helps. I'll keep it in mind. Here's what I'd do next:")
+        if flow.get("flow") == "first":
+            return await coach_first(me, flow, text)
         if flow.get("flow") == "campaign":
             store.save_coach(me["name"], flow={})
             if re.match(r"^\s*(yes|y|ok|sure|go|do it|start)\b", text, re.I):
@@ -4985,6 +5045,12 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if kind := coach.wants_connect(text):
             store.save_coach(me["name"], flow={})
             return await coach_connect(me, kind, None)
+        if coach.START.search(text):
+            if not decides(me):
+                return coach_view(me, "Starting a project is for a lead or an admin of this workspace; ask one of "
+                                      "them, and I'll help once it is there.")
+            store.save_coach(me["name"], flow={"flow": "first", "step": "what"})
+            return coach_view(me, coach.FIRST[0][1], chips=coach.FIRST[0][2] + ["Cancel"])
         if m := re.match(r"^\s*(?:coach|call yourself|switch to)\s+(maya|arjun)\b", low):
             prof = {**c["profile"], "coach": m.group(1)}
             store.save_coach(me["name"], profile=prof)

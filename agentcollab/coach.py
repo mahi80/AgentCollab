@@ -173,3 +173,26 @@ def context(name: str, p: dict) -> str:
 
 def now_hour(offset_minutes: int = 330) -> int:
     return int(((time.time() / 60 + offset_minutes) // 60) % 24)
+
+
+# ---------- a first project, set up by talking ----------
+FIRST = [  # what to settle, in order; "repo" only for software
+    ("what", "What shall we do first?", ["Build software", "Research and a deck", "A social media campaign",
+                                         "Work out a question"]),
+    ("name", "Who is it for? Give the client's or the project's name (one word is enough).", []),
+    ("repo", "Which GitHub repository will the code live in? Write it owner/name, as in acme/shop, or skip and add "
+             "it later.", ["Skip"]),
+    ("ask", "Describe what you need in a sentence or two. I'll work out the rest with you.", []),
+]
+START = re.compile(r"\b(new project|start a project|first project|start one|create a project|set up a project)\b",
+                   re.I)
+EXAMPLES = {"Build software": "e.g. A booking web app for clinics, with payments and reminders",
+            "Research and a deck": "e.g. Deep research on the GLP-1 market in India, a 10-slide deck for the board",
+            "A social media campaign": "e.g. 4 weeks of LinkedIn posts announcing our new service, 3 a week",
+            "Work out a question": "e.g. Which market should we enter first, and what would make that wrong?"}
+
+
+def slug(text: str) -> str:
+    """A project name out of what a person typed: lower case, letters, digits and dashes."""
+    s_ = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40].strip("-")
+    return s_ if len(s_) >= 2 else ""

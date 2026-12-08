@@ -128,7 +128,6 @@ export default function Assistant({ room, tick, onPick, onNeeds }: {
 
   function act(what: string) {                          // a step the app does itself rather than the coach
     if (what === "posts" || what === "needs") { setOpen(false); onNeeds(room); return true; }
-    if (what === "new project") { setOpen(false); window.location.href = "/app/"; return true; }
     if (what.startsWith("room:")) { setOpen(false); onNeeds(what.slice(5)); return true; }
     return false;
   }

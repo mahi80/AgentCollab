@@ -114,3 +114,34 @@ def test_the_coach_learns_the_persons_name(database, tmp_path):
         c.get("/api/coach", headers=H)                       # it starts asking about the person
         assert say(c, "my name is Maahi")["say"].startswith("Nice to meet you, Maahi")
         assert ", Maahi!" in c.get("/api/coach", headers=H).json()["say"]
+
+
+def test_a_first_project_is_set_up_by_talking(database, tmp_path):
+    with TestClient(hub(database, tmp_path)) as c:
+        c.get("/api/coach", headers=H)
+        for answer in ("Independent consultant", "Pharma and healthcare", "Research and decks"):
+            say(c, answer)
+        got = say(c, "More clients")
+        assert "first project" in got["say"] and "Research and a deck" in got["chips"]
+        assert "Who is it for" in say(c, "Research and a deck")["say"]
+        got = say(c, "Zydus Lifesciences")
+        assert "Describe what you need" in got["say"] and "GLP-1" in got["say"]          # no repository asked
+        done = say(c, "Deep research on the GLP-1 market in India and a 10 slides deck for the board")
+        assert done["action"] == "room:zydus-lifesciences" and "is under way" in done["say"]
+        assert c.get("/api/workspaces", headers=H).json()[0]["name"] == "zydus-lifesciences"
+        t = [x for x in c.get("/api/tasks", headers=H).json() if x["title"].startswith("Consult: ")]
+        assert t and "Research and a deck" in t[0]["detail"]
+
+
+def test_software_asks_for_the_repository_and_checks_it(database, tmp_path):
+    with TestClient(hub(database, tmp_path)) as c:
+        assert "What shall we do first" in say(c, "start a project")["say"]
+        say(c, "Build software")
+        assert "GitHub repository" in say(c, "shop")["say"]
+        assert "owner/name" in say(c, "not a repo")["say"]
+        assert "Describe" in say(c, "acme/shop")["say"]
+        say(c, "A booking web app for clinics with payments")
+        assert c.get("/api/workspaces", headers=H).json()[0]["repo"] == "acme/shop"
+        assert say(c, "start a project")["say"]
+        say(c, "Work out a question")
+        assert "taken" in say(c, "shop")["say"]
