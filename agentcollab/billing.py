@@ -216,21 +216,22 @@ class Billing:
 
     # ---------- what a plan costs, and how far past it a workspace may go ----------
     def overage(self, plan: str, tokens: int) -> tuple[int, int]:
-        """(tokens beyond the plan, their price in paise)."""
-        extra = max(0, tokens - int(self.plans.get(plan, {}).get("tokens") or 0))
+        """(the extra tokens, their price in paise). Extra tokens are those used past the plan's five-hour or weekly
+        limits: what the plan includes is never billed again."""
+        del plan
+        extra = max(0, tokens)
         return extra, -(-extra * self.rate // 1_000_000)
 
-    def budget(self, slug: str, plan: str) -> int | None:
-        """The tokens a month a workspace may use: its plan's, and on a paid plan with a live mandate, as many
-        more as the mandate's monthly cap leaves room for."""
-        included = self.plans.get(plan, {}).get("tokens")
-        if included is None:
-            return None
+    def limits(self, slug: str, plan: str, used_extra: int = 0) -> dict:
+        """What a workspace may use: its plan's tokens in any five hours and any seven days and, on a paid plan with
+        a live AutoPay mandate, extra usage past them, as far as the mandate's monthly cap leaves room for."""
+        lim = self.plans.get(plan, {})
+        out = {"window": lim.get("window"), "week": lim.get("week"), "extra": False}
         b = self.get(slug)
-        if plan == "free" or not b or b["state"] not in ("active", "cancelling"):
-            return included
-        room = max(0, b["max_amount"] - self.prices.get(plan, 0))
-        return included + room * 1_000_000 // max(1, self.rate)
+        if plan != "free" and b and b["state"] in ("active", "cancelling"):
+            room = b["max_amount"] - self.prices.get(plan, 0)
+            out["extra"] = self.overage(plan, used_extra)[1] < room
+        return out
 
     # ---------- records ----------
     def get(self, slug: str) -> dict | None:

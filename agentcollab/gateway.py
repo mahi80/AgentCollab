@@ -3,7 +3,9 @@
 A workspace calls https://<name>.<domain>/llm/<provider>/... with one of its own tokens (an agent's, a person's,
 or its hub's) where the provider's key would go. The gateway checks the token against that workspace, puts the
 platform's key in its place, passes the call on (streams included), and records the tokens it used against the
-workspace, per month, model and agent. Its plan has a monthly token budget; past it, calls are refused.
+workspace, per month, model and agent. Its plan allows so many tokens in any five hours and in any seven days, as
+Claude's own plans do; past either, calls wait for the window to move on, or, on a paid plan with AutoPay, go on as
+extra usage, billed at the end of the month.
 
     ANTHROPIC_BASE_URL=https://acme.example.com/llm/anthropic  ANTHROPIC_AUTH_TOKEN=<agent token>   (Claude Code)
     OPENAI_BASE_URL=https://acme.example.com/llm/openai/v1     OPENAI_API_KEY=<agent token>         (Codex, SDKs)
@@ -17,6 +19,7 @@ The keys never leave the platform: a workspace, its laptops and its containers o
 
 from __future__ import annotations
 
+import calendar
 import json
 import time
 from typing import Any
@@ -50,7 +53,15 @@ create table if not exists usage (
     output_tokens integer not null default 0,
     primary key (slug, month, provider, model, agent)
 );
+create table if not exists spend (
+    slug text not null,
+    at real not null,
+    tokens integer not null,
+    extra integer not null default 0
+);
+create index if not exists spend_slug_at on spend(slug, at);
 """
+FIVE_HOURS, WEEK = 5 * 3600, 7 * 86400
 
 
 def month(at: float | None = None) -> str:
@@ -137,7 +148,45 @@ class Gateway:
         return {"month": when or month(), **total, "tokens": total["input_tokens"] + total["output_tokens"],
                 "models": [dict(r) for r in rows]}
 
-    def record(self, slug: str, provider: str, model: str, agent: str, seen: dict) -> None:
+    def window(self, slug: str, seconds: int, now: float | None = None) -> int:
+        """Tokens a workspace used in the last `seconds`."""
+        since = (now or time.time()) - seconds
+        rows = self.db.query("select coalesce(sum(tokens), 0) as n from spend where slug=? and at>?", (slug, since))
+        return int(rows[0]["n"] or 0)
+
+    def extra_used(self, slug: str, when: str | None = None) -> int:
+        """Tokens used past the plan's limits in a month (YYYY-MM): what is billed as extra usage."""
+        when = when or month()
+        y, m = int(when[:4]), int(when[5:7])
+        start = calendar.timegm((y, m, 1, 0, 0, 0))
+        end = calendar.timegm((y + m // 12, m % 12 + 1, 1, 0, 0, 0))
+        rows = self.db.query("select coalesce(sum(tokens), 0) as n from spend where slug=? and extra=1 and at>=? "
+                             "and at<?", (slug, start, end))
+        return int(rows[0]["n"] or 0)
+
+    def limits_now(self, slug: str, limits: dict | None, now: float | None = None) -> dict:
+        """Where a workspace stands against its limits: used in five hours and seven days, whether it is over,
+        when the earlier of the two frees up, and whether extra usage carries it on."""
+        limits = limits or {}
+        now = now or time.time()
+        five, week = self.window(slug, FIVE_HOURS, now), self.window(slug, WEEK, now)
+        over = [w for w, used, cap in (("five", five, limits.get("window")), ("week", week, limits.get("week")))
+                if cap is not None and used >= cap]
+        frees = None
+        if over:
+            span = WEEK if "week" in over else FIVE_HOURS
+            first = self.db.query("select min(at) as at from spend where slug=? and at>?", (slug, now - span))
+            frees = (first[0]["at"] or now) + span
+        return {"five_hours": five, "week": week, "window": limits.get("window"), "week_cap": limits.get("week"),
+                "over": over, "frees_at": frees, "extra": bool(limits.get("extra"))}
+
+    def prune(self, now: float | None = None) -> None:
+        """Spend older than five weeks is in `usage` already; the windows need only the last week, bills a month."""
+        self.db.execute("delete from spend where at<?", ((now or time.time()) - 35 * 86400,))
+
+    def record(self, slug: str, provider: str, model: str, agent: str, seen: dict, extra: bool = False) -> None:
+        self.db.execute("insert into spend(slug, at, tokens, extra) values(?,?,?,?)",
+                        (slug, time.time(), seen["in"] + seen["out"], 1 if extra else 0))
         self.db.execute(
             "insert into usage(slug, month, provider, model, agent, requests, input_tokens, output_tokens) "
             "values(?,?,?,?,?,1,?,?) on conflict(slug, month, provider, model, agent) do update set "
@@ -148,7 +197,8 @@ class Gateway:
     async def close(self) -> None:
         await self.client.aclose()
 
-    async def __call__(self, scope, receive, send, slug: str, store, budget: int | None) -> None:  # noqa: C901
+    async def __call__(self, scope, receive, send, slug: str, store,  # noqa: C901
+                       limits: dict | None = None) -> None:
         async def answer(status: int, detail: str) -> None:
             body = json.dumps({"error": {"type": "gateway", "message": detail}}).encode()
             await send({"type": "http.response.start", "status": status,
@@ -165,7 +215,8 @@ class Gateway:
             who = self._caller(headers, store)
             if not who:
                 return await answer(401, "a token of this workspace is needed")
-            body = json.dumps({**self.used(slug), "budget": budget, "providers": sorted(self.keys)}).encode()
+            body = json.dumps({**self.used(slug), "limits": self.limits_now(slug, limits),
+                               "providers": sorted(self.keys)}).encode()
             await send({"type": "http.response.start", "status": 200,
                         "headers": [(b"content-type", b"application/json")]})
             return await send({"type": "http.response.body", "body": body})
@@ -176,9 +227,13 @@ class Gateway:
         who = self._caller(headers, store)
         if not who:
             return await answer(401, "put a token of this workspace where the provider's key goes")
-        if budget is not None and self.used(slug)["tokens"] >= budget:
-            return await answer(402, f"this workspace has used its {budget:,} tokens for {month()}: ask for a "
-                                     "bigger plan")
+        stand = self.limits_now(slug, limits)
+        extra = bool(stand["over"])
+        if extra and not stand["extra"]:
+            wait = max(1, int(((stand["frees_at"] or time.time()) - time.time()) // 60))
+            span = "this week's" if "week" in stand["over"] else "this five-hour"
+            return await answer(429, f"this workspace has used {span} model allowance; it frees up in about "
+                                     f"{wait // 60} h {wait % 60} min, or a paid plan carries on as extra usage")
         body = b""
         while True:
             msg = await receive()
@@ -236,7 +291,7 @@ class Gateway:
                 except ValueError:
                     pass
             if resp.status_code < 400 or seen["in"] or seen["out"]:
-                self.record(slug, provider, seen.get("model", ""), who, seen)
+                self.record(slug, provider, seen.get("model", ""), who, seen, extra)
 
     @staticmethod
     def _caller(headers: dict, store) -> str | None:

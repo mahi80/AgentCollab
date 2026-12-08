@@ -87,7 +87,7 @@ def test_an_owner_upgrades_with_a_upi_mandate_and_the_plan_follows(made):
     p, browser, fake, sign_in = made
     page = browser.get("/billing/acme").text
     assert "Choose Pro" in page and "Choose Team" in page and "₹2,499.00 a month" in page
-    assert "What tokens get you" in page and "15 to 30 decks, 6 to 15 features, up to 1 small app" in page
+    assert "What tokens get you" in page and "40 to 80 decks, 16 to 40 features, 1 to 4 small apps" in page
     assert "a fifth to half of a small app" in page
     r, order = upgrade(browser, fake)
     setup = fake.bodies("/checkout/v2/pay")[-1]
@@ -96,8 +96,10 @@ def test_an_owner_upgrades_with_a_upi_mandate_and_the_plan_follows(made):
     assert (details["amountType"], details["maxAmount"], details["frequency"]) == ("VARIABLE", 1_500_000, "MONTHLY")
     assert setup["paymentFlow"]["merchantUrls"]["redirectUrl"].endswith(f"/billing/acme/back?order={order}")
     assert "paid monthly by UPI AutoPay" in r.text and p.tenant("acme")["plan"] == "pro"
-    assert p.billing.budget("acme", "pro") == 3_000_000 + (1_500_000 - 249_900) * 1_000_000 // 62_500
-    assert p.billing.budget("acme", "free") == 300_000
+    assert p.billing.limits("acme", "pro") == {"window": 500_000, "week": 2_000_000, "extra": True}
+    assert p.billing.limits("acme", "free") == {"window": 60_000, "week": 300_000, "extra": False}
+    room = (1_500_000 - 249_900) * 1_000_000 // 62_500               # what the mandate's cap leaves for extra
+    assert p.billing.limits("acme", "pro", room + 1_000_000)["extra"] is False
     paid = p.billing.charges("acme")[0]
     assert paid["state"] == "paid" and paid["amount"] == 249_900
     inv = browser.get(f"/billing/acme/invoice/{order}").text
@@ -130,13 +132,12 @@ def test_each_month_the_plan_and_last_months_overage_are_debited_once(made):
     now = time.time()
     this = bil.month_of(now)
     nxt = time.mktime(time.strptime(this + "-28", "%Y-%m-%d")) + 5 * 86400   # a day in the next month
-    p.gateway.db.execute("insert into usage(slug, month, provider, model, agent, requests, input_tokens, "
-                         "output_tokens) values(?,?,?,?,?,?,?,?)",
-                         ("acme", this, "anthropic", "claude", "dev", 10, 4_000_000, 1_000_000))
+    p.gateway.db.execute("insert into spend(slug, at, tokens, extra) values(?,?,?,?)", ("acme", now, 2_000_000, 1))
+    p.gateway.db.execute("insert into spend(slug, at, tokens, extra) values(?,?,?,?)", ("acme", now, 3_000_000, 0))
     browser.portal.call(p.tick, nxt)
     notify = fake.bodies("/subscriptions/v2/notify")
     assert len(notify) == 1
-    assert notify[0]["amount"] == 249_900 + 125_000                      # 2M tokens past the 3M, at ₹625 a million
+    assert notify[0]["amount"] == 249_900 + 125_000                # 2M tokens of extra usage, at ₹625 a million
     assert notify[0]["paymentFlow"]["autoDebit"] is True
     assert notify[0]["paymentFlow"]["type"] == "SUBSCRIPTION_REDEMPTION"
     browser.portal.call(p.tick, nxt + 3600)

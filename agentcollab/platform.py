@@ -52,13 +52,15 @@ from .signin import Google, SignInError
 log = logging.getLogger("agentcollab.platform")
 
 # What each plan allows. None: no limit.
-# What each plan allows: projects, agents and people in the workspace, and the model tokens a month it gets through
-# the platform's gateway. A paid plan may go past its tokens, at billing.py's rate, up to its mandate's cap. None: no
-# limit.
+# What each plan allows: projects, agents and people in the workspace, and the model tokens it gets through the
+# platform's gateway in any five hours ("window") and any seven days ("week"), as Claude's own plans do. A paid plan
+# with AutoPay carries on past them as extra usage, at billing.py's rate, up to its mandate's cap. "tokens": what a
+# month of steady use comes to, for the guide on the billing page. None: no limit.
 PLANS: dict[str, dict[str, int | None]] = {
-    "free": {"projects": 2, "agents": 6, "people": 3, "tokens": 300_000},
-    "pro": {"projects": 20, "agents": 40, "people": 15, "tokens": 3_000_000},
-    "team": {"projects": None, "agents": None, "people": None, "tokens": 12_000_000},
+    "free": {"projects": 2, "agents": 6, "people": 3, "window": 60_000, "week": 300_000, "tokens": 1_200_000},
+    "pro": {"projects": 20, "agents": 40, "people": 15, "window": 500_000, "week": 2_000_000, "tokens": 8_000_000},
+    "team": {"projects": None, "agents": None, "people": None, "window": 2_000_000, "week": 8_000_000,
+             "tokens": 32_000_000},
 }
 RESERVED = {"app", "www", "api", "admin", "console", "platform", "mail", "smtp", "status", "docs", "help", "support",
             "static", "auth", "login", "signup", "billing", "dashboard", "hub", "agentcollab", "blog", "cdn", "ns1",
@@ -135,7 +137,7 @@ class Platform:
         self.swarm_model = swarm_model
         self.research_model = research_model
         self.billing = Billing(self.db, phonepe, PLANS, billing_env or {},
-                               lambda slug, month: self.gateway.used(slug, month)["tokens"])
+                               lambda slug, month: self.gateway.extra_used(slug, month))
         self._ticker: asyncio.Task | None = None
         self.hubs: dict[str, tuple[Any, contextlib.AsyncExitStack]] = {}
         self.locks: dict[str, asyncio.Lock] = {}
@@ -285,8 +287,13 @@ class Platform:
             await self.apply_billing(slug)
         await self.check_funds()
 
+    def limits(self, slug: str, plan: str) -> dict:
+        """A workspace's model allowance now: its plan's windows, and whether extra usage carries it past them."""
+        return self.billing.limits(slug, plan, self.gateway.extra_used(slug))
+
     async def check_funds(self) -> dict:
         """What is left at OpenRouter, kept for the console; a warning in the log when it runs low."""
+        self.gateway.prune()
         got = await self.gateway.funds()
         self.funds = {**got, "at": time.time()} if got else {}
         known = [v for k, v in got.items() if k in ("balance", "key_left")]
@@ -384,7 +391,7 @@ class Platform:
         app = await self.hub(slug)
         if scope["type"] == "http" and scope["path"].startswith("/llm/"):
             return await self.gateway(scope, receive, send, slug, app.state.store,
-                                      self.billing.budget(slug, t["plan"]))
+                                      self.limits(slug, t["plan"]))
         return await app(scope, receive, send)
 
     # ---------- the platform's own pages ----------
@@ -464,7 +471,8 @@ under their terms; we do not keep them beyond the workspace's own records.</p>
 <p>You are responsible for what you and the people you invite put in your workspace, for the repositories and
 services you connect to it, and for reviewing what agents produce before you rely on it.</p>
 <h2>Plans and limits</h2>
-<p>Each plan has limits on projects, agents, people and model tokens a month. We may pause a workspace that is
+<p>Each plan has limits on projects, agents, people and the model tokens it uses in any five hours and any
+week. We may pause a workspace that is
 abused, or that goes far beyond its plan, and will tell its owner.</p>
 <h2>Availability</h2>
 <p>The service is provided as it is, and may change. We keep backups, but keep your own copy of anything you
@@ -654,7 +662,15 @@ cannot afford to lose; your code lives in your own repositories.</p>
             bl = me.billing
             b = bl.get(slug)
             used = me.gateway.used(slug)["tokens"]
-            budget = bl.budget(slug, t["plan"])
+            stand = me.gateway.limits_now(slug, me.limits(slug, t["plan"]))
+            extra_now = me.gateway.extra_used(slug)
+
+            def allowance(n: int | None) -> str:
+                return "no limit" if n is None else f"{n:,}"
+            frees = ("" if not stand["over"] else
+                     f" Over the {'weekly' if 'week' in stand['over'] else 'five-hour'} limit"
+                     + (": carrying on as extra usage." if stand["extra"] else
+                        f": it frees up at {time.strftime('%H:%M UTC', time.gmtime(stand['frees_at']))}."))
             state = {"active": "paid monthly by UPI AutoPay", "past_due": "the last payment failed; PhonePe retries",
                      "cancelling": f"cancelled: stays {t['plan']} to the end of {b['ends_at'] if b else ''}",
                      "pending": "waiting for the payment to finish", "failed": "the payment did not go through",
@@ -662,7 +678,8 @@ cannot afford to lose; your code lives in your own repositories.</p>
             plans = "".join(
                 f"<tr><td><b>{p.title()}</b></td><td>{rupees(bl.prices[p]) + ' a month' if bl.prices[p] else 'free'}"
                 f"</td><td>{lim['projects'] or 'any'} projects, {lim['agents'] or 'any'} agents, "
-                f"{lim['people'] or 'any'} people, {lim['tokens']:,} tokens<br><span class='note'>roughly "
+                f"{lim['people'] or 'any'} people<br>{allowance(lim['window'])} tokens in any five hours, "
+                f"{allowance(lim['week'])} a week<br><span class='note'>a month of steady use: roughly "
                 f"{buys(lim['tokens'])}</span></td><td>"
                 + ("current" if p == t["plan"] else (
                     f"<form method='post' action='{base(request)}/billing/{slug}/upgrade'>"
@@ -681,8 +698,9 @@ cannot afford to lose; your code lives in your own repositories.</p>
                       f"plan</button></form>" if b and b["state"] in ("active", "pending") else "")
             return page("Billing", f"""
 <h1>{html.escape(t['name'])}: billing</h1>
-<p class="lede">Plan <b>{t['plan'].title()}</b>{f' · {state}' if state else ''}. Model tokens this month:
-{used:,}{f' of {budget:,}' if budget is not None else ''}.</p>
+<p class="lede">Plan <b>{t['plan'].title()}</b>{f' · {state}' if state else ''}. Model tokens in the last five hours:
+{stand['five_hours']:,} of {allowance(stand['window'])}; in the last seven days: {stand['week']:,} of
+{allowance(stand['week_cap'])}.{frees} This month: {used:,}{f', of which {extra_now:,} extra' if extra_now else ''}.</p>
 {f'<p class="error">{html.escape(error)}</p>' if error else ''}
 {'' if bl.on else '<p class="note">Payments are not switched on for this platform yet.</p>'}
 <table><tr><th>Plan</th><th>Price</th><th>Includes</th><th></th></tr>{plans}</table>
@@ -693,8 +711,10 @@ none of these.</p>
 <table><tr><th>Work</th><th>Tokens, roughly</th><th>In 1 million tokens</th></tr>
 {guide}
 </table>
-<p class="note">Prices include 18% GST. A paid plan's tokens beyond what it includes cost {rupees(bl.rate)} per million,
-added to the next month's payment; one payment is at most {rupees(MAX_DEBIT)}. You approve the monthly payment once
+<p class="note">Prices include 18% GST. Like Claude's own plans, each plan's allowance refills as it goes: what you used
+more than five hours ago (or seven days, for the weekly limit) no longer counts. On the free plan, past a limit you
+wait for it to free up. A paid plan carries on as extra usage at {rupees(bl.rate)} per million tokens, added to the
+next month's payment; one payment is at most {rupees(MAX_DEBIT)}. You approve the monthly payment once
 in your UPI app; PhonePe tells you a day before each one.</p>
 {cancel}
 <h2>Payments</h2>

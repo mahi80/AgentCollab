@@ -96,14 +96,21 @@ def test_strangers_unknown_providers_missing_keys_and_the_budget(gw, monkeypatch
     p.gateway.keys.pop("openai")
     assert c.post(url, headers={"x-api-key": token}, json={}).status_code == 503
     p.gateway.keys["openai"] = KEYS["openai"]
-    monkeypatch.setitem(plat.PLANS["free"], "tokens", 15)
+    monkeypatch.setitem(plat.PLANS["free"], "window", 15)
     assert c.post(url, headers={"x-api-key": token}, json={"model": "m"}).status_code == 200     # 10 tokens
     assert c.post(url, headers={"x-api-key": token}, json={"model": "m"}).status_code == 200     # 20: now over
     r = c.post(url, headers={"x-api-key": token}, json={"model": "m"})
-    assert r.status_code == 402 and "used its 15 tokens" in r.text
+    assert r.status_code == 429 and "five-hour model allowance" in r.text and "frees up in about 4 h" in r.text
     assert len(seen) == 2
     used = c.get(f"{at(slug)}/llm/usage", headers={"x-api-key": token}).json()
-    assert used["tokens"] == 20 and used["budget"] == 15 and used["providers"] == ["anthropic", "openai", "openrouter"]
+    assert used["tokens"] == 20 and used["limits"]["five_hours"] == 20 and used["limits"]["over"] == ["five"]
+    assert used["providers"] == ["anthropic", "openai", "openrouter"]
+    # what was used more than five hours ago no longer counts
+    p.gateway.db.execute("update spend set at=at-?", (5 * 3600 + 1,))
+    assert c.post(url, headers={"x-api-key": token}, json={"model": "m"}).status_code == 200
+    monkeypatch.setitem(plat.PLANS["free"], "week", 25)
+    r = c.post(url, headers={"x-api-key": token}, json={"model": "m"})
+    assert r.status_code == 429 and "this week's" in r.text
     assert c.get(f"{at(slug)}/llm/usage").status_code == 401
 
 
@@ -215,3 +222,13 @@ def test_what_is_left_at_openrouter_is_read(tmp_path):
     g = Gateway(connect(str(tmp_path / "g.db")), {"openrouter": "sk-or-x"}, httpx.MockTransport(answer))
     assert asyncio.run(g.funds()) == {"balance": 2.75, "key_left": 12.75, "used": 7.25}
     assert asyncio.run(Gateway(connect(str(tmp_path / "h.db")), {}).funds()) == {}
+
+
+def test_a_paid_plan_carries_on_as_extra_usage(gw, monkeypatch):
+    p, c, token, seen, slug = gw
+    url = f"{at(slug)}/llm/openai/v1/chat/completions"
+    monkeypatch.setitem(plat.PLANS["free"], "window", 5)
+    monkeypatch.setattr(p, "limits", lambda s, plan: {"window": 5, "week": None, "extra": True})
+    for _ in range(3):
+        assert c.post(url, headers={"x-api-key": token}, json={"model": "m"}).status_code == 200
+    assert p.gateway.extra_used(slug) == 20            # the first call was inside the allowance; the next two extra
