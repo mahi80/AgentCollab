@@ -26,11 +26,14 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
       "@openai/codex@${CODEX_VERSION}" \
  && npm cache clean --force
 
-# Hermes in a venv of its own: its dependencies are not AgentCollab's
+# Hermes in a venv of its own: its dependencies are not AgentCollab's. It refuses to be built as a wheel, so it is
+# the pinned tag's source, installed in place.
 RUN if [ -n "${HERMES_VERSION}" ]; then \
-      python -m venv /opt/hermes \
-      && /opt/hermes/bin/pip install --no-cache-dir \
-           "hermes-agent @ git+https://github.com/NousResearch/hermes-agent@${HERMES_VERSION}" \
+      git clone --quiet --depth 1 --branch "${HERMES_VERSION}" https://github.com/NousResearch/hermes-agent \
+           /opt/hermes/src \
+      && python -m venv /opt/hermes \
+      && /opt/hermes/bin/pip install --no-cache-dir -e /opt/hermes/src \
+      && rm -rf /opt/hermes/src/.git \
       && ln -s /opt/hermes/bin/hermes /usr/local/bin/hermes; \
     fi
 
