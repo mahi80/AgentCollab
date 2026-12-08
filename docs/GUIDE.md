@@ -331,6 +331,22 @@ Connect the networks under Account → Connections:
 While a Meta app is in development mode it can post to the pages of people who have a role on the app, which is
 enough for your own pages; posting for other businesses needs Meta's App Review.
 
+### Open models and open search (the platform)
+
+The platform can run on open source end to end: an open model served by vLLM on a GPU server of its own, and
+SearXNG for web search, both in `deploy/models/` (see its README). Tell the platform where they are:
+
+| Setting | What |
+|---|---|
+| `AGENTCOLLAB_GATEWAY_OPEN_URL` | the model server's root (it serves `/v1/...`): vLLM, Ollama, LiteLLM, NVIDIA's API |
+| `AGENTCOLLAB_GATEWAY_OPEN_KEY` | its key, if it wants one (vLLM's `--api-key`) |
+| `AGENTCOLLAB_GATEWAY_RESEARCH_MODEL` | the model's name on it, e.g. `nemotron-3-super` |
+| `AGENTCOLLAB_GATEWAY_SEARXNG_URL` | SearXNG, with its password: `https://search:<password>@models.example.com` |
+
+The coach, researched decks, campaign drafts and the simulation then use the open model, counted per workspace;
+agents reach it at `/llm/open/v1`. Researched decks search with SearXNG and read the pages found (never a private
+or internal address). OpenRouter stays an option beside it, not a requirement.
+
 ### Your coach
 
 The face in the corner is your coach, Maya or Arjun (**Switch** in its header). It knows you from what you tell it

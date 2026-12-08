@@ -1,0 +1,51 @@
+# The platform's own open models: one GPU server running an open model (vLLM) and open web search (SearXNG),
+# behind Caddy for HTTPS. The platform reaches it with:
+#   AGENTCOLLAB_GATEWAY_OPEN_URL=https://models.example.com      AGENTCOLLAB_GATEWAY_OPEN_KEY=<VLLM_API_KEY>
+#   AGENTCOLLAB_GATEWAY_RESEARCH_MODEL=nemotron-3-super           (the name vLLM serves the model under)
+#   AGENTCOLLAB_GATEWAY_SEARXNG_URL=https://search:<password>@models.example.com
+# See README.md. Nothing here is a paid service: every piece is open source, and the prompts stay on this server.
+services:
+  vllm:
+    image: vllm/vllm-openai:${VLLM_TAG:-latest}
+    restart: unless-stopped
+    ipc: host
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-}
+      VLLM_ALLOW_LONG_MAX_MODEL_LEN: "1"
+    volumes: ["hf:/root/.cache/huggingface"]
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
+    command: >
+      --model ${MODEL:-nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8}
+      --served-model-name ${SERVED_AS:-nemotron-3-super}
+      --tensor-parallel-size ${GPUS:-2}
+      --max-model-len ${MAX_LEN:-131072}
+      --kv-cache-dtype fp8
+      --gpu-memory-utilization 0.9
+      --enable-auto-tool-choice --tool-call-parser ${TOOL_PARSER:-qwen3_coder}
+      --trust-remote-code
+      --api-key ${VLLM_API_KEY:?set VLLM_API_KEY in .env}
+      --host 0.0.0.0 --port 8000
+    expose: ["8000"]
+
+  searxng:
+    image: searxng/searxng:latest
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?set SEARXNG_SECRET in .env}
+    volumes: ["./searxng/settings.yml:/etc/searxng/settings.yml:ro"]
+    expose: ["8080"]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+      SEARCH_PASSWORD_HASH: ${SEARCH_PASSWORD_HASH:?set SEARCH_PASSWORD_HASH in .env}
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
+    depends_on: [vllm, searxng]
+
+volumes: { hf: {}, caddy: {} }

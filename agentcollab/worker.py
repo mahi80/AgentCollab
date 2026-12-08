@@ -533,7 +533,8 @@ class Worker:
                "OPENAI_BASE_URL": f"{llm}/openai/v1", "OPENAI_API_KEY": token,
                "OPENROUTER_BASE_URL": f"{llm}/openrouter/v1", "OPENROUTER_API_KEY": token}
         if self.command and Path(self.command[0]).name.split(".")[0] == "hermes":
-            out["HERMES_HOME"] = self.hermes_home(f"{llm}/openrouter/v1", token)
+            via = "open" if os.environ.get("AGENTCOLLAB_HERMES_VIA") == "open" else "openrouter"
+            out["HERMES_HOME"] = self.hermes_home(f"{llm}/{via}/v1", token)
         return out
 
     def hermes_home(self, base_url: str, token: str) -> str:

@@ -77,7 +77,8 @@ class Workspace:
     accept_in: tuple = ()
     clone: str = "https://github.com/{repo}.git"     # {repo}: the project's OWNER/REPO; {url}: the hub's address
     name: str = ""                  # the slug: the host's first label unless said
-    hermes_model: str = ""          # the OpenRouter model Hermes uses here (default: Nemotron 3 Ultra)
+    hermes_model: str = ""          # the model Hermes uses here (default: Nemotron 3 Ultra on OpenRouter)
+    hermes_via: str = ""            # "open": the platform's own open-model server; else OpenRouter
 
     def __post_init__(self) -> None:
         self.url = self.url.rstrip("/")
@@ -160,7 +161,8 @@ def load_config(path: str | Path) -> Config:
             raise RunnerError(f"{where}: no url")
         ws = Workspace(url=str(e["url"]), machine_token=_token(e, where, path.parent), accept=int(e.get("accept", 0)),
                        accept_in=tuple(e.get("accept_in") or ()), clone=str(e.get("clone") or Workspace.clone),
-                       name=str(e.get("name") or ""), hermes_model=str(e.get("hermes_model") or ""))
+                       name=str(e.get("name") or ""), hermes_model=str(e.get("hermes_model") or ""),
+                       hermes_via=str(e.get("hermes_via") or ""))
         if ws.url in seen:
             raise RunnerError(f"{where}: {ws.url} is listed twice")
         seen.add(ws.url)
@@ -178,7 +180,8 @@ def load_config(path: str | Path) -> Config:
     return cfg
 
 
-def container_env(url: str, token: str, machine: str, proxy: str = "", hermes_model: str = "") -> dict[str, str]:
+def container_env(url: str, token: str, machine: str, proxy: str = "", hermes_model: str = "",
+                  hermes_via: str = "") -> dict[str, str]:
     """Everything a hosted worker's container is given. The CLIs reach their models through the hub's gateway,
     which holds the workspace's provider keys and counts what each agent spends; the agent's token is the key."""
     env = {"AGENTCOLLAB_URL": url, "AGENTCOLLAB_TOKEN": token, "AGENTCOLLAB_MACHINE": machine,
@@ -188,6 +191,8 @@ def container_env(url: str, token: str, machine: str, proxy: str = "", hermes_mo
            "OPENROUTER_BASE_URL": f"{url}/llm/openrouter/v1", "OPENROUTER_API_KEY": token}
     if hermes_model:    # Hermes's model on the gateway (worker.HERMES_MODEL when not said)
         env["AGENTCOLLAB_HERMES_MODEL"] = hermes_model
+    if hermes_via == "open":    # the platform's own open-model server rather than OpenRouter
+        env["AGENTCOLLAB_HERMES_VIA"] = "open"
     if proxy:       # the proxy's address only; what it lets through is its own config's
         env.update({k: proxy for k in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")})
     return env
@@ -281,7 +286,7 @@ class HostedDaemon(Daemon):
         name = self.container(r)
         self.remove(name)               # one that died, or that an earlier runner left behind
         box = container_env(self.workspace.url, env["AGENTCOLLAB_TOKEN"], self.name, self.limits.proxy,
-                            self.workspace.hermes_model)
+                            self.workspace.hermes_model, self.workspace.hermes_via)
         with open(log_path, "ab") as out:
             # pylint: disable-next=consider-using-with  # the worker outlives this call; stop() reaps it
             p = subprocess.Popen(self.run_argv(r, box, argv), env=self.client_env(box),  # noqa: S603 # nosec B603

@@ -8,6 +8,9 @@ workspace, per month, model and agent. Its plan has a monthly token budget; past
     ANTHROPIC_BASE_URL=https://acme.example.com/llm/anthropic  ANTHROPIC_AUTH_TOKEN=<agent token>   (Claude Code)
     OPENAI_BASE_URL=https://acme.example.com/llm/openai/v1     OPENAI_API_KEY=<agent token>         (Codex, SDKs)
     https://acme.example.com/llm/openrouter/v1                 (any OpenAI-compatible client, e.g. Hermes)
+    https://acme.example.com/llm/open/v1                       (the platform's own open-model server: vLLM,
+                                                                Ollama, LiteLLM, NVIDIA's API; any that speaks
+                                                                OpenAI's API, at AGENTCOLLAB_GATEWAY_OPEN_URL)
 
 The keys never leave the platform: a workspace, its laptops and its containers only ever hold their own tokens.
 """
@@ -27,7 +30,11 @@ PROVIDERS: dict[str, dict[str, Any]] = {
                "auth": lambda k: {"authorization": f"Bearer {k}"}},
     "openrouter": {"base": "https://openrouter.ai/api", "env": "AGENTCOLLAB_GATEWAY_OPENROUTER_KEY",
                    "auth": lambda k: {"authorization": f"Bearer {k}"}},
+    # the platform's own model server, wherever it runs: its root (it serves /v1/...), and a key if it wants one
+    "open": {"base": "", "env": "AGENTCOLLAB_GATEWAY_OPEN_KEY", "url_env": "AGENTCOLLAB_GATEWAY_OPEN_URL",
+             "auth": lambda k: {"authorization": f"Bearer {k}"}},
 }
+OPENAI_LIKE = ("openai", "openrouter", "open")
 # what is never passed on: the caller's own credentials, and what belongs to one hop only
 DROP = {"host", "authorization", "x-api-key", "x-agent-token", "content-length", "connection", "keep-alive",
         "transfer-encoding", "te", "trailer", "upgrade", "proxy-authorization", "cookie", "accept-encoding"}
@@ -77,15 +84,22 @@ def scan(event: Any, seen: dict) -> None:
 
 
 class Gateway:
-    def __init__(self, db, keys: dict[str, str], transport: httpx.AsyncBaseTransport | None = None):
+    def __init__(self, db, keys: dict[str, str], transport: httpx.AsyncBaseTransport | None = None,
+                 bases: dict[str, str] | None = None):
         self.db = db
         self.db.init_schema(SCHEMA)
-        self.keys = {p: k for p, k in keys.items() if p in PROVIDERS and k}
+        self.bases = {p: c["base"] for p, c in PROVIDERS.items()}
+        self.bases.update({p: u.rstrip("/") for p, u in (bases or {}).items() if p in PROVIDERS and u})
+        given = {p: k for p, k in keys.items() if p in PROVIDERS and k}
+        if self.bases.get("open"):           # an open-model server may want no key at all
+            given.setdefault("open", "none")
+        self.keys = {p: k for p, k in given.items() if self.bases.get(p)}
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(600, connect=15), transport=transport)
 
     @classmethod
     def from_env(cls, db, env, transport=None) -> Gateway:
-        return cls(db, {p: env.get(c["env"], "") for p, c in PROVIDERS.items()}, transport)
+        return cls(db, {p: env.get(c["env"], "") for p, c in PROVIDERS.items()}, transport,
+                   {p: env.get(c["url_env"], "") for p, c in PROVIDERS.items() if c.get("url_env")})
 
     @property
     def on(self) -> bool:
@@ -159,12 +173,12 @@ class Gateway:
             if isinstance(asked, dict):
                 seen["model"] = str(asked.get("model") or "")
                 # an OpenAI-style stream says what it used only when asked to
-                if asked.get("stream") and provider in ("openai", "openrouter") and rest.endswith("chat/completions"):
+                if asked.get("stream") and provider in OPENAI_LIKE and rest.endswith("chat/completions"):
                     asked["stream_options"] = {**(asked.get("stream_options") or {}), "include_usage": True}
                     body = json.dumps(asked).encode()
         out_headers = {k: v for k, v in headers.items() if k not in DROP}
         out_headers.update(PROVIDERS[provider]["auth"](self.keys[provider]))
-        url = f"{PROVIDERS[provider]['base']}/{rest}" + (f"?{scope['query_string'].decode()}"
+        url = f"{self.bases[provider]}/{rest}" + (f"?{scope['query_string'].decode()}"
                                                          if scope.get("query_string") else "")
         req = self.client.build_request(scope["method"], url, headers=out_headers, content=body)
         try:

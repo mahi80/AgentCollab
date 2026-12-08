@@ -160,3 +160,42 @@ def test_hermes_on_the_platform_gets_a_home_set_to_the_gateway(agent, monkeypatc
     assert model()["default"] == "z-ai/glm-5.1"
     assert "HERMES_HOME" not in Worker(client=a, name="writer", command=["hermes"])._env()          # its own setup
     assert "HERMES_HOME" not in Worker(client=a, name="w2", command=["claude"], platform_models=True)._env()
+
+
+def test_the_platforms_own_open_model_server_is_a_provider_and_comes_first(tmp_path):
+    seen: list = []
+    slug = f"op-{uuid.uuid4().hex[:8]}"
+    p = plat.Platform(DOMAIN, PG_URL or str(tmp_path / "platform"), KEY, google=FakeGoogle(),
+                      files_root=tmp_path / "files", hub_options={"reap_interval": 3600}, gateway_keys=KEYS,
+                      research_model="nemotron-3-super", gateway_transport=upstream(seen),
+                      gateway_bases={"open": "https://models.example.com/"},
+                      searxng="https://search:pw@models.example.com")
+    t = p.create(slug, "Acme", "mahi@example.com")
+    try:
+        with TestClient(p) as c:
+            admin = {"X-Agent-Token": p.admin_token(t["slug"])}
+            token = c.post(f"{at(slug)}/api/agents", headers=admin, json={"name": "hermes-1"}).json()["token"]
+            r = c.post(f"{at(slug)}/llm/open/v1/chat/completions", headers={"Authorization": f"Bearer {token}"},
+                       json={"model": "nemotron-3-super", "messages": [], "stream": False})
+            assert r.status_code == 200
+            assert str(seen[-1].url) == "https://models.example.com/v1/chat/completions"
+            assert seen[-1].headers["authorization"] == "Bearer none"        # this server asked for no key
+            assert p.gateway.used(slug)["requests"] == 1
+            env = p.hubs[slug][0].state.env
+            assert env["AGENTCOLLAB_SWARM_URL"] == f"https://{slug}.{DOMAIN}/llm/open/v1"
+            assert env["AGENTCOLLAB_RESEARCH_MODEL"] == "nemotron-3-super"
+            assert env["AGENTCOLLAB_SEARXNG_URL"] == "https://search:pw@models.example.com"
+    finally:
+        if PG_URL:
+            import psycopg
+            with psycopg.connect(PG_URL, autocommit=True) as conn:
+                conn.execute(f'drop schema if exists "t_{slug.replace("-", "_")}" cascade')
+                conn.execute("delete from platform.tenants where slug=%s", (slug,))
+                conn.execute("delete from platform.usage where slug=%s", (slug,))
+
+
+def test_without_an_open_server_there_is_no_open_provider(tmp_path):
+    from agentcollab.db import connect
+    from agentcollab.gateway import Gateway
+    g = Gateway(connect(str(tmp_path / "g.db")), {"open": "k"})
+    assert "open" not in g.keys

@@ -1,0 +1,16 @@
+{$DOMAIN} {
+	# the model: vLLM checks its own key (VLLM_API_KEY) on every call
+	handle /v1/* {
+		reverse_proxy vllm:8000
+	}
+	# web search: only for the platform, which holds the password
+	handle /search* {
+		basic_auth {
+			search {$SEARCH_PASSWORD_HASH}
+		}
+		reverse_proxy searxng:8080
+	}
+	handle {
+		respond "not here" 404
+	}
+}

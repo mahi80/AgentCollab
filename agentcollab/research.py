@@ -2,9 +2,9 @@
 
 Two ways it gets done:
 - An agent (Claude Code, Codex…) on a laptop or a hosted runner, with its own web search, follows RULES.
-- The hub itself, when it has a model behind OpenRouter: web search through OpenRouter's web plugin, then the
-  deck written from what was found. The sources come from the search's own citations, not from the model's memory,
-  so every link in the deck was really read.
+- The hub itself, when it has a model and a way to search: its own SearXNG (open source; the pages it finds are
+  read here, websearch.py), or OpenRouter's web plugin. Then the deck is written from what was found. The sources
+  come from the search, not from the model's memory, so every link in the deck was really read.
 Either way the result is one Markdown document: a `##` section per slide, a "Notes:" paragraph for what the
 presenter says, citations as [n], and a Sources section; the deck and the PDF are made from it (deck.py).
 """
@@ -84,11 +84,15 @@ def check(text: str) -> list[str]:
 # ---------- on the hub's own model, through OpenRouter's web search ----------
 
 def hub_config(swarm_cfg: dict | None, env) -> dict | None:
-    """The hub researches only where web search is: a model behind OpenRouter (directly or the platform's
-    gateway). Its model is AGENTCOLLAB_RESEARCH_MODEL, else the swarm's."""
-    if not swarm_cfg or "openrouter" not in swarm_cfg["url"]:
+    """The hub researches when it has a model and a way to search the web: its own SearXNG
+    (AGENTCOLLAB_SEARXNG_URL), else a model behind OpenRouter with its web plugin. Its model is
+    AGENTCOLLAB_RESEARCH_MODEL, else the swarm's."""
+    if not swarm_cfg:
         return None
-    return {**swarm_cfg, "model": env.get("AGENTCOLLAB_RESEARCH_MODEL") or swarm_cfg["model"]}
+    searxng = (env.get("AGENTCOLLAB_SEARXNG_URL") or "").strip()
+    if not searxng and "openrouter" not in swarm_cfg["url"]:
+        return None
+    return {**swarm_cfg, "model": env.get("AGENTCOLLAB_RESEARCH_MODEL") or swarm_cfg["model"], "searxng": searxng}
 
 
 def _ask(client: httpx.Client, cfg: dict, messages: list, web: int = 0, max_tokens: int = 6000) -> dict:
@@ -124,19 +128,22 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None) ->
     sources: dict[str, dict] = {}
     findings: list[str] = []
     with httpx.Client(timeout=180, headers=headers, transport=transport) as client:
-        for k, q in enumerate(angles(question, scope["sources"])):
-            if alive:
-                alive(f"researching: search {k + 1}")
-            msg = _ask(client, cfg, [{"role": "user", "content":
-                       "Find the facts that answer this, with numbers, dates and who says so. Write them as short "
-                       f"bullets, each with its source's link in brackets.\n\n{q}"}], web=10)
-            findings.append(msg.get("content") or "")
-            for s in _found(msg):
-                sources.setdefault(s["url"], s)
+        if cfg.get("searxng"):
+            _searxng(cfg["searxng"], question, scope, sources, findings, transport, alive)
+        else:
+            for k, q in enumerate(angles(question, scope["sources"])):
+                if alive:
+                    alive(f"researching: search {k + 1}")
+                msg = _ask(client, cfg, [{"role": "user", "content":
+                           "Find the facts that answer this, with numbers, dates and who says so. Write them as "
+                           f"short bullets, each with its source's link in brackets.\n\n{q}"}], web=10)
+                findings.append(msg.get("content") or "")
+                for s_ in _found(msg):
+                    sources.setdefault(s_["url"], s_)
         if not sources:
             raise ValueError("the web search found no sources")
         listed = list(sources.values())[:max(scope["sources"], 10)]
-        numbered = "\n".join(f"[{i}] {s['title']} — {s['url']}\n    {s['content'][:600]}"
+        numbered = "\n".join(f"[{i}] {s['title']} — {s['url']}\n    {s['content'][:1500]}"
                              for i, s in enumerate(listed, 1))
         if alive:
             alive(f"writing the deck from {len(listed)} sources")
@@ -154,6 +161,32 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None) ->
     text += "\n\n## Sources\n" + "\n".join(f"{n}. {listed[n - 1]['title']}. {listed[n - 1]['url']}"
                                             for n in (used or range(1, len(listed) + 1)))
     return text + "\n"
+
+
+def _searxng(base: str, question: str, scope: dict, sources: dict, findings: list, transport, alive) -> None:
+    """Search with SearXNG and read the pages found: each source's text is what the deck may say."""
+    from . import websearch
+    want = max(scope["sources"], 10)
+    queries = angles(question, want)
+    with httpx.Client(timeout=20, transport=transport) as web:
+        for k, q in enumerate(queries):
+            if alive:
+                alive(f"researching: search {k + 1} of {len(queries)}")
+            try:
+                found = websearch.search(base, q, web, n=10)
+            except (httpx.HTTPError, ValueError):
+                continue
+            for hit in found[:max(3, want // len(queries) + 2)]:
+                if hit["url"] in sources:
+                    continue
+                try:
+                    text = websearch.read(hit["url"], web)
+                except (websearch.Refused, httpx.HTTPError, UnicodeError):
+                    text = ""
+                sources[hit["url"]] = {**hit, "content": (text or hit["content"])[:3000]}
+                if len(sources) >= want:
+                    break
+    findings.append("(the sources below are what the search found; read them)")
 
 
 def summary(text: str) -> str:
