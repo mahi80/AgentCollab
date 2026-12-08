@@ -1181,7 +1181,7 @@ DNS: `app.<domain>` and `*.<domain>` both point at the server (on Render: add bo
 | Laptops and agents | Connect to `https://<name>.<domain>` with that workspace's tokens, as with a hub of their own |
 | A platform owner | Opens the owner console from the workspace list: every workspace, its owner, plan and state; pause or resume it, change its plan |
 
-**The platform's models, counted.** With `AGENTCOLLAB_GATEWAY_ANTHROPIC_KEY`, `_OPENAI_KEY` and/or `_OPENROUTER_KEY` set on the platform, a workspace's agents can use those keys without ever holding them. Start a worker with `--platform-models` (or `AGENTCOLLAB_PLATFORM_MODELS=1`): its CLI is pointed at `https://<name>.<domain>/llm/anthropic`, `/llm/openai/v1` and `/llm/openrouter/v1` with the agent's own token in the key's place. The gateway checks the token belongs to that workspace, puts the platform's key in, passes the call on (streams too), and records the tokens by month, model and agent. A plan's monthly budget: free 2 million tokens, pro 50 million, team none; past it, calls get 402 until the next month or a bigger plan. `GET /llm/usage` with a workspace token gives the month; the workspace list and the owner console show it. With `AGENTCOLLAB_GATEWAY_SWARM_MODEL` (an OpenRouter model) a workspace's launch simulation runs through the gateway too. Agents that use their owner's own subscription (a Claude or ChatGPT plan on a laptop) leave out `--platform-models`.
+**The platform's models, counted.** With `AGENTCOLLAB_GATEWAY_ANTHROPIC_KEY`, `_OPENAI_KEY` and/or `_OPENROUTER_KEY` set on the platform, a workspace's agents can use those keys without ever holding them. Start a worker with `--platform-models` (or `AGENTCOLLAB_PLATFORM_MODELS=1`): its CLI is pointed at `https://<name>.<domain>/llm/anthropic`, `/llm/openai/v1` and `/llm/openrouter/v1` with the agent's own token in the key's place. The gateway checks the token belongs to that workspace, puts the platform's key in, passes the call on (streams too), and records the tokens by month, model and agent. A plan's monthly tokens: free 300,000 (then calls get 402 until the next month), pro 3 million and team 12 million, and a paid plan may go past its tokens, billed as overage (below). `GET /llm/usage` with a workspace token gives the month; the workspace list and the owner console show it. With `AGENTCOLLAB_GATEWAY_SWARM_MODEL` (an OpenRouter model) a workspace's launch simulation runs through the gateway too. Agents that use their owner's own subscription (a Claude or ChatGPT plan on a laptop) leave out `--platform-models`.
 
 **GitHub, through the platform's app.** Create one GitHub App for the platform (GitHub → Settings → Developer settings → GitHub Apps → New):
 
@@ -1194,6 +1194,19 @@ DNS: `app.<domain>` and `*.<domain>` both point at the server (on Render: add bo
 | Where it can be installed | Any account |
 
 Then set `AGENTCOLLAB_GITHUB_APP_ID`, `AGENTCOLLAB_GITHUB_APP_SLUG` (its name in `github.com/apps/<slug>`), `AGENTCOLLAB_GITHUB_APP_KEY` (the private key; `\n` for newlines is fine), `AGENTCOLLAB_GITHUB_APP_CLIENT_ID`, `_CLIENT_SECRET` and `_WEBHOOK_SECRET` on the platform. A workspace's owner clicks *Connect GitHub* in the workspace list and picks the repositories. The installation counts only when GitHub confirms, through the installer's sign-in, that it is theirs. The hub then acts with that installation's tokens (an hour each, renewed), and reaches those repositories only. Uninstalling the app on GitHub disconnects the workspace.
+
+**Paid plans, through PhonePe.** A workspace's owner opens *Billing* in the workspace list, chooses Pro or Team, and approves a monthly UPI AutoPay mandate on PhonePe's page; that first payment is this month's, and the plan changes at once. On the 1st of each later month the platform asks PhonePe to debit the plan's price plus the previous month's tokens beyond the plan (overage); PhonePe tells the customer a day ahead, debits by itself and retries a failure. Still failed after 7 days: the mandate is cancelled and the workspace moves to Free. Cancelled by the owner (on the billing page) or revoked in their UPI app: the plan stays to the end of the month already paid. Nothing in a workspace is deleted. Each paid month has a tax invoice (prices include 18% GST).
+
+| Setting | What it is |
+|---|---|
+| `PHONEPE_CLIENT_ID`, `PHONEPE_CLIENT_SECRET`, `PHONEPE_CLIENT_VERSION` | From the PhonePe Business dashboard (Developer settings). AutoPay must be enabled on the account |
+| `PHONEPE_ENV` | `sandbox` (default) or `production` |
+| `PHONEPE_WEBHOOK_USER`, `PHONEPE_WEBHOOK_PASSWORD` | What PhonePe's webhook is set up with; its URL: `https://app.<domain>/billing/phonepe/webhook` |
+| `AGENTCOLLAB_PRICE_PRO`, `AGENTCOLLAB_PRICE_TEAM` | A month's price in paise, GST included (default 249900 and 999900) |
+| `AGENTCOLLAB_OVERAGE_PER_MTOK` | Paise per million tokens beyond a plan's (default 62500, ₹625). Set it above what the models cost you |
+| `AGENTCOLLAB_BILLING_NAME`, `_ADDRESS`, `AGENTCOLLAB_GSTIN` | Your business on the invoices |
+
+One debit is at most ₹15,000 (UPI AutoPay's limit), so a paid plan's tokens stop where its price and overage would pass that. Confirm the GST treatment with your accountant: a customer outside India is an export of services (zero-rated with a Letter of Undertaking), which these invoices do not handle yet.
 
 What a hosted workspace does not get: the server's own keys (GitHub, Jira, Confluence, Slack, email, Google, models; a workspace's hub reads only its own settings), and any command run on the server (a deploy goes through GitHub Actions; `mode: command` is refused). Coming next: hosted runners that take a workspace's agents on the platform's machines.
 

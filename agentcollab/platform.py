@@ -17,6 +17,7 @@ Settings (the platform's own; a workspace never sees them):
     AGENTCOLLAB_GATEWAY_ANTHROPIC_KEY / _OPENAI_KEY / _OPENROUTER_KEY   the platform's model keys (gateway.py)
     AGENTCOLLAB_GATEWAY_SWARM_MODEL   the OpenRouter model a workspace's simulation uses through the gateway
     AGENTCOLLAB_GITHUB_APP_*      the platform's GitHub App (github_app.py), installed by each workspace
+    PHONEPE_*, AGENTCOLLAB_PRICE_*   paid plans through PhonePe's UPI AutoPay (billing.py)
     AGENTCOLLAB_PLATFORM_NAME, AGENTCOLLAB_PLATFORM_LOGO   the brand on its pages (the logo: a file in static/)
 """
 
@@ -41,18 +42,20 @@ from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from . import db as dbmod
+from .billing import MAX_DEBIT, Billing, PaymentError, PhonePe, rupees
 from .gateway import Gateway
 from .github import GitHub, GitHubError, verify_signature
 from .github_app import GitHubApp
 from .signin import Google, SignInError
 
 # What each plan allows. None: no limit.
-# What each plan allows: projects, agents and people in the workspace, and the model tokens it may use a month
-# through the platform's gateway. None: no limit.
+# What each plan allows: projects, agents and people in the workspace, and the model tokens a month it gets through
+# the platform's gateway. A paid plan may go past its tokens, at billing.py's rate, up to its mandate's cap. None: no
+# limit.
 PLANS: dict[str, dict[str, int | None]] = {
-    "free": {"projects": 2, "agents": 6, "people": 3, "tokens": 2_000_000},
-    "pro": {"projects": 20, "agents": 40, "people": 15, "tokens": 50_000_000},
-    "team": {"projects": None, "agents": None, "people": None, "tokens": None},
+    "free": {"projects": 2, "agents": 6, "people": 3, "tokens": 300_000},
+    "pro": {"projects": 20, "agents": 40, "people": 15, "tokens": 3_000_000},
+    "team": {"projects": None, "agents": None, "people": None, "tokens": 12_000_000},
 }
 RESERVED = {"app", "www", "api", "admin", "console", "platform", "mail", "smtp", "status", "docs", "help", "support",
             "static", "auth", "login", "signup", "billing", "dashboard", "hub", "agentcollab", "blog", "cdn", "ns1",
@@ -100,7 +103,7 @@ class Platform:
                  google: Google | None = None, files_root: str | Path = "agentcollab-files",
                  plan: str = "free", make_hub=None, hub_options: dict | None = None,
                  gateway_keys: dict[str, str] | None = None, swarm_model: str = "", gateway_transport=None,
-                 github_app: GitHubApp | None = None):
+                 github_app: GitHubApp | None = None, phonepe: PhonePe | None = None, billing_env=None):
         if len(key or "") < 32:
             raise RuntimeError("AGENTCOLLAB_PLATFORM_KEY must be a random secret of at least 32 characters")
         self.domain = domain.lower().strip(".")
@@ -123,6 +126,9 @@ class Platform:
         self.github_app = github_app
         self.gateway = Gateway(self.db, gateway_keys or {}, gateway_transport)
         self.swarm_model = swarm_model
+        self.billing = Billing(self.db, phonepe, PLANS, billing_env or {},
+                               lambda slug, month: self.gateway.used(slug, month)["tokens"])
+        self._ticker: asyncio.Task | None = None
         self.hubs: dict[str, tuple[Any, contextlib.AsyncExitStack]] = {}
         self.locks: dict[str, asyncio.Lock] = {}
         self.used: dict[str, float] = {}           # hand-off codes already used, until they expire
@@ -247,6 +253,28 @@ class Platform:
             store.link_identity("platform", t["owner_email"], t["owner_email"], t["owner_name"])
         return app
 
+    async def apply_billing(self, slug: str | None) -> None:
+        """A workspace's plan follows its billing: a live mandate's plan, or free once it has ended."""
+        b = self.billing.get(slug) if slug else None
+        t = self.tenant(slug) if slug else None
+        if not b or not t:
+            return
+        want = b["plan"] if b["state"] in ("active", "past_due", "cancelling") else (
+            "free" if b["state"] == "ended" else t["plan"])
+        if want != t["plan"]:
+            self.set_plan(slug, want)
+            await self.stop(slug)               # started again with the new plan's limits
+
+    async def tick(self, now: float | None = None) -> None:
+        for slug, _ in await asyncio.to_thread(self.billing.tick, now):
+            await self.apply_billing(slug)
+
+    async def _tick_forever(self) -> None:
+        while True:
+            await asyncio.sleep(3600)
+            with contextlib.suppress(Exception):     # a payment provider that is down is tried again in an hour
+                await self.tick()
+
     async def stop(self, slug: str) -> None:
         got = self.hubs.pop(slug, None)
         if got:
@@ -307,8 +335,11 @@ class Platform:
             while True:
                 msg = await receive()
                 if msg["type"] == "lifespan.startup":
+                    self._ticker = asyncio.get_running_loop().create_task(self._tick_forever())
                     await send({"type": "lifespan.startup.complete"})
                 elif msg["type"] == "lifespan.shutdown":
+                    if self._ticker:
+                        self._ticker.cancel()
                     await self.close()
                     await send({"type": "lifespan.shutdown.complete"})
                     return
@@ -327,7 +358,7 @@ class Platform:
         app = await self.hub(slug)
         if scope["type"] == "http" and scope["path"].startswith("/llm/"):
             return await self.gateway(scope, receive, send, slug, app.state.store,
-                                      PLANS.get(t["plan"], PLANS["free"]).get("tokens"))
+                                      self.billing.budget(slug, t["plan"]))
         return await app(scope, receive, send)
 
     # ---------- the platform's own pages ----------
@@ -467,6 +498,7 @@ cannot afford to lose; your code lives in your own repositories.</p>
                 f"<span>{t['slug']}.{me.domain} · {me.gateway.used(t['slug'])['tokens']:,} tokens this month"
                 f"</span></a>"
                 f"{' <em>paused</em>' if t['status'] != 'active' else ''}"
+                + f"<small><a href='{base(request)}/billing/{t['slug']}'>Billing</a></small>"
                 + (("<small>GitHub connected</small>" if t.get("github_installation") else
                     f"<small><a href='{base(request)}/github/connect/{t['slug']}'>Connect GitHub</a></small>")
                    if me.github_app else "") + "</li>" for t in mine)
@@ -583,6 +615,129 @@ cannot afford to lose; your code lives in your own repositories.</p>
                     "x-github-delivery": request.headers.get("x-github-delivery", "")})
             return JSONResponse({"ok": r.status_code < 400, "to": t["slug"]}, r.status_code)
 
+        def payer(request: Request, slug: str):
+            """The signed-in person, when they may pay for this workspace (its owner, or a platform owner)."""
+            email, t = me.who(request), me.tenant(slug)
+            return (email, t) if t and email and (email == t["owner_email"] or email in me.owners) else (None, None)
+
+        @app.get("/billing/{slug}", response_class=HTMLResponse)
+        async def billing_page(request: Request, slug: str, error: str = ""):
+            email, t = payer(request, slug)
+            if not t:
+                return RedirectResponse(base(request) + "/spaces", 303)
+            bl = me.billing
+            b = bl.get(slug)
+            used = me.gateway.used(slug)["tokens"]
+            budget = bl.budget(slug, t["plan"])
+            state = {"active": "paid monthly by UPI AutoPay", "past_due": "the last payment failed; PhonePe retries",
+                     "cancelling": f"cancelled: stays {t['plan']} to the end of {b['ends_at'] if b else ''}",
+                     "pending": "waiting for the payment to finish", "failed": "the payment did not go through",
+                     "ended": "ended"}.get(b["state"], "") if b else ""
+            plans = "".join(
+                f"<tr><td><b>{p.title()}</b></td><td>{rupees(bl.prices[p]) + ' a month' if bl.prices[p] else 'free'}"
+                f"</td><td>{lim['projects'] or 'any'} projects, {lim['agents'] or 'any'} agents, "
+                f"{lim['people'] or 'any'} people, {lim['tokens']:,} tokens</td><td>"
+                + ("current" if p == t["plan"] else (
+                    f"<form method='post' action='{base(request)}/billing/{slug}/upgrade'>"
+                    f"<input type='hidden' name='csrf' value='{csrf(email)}'><button name='plan' value='{p}'>"
+                    f"Choose {p.title()}</button></form>" if p != "free" and bl.on else ""))
+                + "</td></tr>" for p, lim in PLANS.items())
+            rows = "".join(
+                f"<tr><td>{c['month']}</td><td>{c['plan']}</td><td>{rupees(c['amount'])}"
+                + (f" (incl. {rupees(c['overage_amount'])} for tokens)" if c["overage_amount"] else "")
+                + f"</td><td>{c['state']}</td><td>"
+                + (f"<a href='{base(request)}/billing/{slug}/invoice/{c['order_id']}'>Invoice</a>"
+                   if c["state"] == "paid" else "") + "</td></tr>" for c in bl.charges(slug))
+            cancel = (f"<form method='post' action='{base(request)}/billing/{slug}/cancel'>"
+                      f"<input type='hidden' name='csrf' value='{csrf(email)}'><button class='link'>Cancel the paid "
+                      f"plan</button></form>" if b and b["state"] in ("active", "pending") else "")
+            return page("Billing", f"""
+<h1>{html.escape(t['name'])}: billing</h1>
+<p class="lede">Plan <b>{t['plan'].title()}</b>{f' · {state}' if state else ''}. Model tokens this month:
+{used:,}{f' of {budget:,}' if budget is not None else ''}.</p>
+{f'<p class="error">{html.escape(error)}</p>' if error else ''}
+{'' if bl.on else '<p class="note">Payments are not switched on for this platform yet.</p>'}
+<table><tr><th>Plan</th><th>Price</th><th>Includes</th><th></th></tr>{plans}</table>
+<p class="note">Prices include 18% GST. A paid plan's tokens beyond what it includes cost {rupees(bl.rate)} per million,
+added to the next month's payment; one payment is at most {rupees(MAX_DEBIT)}. You approve the monthly payment once
+in your UPI app; PhonePe tells you a day before each one.</p>
+{cancel}
+<h2>Payments</h2>
+{f'<table><tr><th>Month</th><th>Plan</th><th>Amount</th><th>State</th><th></th></tr>{rows}</table>' if rows
+ else '<p class="note">None yet.</p>'}
+<p><a href="{base(request)}/spaces">Back to your workspaces</a></p>""")
+
+        @app.post("/billing/{slug}/upgrade")
+        async def billing_upgrade(request: Request, slug: str, plan: str = Form(""), token: str = Form("",
+                                  alias="csrf")):
+            email, t = payer(request, slug)
+            if not t or not hmac.compare_digest(token, csrf(email)):
+                return RedirectResponse(base(request) + "/spaces", 303)
+            try:
+                url = await asyncio.to_thread(me.billing.start, slug, plan, base(request) + f"/billing/{slug}/back")
+            except PaymentError as e:
+                return RedirectResponse(base(request) + f"/billing/{slug}?error=" + quote(str(e)), 303)
+            return RedirectResponse(url, 303)
+
+        @app.get("/billing/{slug}/back", include_in_schema=False)
+        async def billing_back(request: Request, slug: str):
+            email, t = payer(request, slug)
+            if not t:
+                return RedirectResponse(base(request) + "/spaces", 303)
+            try:
+                state = await asyncio.to_thread(me.billing.settle_setup, slug)
+            except PaymentError as e:
+                return RedirectResponse(base(request) + f"/billing/{slug}?error=" + quote(str(e)), 303)
+            await me.apply_billing(slug)
+            note = {"failed": "The payment did not go through: nothing was charged. Try again.",
+                    "pending": "The payment is still being processed: this page updates when PhonePe confirms it."}
+            return RedirectResponse(base(request) + f"/billing/{slug}" + (
+                "?error=" + quote(note[state]) if state in note else ""), 303)
+
+        @app.post("/billing/{slug}/cancel")
+        async def billing_cancel(request: Request, slug: str, token: str = Form("", alias="csrf")):
+            email, t = payer(request, slug)
+            if not t or not hmac.compare_digest(token, csrf(email)):
+                return RedirectResponse(base(request) + "/spaces", 303)
+            try:
+                await asyncio.to_thread(me.billing.cancel, slug)
+            except PaymentError as e:
+                return RedirectResponse(base(request) + f"/billing/{slug}?error=" + quote(str(e)), 303)
+            return RedirectResponse(base(request) + f"/billing/{slug}", 303)
+
+        @app.get("/billing/{slug}/invoice/{order_id}", response_class=HTMLResponse)
+        async def billing_invoice(request: Request, slug: str, order_id: str):
+            email, t = payer(request, slug)
+            c = me.billing.charge(order_id)
+            if not t or not c or c["slug"] != slug or c["state"] != "paid":
+                return RedirectResponse(base(request) + "/spaces", 303)
+            inv = me.billing.invoice(c, {"name": t["name"], "email": t["owner_email"]})
+            s_ = inv["seller"]
+            lines = "".join(f"<tr><td>{html.escape(d)}</td><td>{rupees(a)}</td></tr>" for d, a in inv["lines"])
+            return page(f"Invoice {inv['number']}", f"""
+<h1>Tax invoice</h1>
+<p><b>{html.escape(s_['name'] or brand())}</b><br>{html.escape(s_['address'])}
+{f"<br>GSTIN {html.escape(s_['gstin'])}" if s_['gstin'] else ''}</p>
+<p>Invoice {html.escape(inv['number'])} · {inv['date']}<br>To: {html.escape(inv['customer']['name'])},
+{html.escape(inv['customer']['email'])}</p>
+<table><tr><th>Item</th><th>Amount</th></tr>{lines}
+<tr><td>Taxable value</td><td>{rupees(inv['taxable'])}</td></tr>
+<tr><td>GST 18%</td><td>{rupees(inv['gst'])}</td></tr>
+<tr><th>Total paid</th><th>{rupees(inv['total'])}</th></tr></table>
+<p class="note">SAC 998315. Paid by UPI AutoPay through PhonePe.</p>""")
+
+        @app.post("/billing/phonepe/webhook", include_in_schema=False)
+        async def phonepe_webhook(request: Request):
+            if not me.billing.webhook_ok(request.headers.get("authorization", "")):
+                return JSONResponse({"detail": "bad authorization"}, 401)
+            try:
+                event = json.loads(await request.body())
+            except ValueError:
+                return JSONResponse({"detail": "not JSON"}, 400)
+            slug = me.billing.event(event if isinstance(event, dict) else {})
+            await me.apply_billing(slug)
+            return {"ok": True}
+
         @app.get("/console", response_class=HTMLResponse)
         async def console(request: Request):
             email = me.who(request)
@@ -675,5 +830,5 @@ def from_env() -> Platform:
                     files_root=env.get("AGENTCOLLAB_FILES") or "agentcollab-files",
                     plan=env.get("AGENTCOLLAB_PLATFORM_PLAN", "free"),
                     gateway_keys={p: env.get(c["env"], "") for p, c in PROVIDERS.items()},
-                    github_app=GitHubApp.from_env(env),
+                    github_app=GitHubApp.from_env(env), phonepe=PhonePe.from_env(env), billing_env=env,
                     swarm_model=env.get("AGENTCOLLAB_GATEWAY_SWARM_MODEL", ""))
