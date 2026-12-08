@@ -35,6 +35,19 @@ export default function Posts({ room, tick }: { room: string; tick: number }) {
       setSaid((s) => ({ ...s, [p.id]: "" })); setEdit(null); load();
     } catch (e) { setSaid((s) => ({ ...s, [p.id]: (e as Error).message })); } finally { setBusy(false); }
   };
+  const [style, setStyle] = useState<Record<number, number>>({});
+  const picture = async (p: Post, how: { file?: File; next?: boolean }) => {
+    setBusy(true);
+    try {
+      if (how.file) await api.postImage(p.id, how.file);
+      else {
+        const pick = how.next ? ((style[p.id] ?? -1) + 1) % 5 : style[p.id];
+        if (pick !== undefined) setStyle((s) => ({ ...s, [p.id]: pick }));
+        await api.postDo(p.id, "card", pick === undefined ? {} : { style: pick });
+      }
+      setSaid((s) => ({ ...s, [p.id]: "" })); load();
+    } catch (e) { setSaid((s) => ({ ...s, [p.id]: (e as Error).message })); } finally { setBusy(false); }
+  };
   const report = async () => {
     setBusy(true);
     try { const r = await api.postsReport(room); setTotal(r.total); load(); } catch { /* the list shows what is known */ } finally { setBusy(false); }
@@ -70,7 +83,14 @@ export default function Posts({ room, tick }: { room: string; tick: number }) {
             </div>
           ) : (<>
             <p className="post-text">{p.text}</p>
-            {p.image_url && <p className="quiet">Image: <a href={p.image_url} target="_blank" rel="noreferrer">{p.image_url}</a></p>}
+            {p.image_url && <a className="post-image" href={p.image_url} target="_blank" rel="noreferrer"><img src={p.image_url} alt={`The picture for this ${p.label} post`} loading="lazy" /></a>}
+            {d.can && !["posted", "posting"].includes(p.status) && p.network !== "linkedin" && (
+              <div className="row post-pics">
+                <button disabled={busy} onClick={() => void picture(p, { next: !!p.image_url })}>{p.image_url ? "Another card" : "Make a card"}</button>
+                <label className="button">Upload a picture<input type="file" accept="image/jpeg,image/png,image/webp" className="sr" disabled={busy}
+                  onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void picture(p, { file: f }); }} /></label>
+              </div>
+            )}
             {p.url && <p><a href={p.url} target="_blank" rel="noreferrer">See it on {p.label}</a>{Object.keys(p.metrics || {}).filter((k) => k !== "at").length > 0 && <span className="quiet"> · {Object.entries(p.metrics).filter(([k]) => k !== "at").map(([k, v]) => `${v} ${k}`).join(", ")}</span>}</p>}
             {p.error && <p className="trouble">{p.error}</p>}
             {p.status === "draft" && (p.problems[0] || p.ready) && <p className="trouble">{p.problems[0] || p.ready}</p>}

@@ -207,7 +207,7 @@ One agent in one terminal is great for one change. Once you run several, you bec
 | Visibility | A web app with live updates (Next.js, served by the hub itself; nothing else to host). Per project: **Documents** (what was asked and the design, with diagrams drawn in the page), a **Graph** of the tasks with a lamp per station (Requirements, Design, Plan, Build, Review, Merged: green done, blue under way, amber waits for you, red stuck; click one for who is on what), a **Board** you rearrange, **Chat** where every speaker wears its role (forward deployed engineer, tech lead, builder, reviewer, hub, person), **Team** and **Activity** (progress, changes, requests, laptops, the record). A **coach** in the corner (Maya or Arjun) watches every event, tells you first when something is stuck or waits for you, and knows what you did before. A GitHub-style **diff viewer** shows each change while it is written |
 | Consult that knows what you want | Type a request and Consult reads it as **software to build**, **research and a deck**, a **social campaign** or a question to work out (or several), asks what to settle with answers picked from your words, shows the connections it needs and the sandbox it would run in |
 | Researched decks | Researched on the web, **every claim cited** to a numbered source list, speaker notes per slide; on the hub's own model the sources come from the search itself, so no link is invented |
-| Social posts, approved one by one | Campaigns drafted for **LinkedIn**, **Facebook Pages** and **Instagram Business**; each post waits for a person's yes, goes out at its time, and reports its likes and comments |
+| Social posts, approved one by one | Campaigns drafted for **LinkedIn**, **Facebook Pages** and **Instagram Business**; each post waits for a person's yes, goes out at its time, and reports its likes and comments; Instagram drafts come with a card, or upload your own picture |
 | Connections in the app | An admin connects GitHub, Jira, Confluence, Slack, Teams, email, HubSpot and the social networks from the app, or by telling the coach; secrets are kept encrypted and never shown again |
 | Client-ready output | Any answer or document downloads as a **PowerPoint deck** or a **PDF**: a cover, a slide per section, real tables |
 | Nobody misses a decision | What waits for a person is sent to **Slack**, **Microsoft Teams** or **email**, once, with a link straight to it |
@@ -307,7 +307,7 @@ The full flow, from a requirement to a deploy, with every step a person decides:
 
 ## Status
 
-Version 0.69.0. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
+Version 0.70.0. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
 
 ## Paid support from the author
 

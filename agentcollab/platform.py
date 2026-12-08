@@ -47,7 +47,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from . import credits
 from . import db as dbmod
 from .billing import MAX_DEBIT, Billing, PaymentError, PhonePe, buys, guide_rows, rupees
-from .gateway import Gateway
+from .gateway import HUB_CALLER, Gateway
 from .github import GitHubError, verify_signature
 from .github_app import GitHubApp
 from .signin import Google, SignInError
@@ -842,6 +842,7 @@ in your UPI app; PhonePe tells you a day before each one.</p>
                     projects[a["name"]] = ", ".join(ws) or "any project"
             except Exception:  # noqa: BLE001 # a workspace that will not open still shows its spend
                 log.warning("usage: no agent list for %s", slug, exc_info=True)
+            projects[HUB_CALLER] = "all: answers, research, drafted posts"
             top = max([d["credits"] for d in days] + [1])
             bars = "".join(
                 f"<tr><td>{d['day'][5:]}</td><td class='bar'><span style='width:{100 * d['credits'] / top:.1f}%'>"

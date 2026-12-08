@@ -252,3 +252,11 @@ def test_qwen_code_on_the_platform_uses_qwen3_coder_through_the_gateway(agent, m
     monkeypatch.setenv("AGENTCOLLAB_QWEN_MODEL", "qwen/qwen3-coder-30b-a3b-instruct")
     again = Worker(client=a, name="coder", command=["qwen"], platform_models=True)._env()
     assert again["OPENAI_MODEL"].endswith("30b-a3b-instruct")
+
+
+def test_the_hubs_own_calls_are_counted_under_the_coach_and_hub(gw):
+    p, c, _, _, slug = gw
+    r = c.post(f"{at(slug)}/llm/openai/v1/chat/completions", headers={"X-Agent-Token": p.admin_token(slug)},
+               json={"model": "gpt-5", "messages": []})
+    assert r.status_code == 200
+    assert [a["name"] for a in p.gateway.spend_by(slug, "agent", 0)] == ["Coach and hub"]

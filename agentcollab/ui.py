@@ -285,10 +285,12 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             raise HTTPException(403, "missing HX-Request header")
         return me
 
-    async def api(request: Request, method: str, path: str, **kw) -> tuple[int, object]:
+    async def api(request: Request, method: str, path: str, headers_extra: dict | None = None,
+                  **kw) -> tuple[int, object]:
         transport = httpx.ASGITransport(app=request.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://ui") as c:
-            r = await c.request(method, path, headers={"X-Agent-Token": request.cookies.get(COOKIE, "")}, **kw)
+            r = await c.request(method, path, headers={"X-Agent-Token": request.cookies.get(COOKIE, ""),
+                                                       **(headers_extra or {})}, **kw)
         try:
             body = r.json()
         except ValueError:
@@ -1360,14 +1362,32 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             raise HTTPException(status, err(status, got) or "no report")
         return got
 
+    @app.post("/app/data/posts/{pid}/image", include_in_schema=False)
+    async def app_post_image(request: Request, pid: int):
+        """A picture of the person's own for one post, sent as the body."""
+        app_need(request, mutate=True)
+        data = b""
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > 8 * 1024 * 1024 + 1:
+                raise HTTPException(413, "the image is larger than 8 MB")
+        status, got = await api(request, "POST", f"/api/posts/{pid}/image", content=data,
+                                headers_extra={"content-type": "application/octet-stream"})
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "the picture was not taken")
+        return got
+
     @app.post("/app/data/posts/{pid}/{what}", include_in_schema=False)
     async def app_post_do(request: Request, pid: int, what: str):
-        """approve, reject, retry, or edit (text, at, image_url, link) one post."""
+        """approve, reject, retry, edit (text, at, image_url, link) or card (words, style) one post."""
         app_need(request, mutate=True)
         body = await request.json()
         if what == "edit":
             status, got = await api(request, "PUT", f"/api/posts/{pid}", json={
                 k: body[k] for k in ("text", "at", "image_url", "link") if k in body})
+        elif what == "card":
+            status, got = await api(request, "POST", f"/api/posts/{pid}/card", json={
+                k: body[k] for k in ("words", "style") if k in body})
         elif what in ("approve", "reject", "retry"):
             status, got = await api(request, "POST", f"/api/posts/{pid}/{what}")
         else:

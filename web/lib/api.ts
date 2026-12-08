@@ -297,7 +297,10 @@ export type Post = { id: number; network: string; label: string; theme: string; 
   at: number; status: "draft" | "approved" | "posting" | "posted" | "failed" | "rejected"; approved_by: string; url: string;
   error: string; metrics: Record<string, number>; problems: string[]; ready: string; task_id: number | null };
 export const posts = (room: string) => ask<{ can: boolean; posts: Post[] }>(`/app/data/posts?room=${encodeURIComponent(room)}`);
-export const postDo = (id: number, what: "approve" | "reject" | "retry" | "edit", body: Partial<Pick<Post, "text" | "at" | "image_url" | "link">> = {}) =>
+export const postDo = (id: number, what: "approve" | "reject" | "retry" | "edit" | "card",
+  body: Partial<Pick<Post, "text" | "at" | "image_url" | "link">> & { words?: string; style?: number } = {}) =>
   change(`/app/data/posts/${id}/${what}`, body) as Promise<Post>;
+export const postImage = (id: number, file: File) =>
+  ask<Post>(`/app/data/posts/${id}/image`, { method: "POST", headers: { "Content-Type": "application/octet-stream", "X-AgentCollab": "app" }, body: file });
 export const postsReport = (room: string) => change("/app/data/posts/report", { room }) as Promise<{ posts: Post[]; total: Record<string, Record<string, number>> }>;
 export const buildConsult = (id: number) => change(`/app/data/consult/${id}/build`, {}) as Promise<{ plan: number }>;

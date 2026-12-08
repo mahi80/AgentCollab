@@ -67,6 +67,7 @@ create table if not exists spend (
 create index if not exists spend_slug_at on spend(slug, at);
 """
 FIVE_HOURS, WEEK = 5 * 3600, 7 * 86400
+HUB_CALLER = "Coach and hub"  # who the hub's own model calls are counted under
 
 
 def month(at: float | None = None) -> str:
@@ -332,4 +333,7 @@ class Gateway:
         if not token and headers.get("authorization", "").lower().startswith("bearer "):
             token = headers["authorization"][7:].strip()
         got = store.agent_by_token(token) if token else None
-        return got["name"] if got and not got.get("disabled") else None
+        if not got or got.get("disabled"):
+            return None
+        # the workspace's admin token is what the hub's own calls carry (the coach, research, drafting posts)
+        return HUB_CALLER if token.startswith("ac_admin_") else got["name"]

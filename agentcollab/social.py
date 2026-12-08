@@ -44,7 +44,7 @@ def problems(network: str, text: str, image_url: str) -> list[str]:
     if len(text) > LIMITS[network]:
         out.append(f"{NETWORKS[network]} takes at most {LIMITS[network]} characters; this has {len(text)}")
     if network == "instagram" and not image_url:
-        out.append("Instagram needs an image: give its address (a public https link)")
+        out.append("Instagram needs an image: make a card, upload a picture, or give a public https link")
     if image_url and not image_url.startswith("https://"):
         out.append("the image must be a public https link")
     return out

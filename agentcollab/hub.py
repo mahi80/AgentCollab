@@ -380,6 +380,11 @@ class PostEdit(In):
     link: str | None = Field(None, max_length=2000)
 
 
+class CardIn(In):
+    words: str = Field("", max_length=300)
+    style: int | None = Field(None, ge=0, le=20)
+
+
 class CoachIn(In):
     text: str = Field("", max_length=8000)
     room: str = Field("", max_length=200)
@@ -4714,6 +4719,10 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                                        d.link if d.link.startswith("https://") else "", theme[:600]))
         if not made:
             raise StoreError("no post for the networks this campaign is for")
+        for i, p in enumerate(made):    # Instagram will not post without a picture: a card until a person picks one
+            if p["network"] == "instagram" and not p["image_url"] and public_base().startswith("https://"):
+                with contextlib.suppress(ValueError, OSError):   # a post without its card still waits for a person
+                    made[i] = store.update_post(p["id"], image_url=await asyncio.to_thread(card_for, p))
         asked = t["title"].split(": ", 1)[-1]
         plan = "# Campaign: " + asked + "\n\n## The plan\n" + (body.plan.strip() or "(none given)") + \
             "\n\n## The posts\n| When | Where | Theme |\n|---|---|---|\n" + "\n".join(
@@ -4743,6 +4752,69 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if not decides(me):
             raise HTTPException(403, "a lead or an admin decides what is posted")
         return p
+
+    media_dir = files_root / "media"
+
+    def keep_image(jpeg: bytes) -> str:
+        """Save a post's picture where the networks can fetch it: a public address no one can guess."""
+        if not public_base().startswith("https://"):
+            raise StoreError("the networks fetch a post's picture from this hub, so it needs a public https "
+                             "address: set AGENTCOLLAB_PUBLIC_URL, or give the picture's own https link instead")
+        media_dir.mkdir(parents=True, exist_ok=True)
+        name = secrets.token_urlsafe(16) + ".jpg"
+        (media_dir / name).write_bytes(jpeg)
+        return f"{public_base()}/media/{name}"
+
+    @app.get("/media/{name}", include_in_schema=False)
+    async def media(name: str):
+        """A post's picture, for the network that posts it (and the person's preview): no sign-in, as Instagram
+        and Facebook fetch it themselves; the name is random, so only those given the address find it."""
+        if not re.fullmatch(r"[A-Za-z0-9_-]{22}\.jpg", name) or not (media_dir / name).is_file():
+            raise HTTPException(404, "no such picture")
+        return FileResponse(media_dir / name, media_type="image/jpeg",
+                            headers={"cache-control": "public, max-age=31536000, immutable"})
+
+    def card_for(p: dict, words: str = "", pick: int | None = None) -> str:
+        from . import cards
+        return keep_image(cards.card(words.strip() or cards.headline(p["text"]), p["workspace"], pick=pick))
+
+    async def post_picture(pid: int, me: dict, url: str, how: str) -> dict:
+        p = store.update_post(pid, image_url=url, status="draft", approved_by="", approved_at=None, error="")
+        await log(me["name"], "post.image", f"post:{pid}", {"how": how})
+        await events.emit("post", post_view(p))
+        return post_view(p)
+
+    @app.post("/api/posts/{pid}/image")
+    async def post_upload(pid: int, request: Request, me: dict = Depends(human)):
+        """A picture of the person's own for a post, sent as the request's body: made ready for the networks
+        (cropped, a JPEG, no metadata)."""
+        from . import cards
+        p = post_for(pid, me)
+        if p["status"] in ("posted", "posting"):
+            raise StoreError("it has been posted: change it on the network itself", 409)
+        data = b""
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > cards.MAX_UPLOAD:
+                raise StoreError("the image is larger than 8 MB", 413)
+        try:
+            jpeg = await asyncio.to_thread(cards.ready, data)
+        except cards.CardError as e:
+            raise StoreError(str(e)) from e
+        return await post_picture(pid, me, keep_image(jpeg), "upload")
+
+    @app.post("/api/posts/{pid}/card")
+    async def post_card(pid: int, body: CardIn, me: dict = Depends(human)):
+        """A picture made from words: the post's first sentence unless the person gives others."""
+        from . import cards
+        p = post_for(pid, me)
+        if p["status"] in ("posted", "posting"):
+            raise StoreError("it has been posted: change it on the network itself", 409)
+        try:
+            url = await asyncio.to_thread(card_for, p, body.words, body.style)
+        except cards.CardError as e:
+            raise StoreError(str(e)) from e
+        return await post_picture(pid, me, url, "card")
 
     @app.put("/api/posts/{pid}")
     async def post_edit(pid: int, body: PostEdit, me: dict = Depends(human)):

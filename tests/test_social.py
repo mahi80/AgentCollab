@@ -1,4 +1,5 @@
 """Social posts: drafted by an agent or the hub, approved one by one by a person, posted on time, reported."""
+import io
 import json
 import sys
 import time
@@ -72,7 +73,7 @@ def test_an_agent_drafts_a_person_approves_and_the_hub_posts(admin, agent, hub, 
     assert done["status"] == "done" and "2 posts drafted" in done["result"]
     posts = admin.posts("shop")
     assert [(p["network"], p["status"]) for p in posts] == [("linkedin", "draft"), ("instagram", "draft")]
-    assert "Image: a phone" in posts[1]["theme"] and posts[1]["problems"]
+    assert "Image: a phone" in posts[1]["theme"] and posts[1]["problems"]          # no public address, no card
 
 
 def hub_app(database, tmp_path, env=None):
@@ -147,3 +148,47 @@ def test_a_deck_and_a_campaign_are_two_tasks(database, tmp_path, kinds):
         other = c.get(f"/api/tasks/{t['also'][0]}", headers=H).json()
         assert other["title"].startswith("Campaign: ") and social.wanted(other["detail"])
         assert "Research and a deck" not in other["detail"] and social.MARK not in t["detail"]
+
+
+def pil():
+    return pytest.importorskip("PIL.Image")
+
+
+SITE = {"AGENTCOLLAB_PUBLIC_URL": "https://acme.vajra.ink"}
+
+
+def jpeg(c, url):
+    r = c.get(url.replace("https://acme.vajra.ink", ""))
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    return pil().open(io.BytesIO(r.content))
+
+
+def test_instagram_drafts_get_a_card_and_a_person_can_change_it(database, tmp_path):
+    Image = pil()  # noqa: N806
+    with TestClient(hub_app(database, tmp_path, SITE)) as c:
+        p = drafted(c)
+        ig, li = p["instagram"], p["linkedin"]
+        assert ig["image_url"].startswith("https://acme.vajra.ink/media/") and not ig["problems"]
+        assert not li["image_url"]                                  # LinkedIn posts here are text
+        assert jpeg(c, ig["image_url"]).size == (1080, 1350)
+        assert c.get("/media/nope.jpg").status_code == 404 and c.get("/media/..%2Fx.jpg").status_code == 404
+        again = c.post(f"/api/posts/{ig['id']}/card", headers=H, json={"words": "Booking, in three taps", "style": 2})
+        assert again.status_code == 200 and again.json()["image_url"] != ig["image_url"]
+        assert c.post(f"/api/posts/{ig['id']}/card", headers=H, json={"words": "🚀 #launch"}).status_code == 400
+
+        tall = io.BytesIO()
+        Image.new("RGBA", (600, 1800), (200, 0, 0, 128)).save(tall, "PNG")
+        up = c.post(f"/api/posts/{ig['id']}/image", headers=H, content=tall.getvalue())
+        assert up.status_code == 200, up.text
+        assert jpeg(c, up.json()["image_url"]).size == (600, 750)      # cropped to 4:5
+        assert c.post(f"/api/posts/{ig['id']}/image", headers=H, content=b"not a picture").status_code == 400
+        tok = c.post("/api/agents", headers=H, json={"name": "bot", "role": "developer"}).json()["token"]
+        assert c.post(f"/api/posts/{ig['id']}/card", headers={"X-Agent-Token": tok}, json={}).status_code == 403
+
+
+def test_without_a_public_address_a_card_says_what_it_needs(database, tmp_path):
+    with TestClient(hub_app(database, tmp_path)) as c:
+        ig = drafted(c)["instagram"]
+        assert not ig["image_url"] and ig["problems"]
+        r = c.post(f"/api/posts/{ig['id']}/card", headers=H, json={})
+        assert r.status_code == 400 and "AGENTCOLLAB_PUBLIC_URL" in r.text
