@@ -7,22 +7,31 @@ const TRY = ["What is stuck?", "What waits for me?", "Who is working on what?", 
 const KEY = "agentcollab.assistant.at";
 type At = { x: number; y: number };                 // the bubble's middle, as a share of the window (0 to 1)
 
-/** The assistant's face: a small signal lamp with eyes. Its ring is the colour of the project's state, and its
- *  eyes and mouth say the same thing for whoever does not see colour. */
-function Face({ mood }: { mood: string }) {
+/** The assistant's face: a friendly person, smiling when all is well. Their expression says the project's state
+ *  for whoever does not see colour (the ring around them says it too), and stays cheerful: a big smile when things
+ *  run, a wave when something waits for you, raised brows and an "oh!" when something is stuck, a calm smile with
+ *  closed eyes when nothing is going on. */
+export function Face({ mood }: { mood: string }) {
   const worried = mood === "worried", asks = mood === "waving", rests = mood === "resting";
   return (
-    <svg className="face" viewBox="0 0 44 44" aria-hidden="true">
-      <line x1="22" y1="3" x2="22" y2="9" className="stem" /><circle cx="22" cy="3.4" r="2.6" className="lampdot" />
-      <rect x="5" y="9" width="34" height="30" rx="11" className="head" />
-      <rect x="9.5" y="13.5" width="25" height="21" rx="7.5" className="glass" />
-      {rests ? (<><path d="M14 23.5 q3 2.6 6 0" className="line" /><path d="M24 23.5 q3 2.6 6 0" className="line" /></>)
-        : (<><circle cx="17" cy="22" r="2.7" className="eye" /><circle cx="27" cy="22" r="2.7" className="eye" /></>)}
-      {worried && (<><path d="M13 17.2 l6.5 1.8" className="line" /><path d="M31 17.2 l-6.5 1.8" className="line" /></>)}
-      {worried ? <path d="M17.5 30.5 q4.5 -3.4 9 0" className="line" />
-        : asks ? <circle cx="22" cy="29.6" r="1.9" className="eye" />
-          : rests ? <path d="M19 30 h6" className="line" />
-            : <path d="M16.5 28.2 q5.5 4.6 11 0" className="line" />}
+    <svg className="face" viewBox="0 0 48 48" aria-hidden="true">
+      <circle cx="24" cy="24" r="23" className="ring" />
+      <path d="M8 44 q16 -14 32 0 v4 h-32 z" className="shirt" />
+      <rect x="20.5" y="31" width="7" height="6" rx="2.5" className="skin" />
+      <ellipse cx="24" cy="23" rx="11.8" ry="12.6" className="skin" />
+      <path d="M12.6 21.5 q-0.6 -11.5 11.4 -12 q12 0.5 11.4 12 q-2.2 -6.6 -7.6 -7.8 q-4.4 3.4 -14.2 7.8 z" className="hair" />
+      <ellipse cx="17.6" cy="27.4" rx="2.2" ry="1.4" className="cheek" />
+      <ellipse cx="30.4" cy="27.4" rx="2.2" ry="1.4" className="cheek" />
+      {rests ? (<><path d="M17 23.4 q2.2 1.8 4.4 0" className="stroke" /><path d="M26.6 23.4 q2.2 1.8 4.4 0" className="stroke" /></>)
+        : (<><circle cx="19.2" cy="23" r="1.6" className="ink" /><circle cx="28.8" cy="23" r="1.6" className="ink" />
+          <circle cx="19.7" cy="22.5" r=".5" className="glint" /><circle cx="29.3" cy="22.5" r=".5" className="glint" /></>)}
+      {worried ? (<><path d="M16.6 17.8 q2.4 -2.2 4.8 -1" className="stroke" /><path d="M31.4 17.8 q-2.4 -2.2 -4.8 -1" className="stroke" /></>)
+        : (<><path d="M16.8 19.4 q2.4 -1.6 4.8 -.2" className="stroke" /><path d="M31.2 19.4 q-2.4 -1.6 -4.8 -.2" className="stroke" /></>)}
+      {worried ? <ellipse cx="24" cy="29.8" rx="1.9" ry="2.3" className="mouth" />
+        : asks ? <path d="M18.8 27.4 q5.2 6.4 10.4 0 z" className="mouth" />
+          : rests ? <path d="M21.4 29.4 q2.6 1.6 5.2 0" className="stroke" />
+            : <path d="M19.4 28 q4.6 5.2 9.2 0 z" className="mouth" />}
+      {asks && <g className="hand"><circle cx="40" cy="31" r="3.6" className="skin" /><path d="M38.6 27.6 v-3 M40.6 27.2 v-3.4 M42.4 28 v-2.6" className="finger" /></g>}
     </svg>
   );
 }

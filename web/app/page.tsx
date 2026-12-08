@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Chat from "@/components/Chat";
 import AccountSheet from "@/components/AccountSheet";
-import Assistant from "@/components/Assistant";
+import Assistant, { Face } from "@/components/Assistant";
 import { ActorsProvider, Who, type Actors } from "@/lib/actors";
 import Consult from "@/components/Consult";
 import Activity from "@/components/Activity";
@@ -40,6 +40,14 @@ function Bar({ count, total }: { count: Partial<Record<State, number>>; total: n
       {STATES.slice().reverse().map((s) => count[s.key] ? <span key={s.key} className={s.key} style={{ flexGrow: count[s.key] }} /> : null)}
     </span>
   );
+}
+
+/** One of six card colours, the same for a name every time. */
+const tone = (name: string) => [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 6;
+
+function hello(name: string) {
+  const h = new Date().getHours();
+  return `${h < 5 ? "Up late" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"}, ${name}`;
 }
 
 export default function Page() {
@@ -119,13 +127,39 @@ export default function Page() {
   if (!where.room) {
     return (
       <ActorsProvider value={cast}><main className="home">
-        <div className="hometop">
-          <h1>Your projects</h1>
-          <button className="go" onClick={() => setMaking(true)}>New project</button>
-        </div>
-        <p className="lede">Each line is a project. Open one to see where every task is and what waits for you.</p>
+        <header className="hello">
+          <div>
+            <p className="kicker">{hello(homeData.me.name)}</p>
+            <h1>Your projects</h1>
+            <p className="lede">Every card is a project. Open one to see where each task is, who is on it and what waits for you.</p>
+          </div>
+          <button className="go big" onClick={() => setMaking(true)}><span aria-hidden="true">＋</span> New project</button>
+        </header>
+        {(() => {
+          const all = homeData.projects;
+          const done = all.reduce((n, p) => n + (p.count.done || 0), 0), total = all.reduce((n, p) => n + p.total, 0);
+          const stuck = all.reduce((n, p) => n + (p.count.stuck || 0), 0), busy = all.reduce((n, p) => n + (p.count.working || 0), 0);
+          return (
+            <ul className="stats" aria-label="Across your projects">
+              <li className="s-proj"><b>{all.length}</b> project{all.length === 1 ? "" : "s"}</li>
+              <li className="s-busy"><b>{busy}</b> in progress</li>
+              <li className="s-done"><b>{done}</b> of {total} done</li>
+              <li className={`s-wait ${homeData.needs.length ? "hot" : ""}`}><b>{homeData.needs.length}</b> wait{homeData.needs.length === 1 ? "s" : ""} for you</li>
+              {stuck > 0 && <li className="s-stuck hot"><b>{stuck}</b> stuck</li>}
+            </ul>
+          );
+        })()}
         {trouble && <p className="trouble" role="alert">{trouble}</p>}
-        {homeData.projects.length === 0 && <p className="quiet">No project yet. <button className="textlink" onClick={() => setMaking(true)}>Create the first one</button></p>}
+        {homeData.projects.length === 0 && (
+          <section className="empty">
+            <div className="emptyface"><Face mood="waving" /></div>
+            <div>
+              <h2>Let&apos;s start your first project</h2>
+              <p>Tell the team what you need built or answered. The forward deployed engineer plans it, the agents build it, and you approve what matters.</p>
+              <button className="go big" onClick={() => setMaking(true)}>Start a project</button>
+            </div>
+          </section>
+        )}
         {homeData.needs.length > 0 && (
           <section className="homeneeds" aria-label="What waits for you, in every project">
             <h2>{homeData.needs.length} wait{homeData.needs.length === 1 ? "s" : ""} for you</h2>
@@ -133,24 +167,42 @@ export default function Page() {
               onPick={(id, room) => go({ room, task: id, tab: "map", doc: null })} onDoc={(id, room) => go({ room, tab: "docs", doc: id, task: null })} />
           </section>
         )}
-        <ul className="projects">{homeData.projects.map((p) => (
-          <li key={p.room}>
-            <button onClick={() => go({ room: p.room, task: null, tab: "map", doc: null })}>
-              <span className="pname">{p.room}</span>
-              <span className="prepo">{p.repo || "no repository"}{p.stage ? `, ${p.stage} stage` : ""}</span>
-              <Bar count={p.count} total={p.total} />
-              <span className="pcount">{p.count.done || 0} of {p.total} done</span>
-              {p.needs > 0 && <span className="pneeds">{p.needs} wait{p.needs === 1 ? "s" : ""} for you</span>}
-              {(p.count.stuck || 0) > 0 && <span className="pstuck">{p.count.stuck} stuck</span>}
-            </button>
-          </li>
-        ))}</ul>
+        <ul className="cards">{homeData.projects.map((p) => {
+          const pct = p.total ? Math.round(((p.count.done || 0) / p.total) * 100) : 0;
+          return (
+            <li key={p.room} className={`card tone-${tone(p.room)}`}>
+              <button onClick={() => go({ room: p.room, task: null, tab: "map", doc: null })}>
+                <span className="ctop">
+                  <span className="mono" aria-hidden="true">{p.room.slice(0, 2).toUpperCase()}</span>
+                  {p.stage && <span className="chip">{p.stage}</span>}
+                </span>
+                <span className="pname">{p.room}</span>
+                <span className="prepo">{p.repo || "no repository yet"}</span>
+                <Bar count={p.count} total={p.total} />
+                <span className="cfoot">
+                  <span className="pct">{p.total ? `${pct}%` : "new"}</span>
+                  <span className="pcount">{p.count.done || 0} of {p.total} tasks done</span>
+                </span>
+                {(p.needs > 0 || (p.count.stuck || 0) > 0) && (
+                  <span className="flags">
+                    {p.needs > 0 && <span className="pneeds">{p.needs} wait{p.needs === 1 ? "s" : ""} for you</span>}
+                    {(p.count.stuck || 0) > 0 && <span className="pstuck">{p.count.stuck} stuck</span>}
+                  </span>
+                )}
+              </button>
+            </li>
+          );
+        })}
+          {homeData.projects.length > 0 && (
+            <li className="card add"><button onClick={() => setMaking(true)}><span className="plus" aria-hidden="true">＋</span><span>New project</span></button></li>
+          )}
+        </ul>
         {making && <NewProject onClose={() => setMaking(false)} onOpen={(room) => { setMaking(false); go({ room, task: null, tab: "map", doc: null }); }} />}
         <section className="otherrooms" aria-label="Rooms that are not projects">
-          <div className="hometop"><h2>Rooms</h2><button className="plain" onClick={() => { setRooming(true); setRnote(""); }}>New room</button></div>
-          <p className="quiet">A place to talk, and to give agents tasks that belong to no repository.</p>
+          <div className="hometop"><div><h2>Rooms</h2><p className="quiet">Places to talk, and to give agents tasks that belong to no repository.</p></div>
+            <button className="plain" onClick={() => { setRooming(true); setRnote(""); }}>＋ New room</button></div>
           <ul className="roomlist">{homeData.rooms.map((r) => (
-            <li key={r.room}><button onClick={() => go({ room: r.room, task: null, tab: "chat", doc: null })}><b>{r.room}</b>{r.topic && <span className="quiet"> {r.topic}</span>}</button></li>
+            <li key={r.room}><button onClick={() => go({ room: r.room, task: null, tab: "chat", doc: null })}><span className="hash" aria-hidden="true">#</span><b>{r.room}</b>{r.topic && <span className="quiet">{r.topic}</span>}</button></li>
           ))}</ul>
           {homeData.rooms.length === 0 && <p className="quiet">None yet.</p>}
         </section>
