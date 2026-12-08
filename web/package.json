@@ -1,7 +1,7 @@
 {
   "name": "agentcollab-web",
   "private": true,
-  "version": "0.54.3",
+  "version": "0.54.4",
   "scripts": {
     "dev": "next dev",
     "build": "next build && node copy-out.mjs",

@@ -635,7 +635,7 @@ def page(title: str, body: str, status: int = 200) -> HTMLResponse:
     return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)}</title>
 <style>
-:root{{--ink:#141a2e;--soft:#59617a;--line:#d8dce6;--bg:#f5f6f9;--navy:#030a22;--gold:#e9a520;--link:#2a4cb3}}
+:root{{--ink:#141a2e;--soft:#59617a;--line:#d8dce6;--bg:#f5f6f9;--navy:#01071f;--gold:#e9a520;--link:#2a4cb3}}
 *{{box-sizing:border-box}}body{{margin:0;font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);
 background:var(--bg)}}header{{background:var(--navy);padding:.9rem 1.25rem}}
 header a{{display:inline-flex;align-items:center;color:#fff;text-decoration:none;font-size:1.3rem;letter-spacing:.02em}}
