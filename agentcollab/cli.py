@@ -740,6 +740,21 @@ def cmd_daemon(args) -> None:
         d.run(once=args.once)
 
 
+def cmd_runner(args) -> None:
+    """On a server of the platform's: the workers of hosted workspaces, each in a container of its own."""
+    from .runner import RunnerError, load_config
+    from .runner import main as run
+    try:
+        if args.check:      # the config is read and checked; nothing is started and no hub is asked
+            cfg = load_config(args.config)
+            print(f"{cfg.name}: {len(cfg.workspaces)} workspace(s) "
+                  f"({', '.join(w.url for w in cfg.workspaces)}), image {cfg.image}")
+            return
+        run(args.config)
+    except RunnerError as e:
+        sys.exit(str(e))
+
+
 def cmd_service(args) -> None:
     """Make this laptop's daemon start by itself, on whatever system this is."""
     import getpass
@@ -1393,6 +1408,12 @@ def main(argv: list[str] | None = None) -> None:
                    help="say whether this command line would start a daemon with what is installed (prints the "
                         "version), and start none")
     s.set_defaults(fn=cmd_daemon)
+    s = sub.add_parser("runner", help="on a server: run hosted workspaces' agents, each worker in its own container "
+                                      "(deploy/runner/README.md)")
+    s.add_argument("--config", required=True, metavar="runner.toml",
+                   help="the workspaces to serve (url, machine_token, accept, accept_in) and the containers' limits")
+    s.add_argument("--check", action="store_true", help="read and check the config, start nothing")
+    s.set_defaults(fn=cmd_runner)
     s = sub.add_parser("service", help="start this laptop's daemon by itself at sign-in, and again if it stops "
                                        "(launchd on macOS, systemd on Linux, a scheduled task on Windows and WSL)")
     s.add_argument("action", choices=["install", "remove"])

@@ -1,16 +1,42 @@
 #!/usr/bin/env python3
-"""A stand-in for the `docker` command: just enough of `docker compose` for the sandbox tests.
+"""A stand-in for the `docker` command: just enough of `docker compose` for the sandbox tests, and of `docker run`,
+`stop`, `rm` and `ps` for the hosted runner's.
 
 Compose files in these tests are written as JSON (valid YAML), so no YAML parser is needed. State and a log of
 every call live in the JSON file named by FAKE_DOCKER_STATE. Services marked `"x-unhealthy": true` never get
-healthy; `exec` fails when an argument is the word FAIL."""
+healthy; `exec` fails when an argument is the word FAIL.
+
+`docker run` stays attached, as the runner starts it: it returns when the container is stopped (`docker stop`
+from another process). A container whose command has the word FAIL exits at once with code 1. Each container's
+record has the environment it was given (`-e NAME` takes the value from this process's, as docker does) and the
+docker client's own environment."""
+import contextlib
 import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 STATE = Path(os.environ["FAKE_DOCKER_STATE"])
+LOCK = Path(f"{STATE}.lock")
+WITH_VALUE = {"--name", "--label", "--user", "--tmpfs", "--cap-drop", "--security-opt", "--pids-limit", "--memory",
+              "--cpus", "--network", "-e", "--env", "-v", "--volume", "--mount", "--time", "--filter"}
+
+
+@contextlib.contextmanager
+def locked():
+    """The runner's threads call docker at the same time: one at a time reads and writes the state."""
+    for _ in range(4000):
+        try:
+            LOCK.mkdir()
+            break
+        except FileExistsError:
+            time.sleep(0.005)
+    try:
+        yield
+    finally:
+        LOCK.rmdir()
 
 
 def load() -> dict:
@@ -54,8 +80,95 @@ def resolved(compose: dict, cwd: Path) -> dict:
     return out
 
 
+def save(state: dict) -> None:
+    STATE.write_text(json.dumps(state), encoding="utf-8")
+
+
+def run(argv: list[str]) -> int:
+    opts, i = [], 1
+    while i < len(argv) and argv[i].startswith("-"):
+        if argv[i] in WITH_VALUE:
+            opts.append((argv[i], argv[i + 1]))
+            i += 2
+        else:
+            opts.append((argv[i], None))
+            i += 1
+    image, command = argv[i], argv[i + 1:]
+    name = next(v for f, v in opts if f == "--name")
+    env = {}
+    for f, v in opts:
+        if f in ("-e", "--env"):
+            k, eq, val = v.partition("=")
+            if eq:
+                env[k] = val
+            elif k in os.environ:
+                env[k] = os.environ[k]
+    fail = "FAIL" in command
+    with locked():
+        state = load()
+        state["calls"].append(argv)
+        boxes = state.setdefault("containers", {})
+        if name in boxes:
+            save(state)
+            print(f'Conflict. The container name "/{name}" is already in use', file=sys.stderr)
+            return 125
+        boxes[name] = {"image": image, "command": command, "options": opts, "env": env,
+                       "labels": dict(v.split("=", 1) for f, v in opts if f == "--label"),
+                       "client_env": dict(os.environ), "state": "exited" if fail else "running"}
+        save(state)
+    print(f"{name}: {' '.join(command)}", flush=True)
+    if fail:
+        return 1
+    deadline = time.time() + 120        # a test that failed half-way leaves no process behind for long
+    while time.time() < deadline:
+        time.sleep(0.05)
+        with locked():
+            box = load().get("containers", {}).get(name)
+        if not box or box["state"] != "running":
+            return 143
+    return 0
+
+
+def containers(argv: list[str]) -> int:
+    if argv[0] == "run":
+        return run(argv)
+    with locked():
+        state = load()
+        state["calls"].append(argv)
+        boxes = state.setdefault("containers", {})
+        try:
+            if argv[0] == "ps":
+                wanted = [v.removeprefix("label=") for f, v in zip(argv, argv[1:], strict=False) if f == "--filter"]
+                for name, box in boxes.items():
+                    if all(w in {f"{k}={v}" for k, v in box["labels"].items()} for w in wanted):
+                        print(name)
+                return 0
+            name = argv[-1]
+            if name not in boxes:
+                print(f"Error response from daemon: No such container: {name}", file=sys.stderr)
+                return 1
+            if argv[0] == "stop":
+                boxes[name]["state"] = "exited"
+                print(name)
+                return 0
+            if argv[0] == "rm":
+                if boxes[name]["state"] == "running":
+                    print(f"Error response from daemon: cannot remove container {name}: container is running",
+                          file=sys.stderr)
+                    return 1
+                del boxes[name]
+                print(name)
+                return 0
+            print(f"fake docker: unknown verb {argv[0]}", file=sys.stderr)
+            return 1
+        finally:
+            save(state)
+
+
 def main() -> int:
     argv = sys.argv[1:]
+    if argv[:1] in (["run"], ["stop"], ["rm"], ["ps"]):
+        return containers(argv)
     state = load()
     state["calls"].append(argv)
     try:
