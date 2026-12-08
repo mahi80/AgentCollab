@@ -291,8 +291,11 @@ export type IntakePart = { kind: string; label: string; questions: IntakeQ[]; pl
 export type Intake = { kinds: string[]; parts: IntakePart[]; heard: string; missing: string[]; can_connect: boolean; research_here?: boolean; model?: ModeQuote };
 export type IntakeAnswers = Record<string, Record<string, string | string[]>>;
 export const intake = (room: string, question: string) => change("/app/data/consult/intake", { room, question }) as Promise<Intake>;
-export const askConsult = (room: string, question: string, simulate = false, answers: IntakeAnswers = {}) =>
-  change("/app/data/consult", { room, question, simulate, answers }) as Promise<{ id: number }>;
+export const askConsult = (room: string, question: string, simulate = false, answers: IntakeAnswers = {}, kind = "") =>
+  change("/app/data/consult", { room, question, simulate, answers, kind }) as Promise<{ id: number }>;
+export const newIntake = (text: string, kind = "") => change("/app/data/intake", { text, kind }) as Promise<Intake & { can_draft?: boolean }>;
+export const draftBrief = (text: string, kind: string, client: string, answers: IntakeAnswers) =>
+  change("/app/data/intake/draft", { text, kind, client, answers }) as Promise<{ brief: string }>;
 export type Post = { id: number; network: string; label: string; theme: string; text: string; image_url: string; link: string;
   at: number; status: "draft" | "approved" | "posting" | "posted" | "failed" | "rejected"; approved_by: string; url: string;
   error: string; metrics: Record<string, number>; problems: string[]; ready: string; task_id: number | null };

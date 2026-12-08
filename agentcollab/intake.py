@@ -147,6 +147,83 @@ def questions(kind: str, text: str) -> list[dict]:
                      "Which option to take"))]
 
 
+INDUSTRIES = [("Pharma and life sciences", ["pharma", "pharmaceutical", "life sciences", "biotech", "clinical",
+                                             "drug", "glp-1", "cdsco", "gxp"]),
+              ("Healthcare", ["healthcare", "hospital", "clinic", "patient", "health", "abdm", "hipaa"]),
+              ("Banking and finance", ["bank", "banking", "bfsi", "nbfc", "fintech", "insurance", "lending", "loan",
+                                       "payments", "rbi", "sebi", "credit"]),
+              ("Manufacturing", ["manufacturing", "factory", "plant", "plm", "supply chain", "automotive"]),
+              ("Retail and consumer", ["retail", "ecommerce", "e-commerce", "d2c", "fmcg", "consumer", "shop"]),
+              ("Public sector", ["government", "public sector", "ministry", "municipal", "psu"]),
+              ("Technology", ["saas", "software company", "startup", "tech company"])]
+# what usually binds work in each industry, the first choices offered when it is known; India first
+RULES = {"Pharma and life sciences": ["GxP and 21 CFR Part 11", "CDSCO", "UCPMP (no promotional claims)",
+                                      "DPDP Act (personal data)"],
+         "Healthcare": ["DPDP Act (personal data)", "ABDM", "HIPAA (US patients)", "Clinical safety sign-off"],
+         "Banking and finance": ["RBI guidelines", "DPDP Act (personal data)", "PCI DSS (cards)", "SEBI"],
+         "Manufacturing": ["ISO 9001", "DPDP Act (personal data)", "Export controls"],
+         "Retail and consumer": ["DPDP Act (personal data)", "Consumer Protection (e-commerce) Rules",
+                                 "PCI DSS (cards)"],
+         "Public sector": ["GIGW and accessibility", "Data stays in India", "DPDP Act (personal data)"],
+         "": ["DPDP Act (personal data)", "GDPR (EU people)", "SOC 2", "Accessibility (WCAG)"]}
+NONE_KNOWN = "None that I know of"
+
+
+def industry_of(text: str, told: str = "") -> str:
+    """The client's industry: from the request, else from what the person told the coach about their work."""
+    for src in (text, told):
+        got = _pick(src or "", INDUSTRIES, "")
+        if got:
+            return got
+    return ""
+
+
+def context(kind: str, text: str, industry: str = "") -> list[dict]:
+    """What a consultant asks of any piece of work, beyond its kind: the industry, so the rules that bind it come
+    up; the date; and for software the data it touches and what it connects to, for a deck the market."""
+    t = text.lower()
+    ind = industry_of(text, industry)
+    rules = RULES.get(ind, RULES[""]) + [NONE_KNOWN]
+    said = [r for r in rules if any(_has(t, w.lower()) for w in r.replace("(", " ").replace(")", " ").split()
+                                    if len(w) >= 3 and (w.isupper() or w == "GxP"))]     # by its acronym
+    usual = ({"software": "DPDP Act (personal data)", "campaign": "UCPMP (no promotional claims)"}.get(kind, "")
+             if ind else "")
+    out = [
+        _q("industry", "Which industry is the client in?", [n for n, _ in INDUSTRIES] + ["Other"], ind or "Other",
+           why="it decides which rules, data and examples apply"),
+        _q("rules", "Which rules must it follow?", rules, said or ([usual] if usual in rules else [NONE_KNOWN]),
+           many=True,
+           why="checked in the design, the review and the release"),
+        _q("when", "By when?", ["This week", "Within a month", "Within a quarter", "No fixed date"],
+           _pick(text, [("This week", ["this week", "urgent", "asap", "tomorrow", "friday"]),
+                        ("Within a month", ["this month", "weeks", "next month"]),
+                        ("Within a quarter", ["quarter", "q1", "q2", "q3", "q4", "months"])], "No fixed date")),
+    ]
+    if kind == "software":
+        out += [
+            _q("data", "What data does it handle?", ["Personal data", "Health records", "Payments or money",
+                                                     "Company confidential", "Only public or test data"],
+               _picks(text, [("Personal data", ["customer", "users", "personal", "kyc", "aadhaar", "pan"]),
+                             ("Health records", ["patient", "health record", "ehr", "emr", "medical"]),
+                             ("Payments or money", ["payment", "upi", "card", "loan", "invoice", "billing"])],
+                      ["Company confidential"]), many=True, why="sets the security review and where it may run"),
+            _q("connects", "What must it connect to?", ["Nothing yet", "Email", "WhatsApp", "Salesforce or a CRM",
+                                                        "SAP or an ERP", "Payments (UPI, cards)", "An AI model"],
+               _picks(text, [("Email", ["email", "mail"]), ("WhatsApp", ["whatsapp"]),
+                             ("Salesforce or a CRM", ["salesforce", "crm", "hubspot"]),
+                             ("SAP or an ERP", ["sap", "erp", "oracle"]),
+                             ("Payments (UPI, cards)", ["upi", "payment", "razorpay", "phonepe", "stripe"]),
+                             ("An AI model", ["ai", "llm", "gpt", "claude", "chatbot", "agent", "rag"])],
+                      ["Nothing yet"]), many=True),
+        ]
+    if kind in ("deck", "advice"):
+        out.append(_q("market", "Which market?", ["India", "United States", "Europe", "Global"],
+                      _pick(text, [("United States", ["us ", "usa", "united states", "america"]),
+                                   ("Europe", ["europe", "eu ", "uk"]), ("Global", ["global", "worldwide"])],
+                            "India")))
+    return out
+
+
 NEEDS = {   # kind -> (connection, why, required)
     "software": [("github", "the code lives in a repository", True), ("jira", "to track the work there", False),
                  ("slack", "to hear when something waits for you", False)],
@@ -209,12 +286,15 @@ PLANS = {
 }
 
 
-def read(text: str) -> dict:
-    """The whole intake of a request: its kinds, and for each its questions, connections, sandbox and plan."""
-    found = kinds_of(text)
+def read(text: str, industry: str = "", kind: str = "") -> dict:
+    """The whole intake of a request: its kinds (or the one the person chose), and for each its questions,
+    connections, sandbox and plan. `industry`: what the person told the coach of their work, when the request
+    does not say it."""
+    found = [kind] if kind in KINDS else kinds_of(text)
     parts = []
-    for k in found:
-        qs = questions(k, text)
+    for i, k in enumerate(found):
+        qs = questions(k, text) + [q for q in context(k, text, industry) if i == 0 or q["key"] in ("data", "connects",
+                                                                                                   "market")]
         picked = {q["key"]: q["picked"] for q in qs}
         parts.append({"kind": k, "label": LABEL[k], "questions": qs, "needs": needs(k, picked),
                       "sandbox": sandbox(k, text, picked), "plan": PLANS[k]})

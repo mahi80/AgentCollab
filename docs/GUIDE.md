@@ -298,6 +298,24 @@ what to settle before it starts, with an answer already picked from your words w
 A connection that is missing shows with **Connect** beside it (for admins), which opens just that one. **Start**
 sends the request with your choices to the forward deployed engineer, who keeps to them.
 
+Every kind also asks what a consultant would of any work: **the client's industry** (from your words, else from what
+you told the coach), **the rules that bind it**, offered for that industry and picked when you name one (GxP and
+21 CFR Part 11, CDSCO and UCPMP for pharma; DPDP Act, ABDM and HIPAA for healthcare; RBI, PCI DSS and SEBI for
+banking; DPDP Act, GDPR, SOC 2 and accessibility otherwise), and **by when**. Software adds the data it handles
+(personal, health, payments) and what it must connect to (email, WhatsApp, a CRM, an ERP, payments, an AI model);
+research and advice add the market.
+
+### New project: from a brief
+
+**New project** opens a wide form. Pick the kind of work (or let it read your words), name the client, say what is
+needed, and optionally what success looks like and what is out of scope. The same questions as Consult follow, for
+the kind and the industry. **Draft the brief** (with a model on the hub, as on the platform) writes a full brief
+from all that: goal, users, must-haves, nice-to-haves, out of scope, testable acceptance criteria, assumptions
+(marked), risks and rules, and questions for the client; edit it as you like. A repository is asked for only for
+software, and can come later. **Create and start** makes the project, adds its documents, and starts it: software
+goes to the forward deployed engineer for a design and plan (in stages if chosen); a deck, a campaign or an
+answer goes to Consult with your choices.
+
 ### Research, then a deck
 
 When Consult reads a request as research and a deck, the work is researched on the web and written as slides:

@@ -1412,6 +1412,30 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             raise HTTPException(status, err(status, got) or "no intake")
         return got
 
+    @app.post("/app/data/intake", include_in_schema=False)
+    async def app_intake(request: Request):
+        """What a new project's request reads as, and the questions to settle, before the project exists."""
+        app_need(request)
+        body = await request.json()
+        status, got = await api(request, "POST", "/api/intake", json={
+            "question": str(body.get("text") or "")[:8000], "kind": str(body.get("kind") or "")[:20]})
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "no intake")
+        return got
+
+    @app.post("/app/data/intake/draft", include_in_schema=False)
+    async def app_intake_draft(request: Request):
+        """A fuller brief drafted by the hub's model, to read and change."""
+        app_need(request, mutate=True)
+        body = await request.json()
+        status, got = await api(request, "POST", "/api/intake/draft", json={
+            "question": str(body.get("text") or "")[:8000], "kind": str(body.get("kind") or "")[:20],
+            "client": str(body.get("client") or "")[:200],
+            "answers": body.get("answers") if isinstance(body.get("answers"), dict) else {}})
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "no draft")
+        return got
+
     @app.post("/app/data/consult", include_in_schema=False)
     async def app_ask_consult(request: Request):
         """Ask a consulting question in a project."""
@@ -1424,7 +1448,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                                 json={"question": str(body.get("question") or ""),
                                       "simulate": bool(body.get("simulate")),
                                       "answers": body.get("answers") if isinstance(body.get("answers"), dict)
-                                      else {}})
+                                      else {}, "kind": str(body.get("kind") or "")[:20]})
         if status >= 400:
             raise HTTPException(status if status in (403, 404, 409) else 422, err(status, got) or "not asked")
         return {"id": got["id"]}
@@ -1664,6 +1688,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         if not re.fullmatch(r"[A-Za-z0-9_.\-]+", name):
             raise HTTPException(422, "a project's name is letters, digits, dots, dashes and underscores, "
                                      "with no spaces")
+        if not repo:                    # research, a campaign or advice: no code, so no repository (one can come later)
+            repo = f"local/{name}"
         if not re.fullmatch(r"[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+", repo):
             raise HTTPException(422, "the repository is written owner/name, as in mahi80/shop")
         if team and laptop not in [m["name"] for m in my_laptops(me)]:
@@ -1673,7 +1699,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             "name": name, "repo": repo, "ci_required": bool(body.get("ci", True))})
         if status >= 400:
             raise HTTPException(status, err(status, got) or "the project was not created")
-        done, notes = [f"Project {name} created for {repo}"], []
+        done, notes = [f"Project {name} created" + ("" if repo.startswith("local/") else f" for {repo}")], []
         if team:
             status, got = await api(request, "POST", "/api/library/team", json={
                 "team": team, "workspace": name, "prefix": f"{name}-"})

@@ -356,6 +356,7 @@ class ConsultIn(In):
     question: str                         # what the person wants worked out
     simulate: bool = False                # rehearse it in a simulated market first
     answers: dict = Field(default_factory=dict)   # the intake's questions, answered: {kind: {key: value}}
+    kind: str = Field("", max_length=20)          # the kind of work the person chose, over what the words read as
 
 
 class PostDraft(In):
@@ -392,6 +393,14 @@ class CoachIn(In):
 
 class IntakeIn(In):
     question: str = Field(max_length=8000)
+    kind: str = Field("", max_length=20)
+
+
+class DraftIn(In):
+    question: str = Field(max_length=8000)
+    kind: str = Field("", max_length=20)
+    client: str = Field("", max_length=200)
+    answers: dict = Field(default_factory=dict)
 
 
 class SwarmIn(In):
@@ -4086,6 +4095,50 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 "week": lim.get("week"), "window": lim.get("window"), "extra_rate": lim.get("extra_rate"),
                 "modes": [credits.quote(m, lim.get("week"), lim.get("extra_rate")) for m in credits.MODES]}
 
+    @app.post("/api/intake")
+    async def intake_any(body: IntakeIn, me: dict = Depends(human)):
+        """What a new project's request is and what to settle, before the project exists: the questions follow
+        the kind of work, the client's industry (from the words, else from what the person told the coach) and
+        the rules that bind it. `can_draft`: the hub has a model to draft a fuller brief."""
+        got = intake.read(body.question, my_profile(me).get("industries", ""), body.kind)
+        got["can_draft"] = bool(await asyncio.to_thread(hub_swarm))
+        got["kind_labels"] = intake.LABEL
+        return got
+
+    @app.post("/api/intake/draft")
+    async def intake_draft(body: DraftIn, me: dict = Depends(human)):
+        """A fuller brief, drafted by the hub's model from the few lines given, the answers chosen and what the
+        person told the coach: for them to read and change before the project starts."""
+        cfg = await asyncio.to_thread(hub_swarm)
+        if not cfg:
+            raise StoreError("drafting needs a model on the hub: write the brief yourself, or connect one", 409)
+        asked = body.question.strip()
+        if len(asked) < 12:
+            raise StoreError("say in a sentence or more what the work is, then I can draft the rest")
+        scope = intake.answered(intake.read(asked, my_profile(me).get("industries", ""), body.kind),
+                                body.answers or {}, asked)
+        ask = (f"Client: {body.client.strip() or 'not named'}\nWhat they asked for:\n{asked}\n\n"
+               f"{intake.brief(scope)}\n\nWrite the brief a forward deployed engineer starts from, in Markdown, "
+               "under these headings: Goal; Who it is for; Must have; Nice to have; Out of scope; Acceptance "
+               "criteria (testable); Assumptions; Risks and rules to respect; Questions for the client. Keep it to "
+               "what the request and the answers support, plus what a careful consultant in this industry would "
+               "check; mark anything you assumed with (assumed). No more than 350 words.")
+        headers = {"Authorization": f"Bearer {cfg['key']}"} if cfg.get("key") else {}
+        try:
+            async with httpx.AsyncClient(timeout=90, headers=headers, transport=app.state.http_transport) as c:
+                r = await c.post(cfg["url"] + "/chat/completions", json={
+                    "model": research_here()["model"] if research_here() else cfg["model"], "max_tokens": 900,
+                    "temperature": 0.3, "messages": [
+                        {"role": "system", "content": coach.context(me["name"], coach_facts(me))},
+                        {"role": "user", "content": ask}]})
+                r.raise_for_status()
+                text = (r.json()["choices"][0]["message"]["content"] or "").strip()
+        except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
+            raise StoreError(f"the model did not answer ({type(e).__name__}): try again, or write it yourself",
+                             502) from e
+        await log(me["name"], "intake.draft", "", {"kind": scope["kinds"]})
+        return {"brief": text[:6000]}
+
     @app.post("/api/workspaces/{name}/consult/intake")
     async def consult_intake(name: str, body: IntakeIn, me: dict = Depends(human)):
         """What a request is (software, a researched deck, a social campaign, advice), what to settle before it
@@ -4093,7 +4146,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         words, at once; nothing is made."""
         store.require_workspace(name)
         fence(me, name)
-        got = intake.read(body.question)
+        got = intake.read(body.question, my_profile(me).get("industries", ""), body.kind)
         have = {k["kind"]: k["connected"] for k in connections_view()["kinds"]}
         if gh.target.enabled:
             have["github"] = True
@@ -4123,7 +4176,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if len(asked) < 12:
             raise StoreError("say what you want worked out, in a sentence or more")
         room = name if store.get_room(name) else "general"
-        scope = intake.answered(intake.read(asked), body.answers or {}, asked)
+        scope = intake.answered(intake.read(asked, my_profile(me).get("industries", ""), body.kind),
+                                body.answers or {}, asked)
         # a campaign is its own task beside the rest: its drafts are approved post by post, not read as advice
         groups = [[p for p in scope["parts"] if p["kind"] != "campaign"], [p for p in scope["parts"]
                                                                             if p["kind"] == "campaign"]]
