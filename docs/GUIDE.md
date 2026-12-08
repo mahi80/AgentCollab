@@ -1183,7 +1183,19 @@ DNS: `app.<domain>` and `*.<domain>` both point at the server (on Render: add bo
 
 **The platform's models, counted.** With `AGENTCOLLAB_GATEWAY_ANTHROPIC_KEY`, `_OPENAI_KEY` and/or `_OPENROUTER_KEY` set on the platform, a workspace's agents can use those keys without ever holding them. Start a worker with `--platform-models` (or `AGENTCOLLAB_PLATFORM_MODELS=1`): its CLI is pointed at `https://<name>.<domain>/llm/anthropic`, `/llm/openai/v1` and `/llm/openrouter/v1` with the agent's own token in the key's place. The gateway checks the token belongs to that workspace, puts the platform's key in, passes the call on (streams too), and records the tokens by month, model and agent. A plan's monthly budget: free 2 million tokens, pro 50 million, team none; past it, calls get 402 until the next month or a bigger plan. `GET /llm/usage` with a workspace token gives the month; the workspace list and the owner console show it. With `AGENTCOLLAB_GATEWAY_SWARM_MODEL` (an OpenRouter model) a workspace's launch simulation runs through the gateway too. Agents that use their owner's own subscription (a Claude or ChatGPT plan on a laptop) leave out `--platform-models`.
 
-What a hosted workspace does not get: the server's own keys (GitHub, Jira, Confluence, Slack, email, Google, models; a workspace's hub reads only its own settings), and any command run on the server (a deploy goes through GitHub Actions; `mode: command` is refused). Coming next: a GitHub App each consultant installs on their repositories, and hosted runners that take a workspace's agents on the platform's machines.
+**GitHub, through the platform's app.** Create one GitHub App for the platform (GitHub → Settings → Developer settings → GitHub Apps → New):
+
+| Field | Value |
+|---|---|
+| Callback URL and Setup URL | `https://app.<domain>/github/installed`; tick *Request user authorization (OAuth) during installation* |
+| Webhook URL | `https://app.<domain>/github/webhook`, with a secret |
+| Repository permissions | Contents, Pull requests, Issues, Checks, Actions: read and write; Metadata: read |
+| Events | Pull request, Pull request review, Check suite, Check run, Workflow run, Push |
+| Where it can be installed | Any account |
+
+Then set `AGENTCOLLAB_GITHUB_APP_ID`, `AGENTCOLLAB_GITHUB_APP_SLUG` (its name in `github.com/apps/<slug>`), `AGENTCOLLAB_GITHUB_APP_KEY` (the private key; `\n` for newlines is fine), `AGENTCOLLAB_GITHUB_APP_CLIENT_ID`, `_CLIENT_SECRET` and `_WEBHOOK_SECRET` on the platform. A workspace's owner clicks *Connect GitHub* in the workspace list and picks the repositories. The installation counts only when GitHub confirms, through the installer's sign-in, that it is theirs. The hub then acts with that installation's tokens (an hour each, renewed), and reaches those repositories only. Uninstalling the app on GitHub disconnects the workspace.
+
+What a hosted workspace does not get: the server's own keys (GitHub, Jira, Confluence, Slack, email, Google, models; a workspace's hub reads only its own settings), and any command run on the server (a deploy goes through GitHub Actions; `mode: command` is refused). Coming next: hosted runners that take a workspace's agents on the platform's machines.
 
 ## Security
 

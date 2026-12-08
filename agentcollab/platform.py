@@ -16,6 +16,7 @@ Settings (the platform's own; a workspace never sees them):
     AGENTCOLLAB_PLATFORM_PLAN     the plan a new workspace starts on (default: free)
     AGENTCOLLAB_GATEWAY_ANTHROPIC_KEY / _OPENAI_KEY / _OPENROUTER_KEY   the platform's model keys (gateway.py)
     AGENTCOLLAB_GATEWAY_SWARM_MODEL   the OpenRouter model a workspace's simulation uses through the gateway
+    AGENTCOLLAB_GITHUB_APP_*      the platform's GitHub App (github_app.py), installed by each workspace
 """
 
 from __future__ import annotations
@@ -40,6 +41,8 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from . import db as dbmod
 from .gateway import Gateway
+from .github import GitHub, GitHubError, verify_signature
+from .github_app import GitHubApp
 from .signin import Google, SignInError
 
 # What each plan allows. None: no limit.
@@ -66,7 +69,8 @@ create table if not exists tenants (
     owner_name text not null,
     status text not null default 'active',
     plan text not null default 'free',
-    created_at real not null
+    created_at real not null,
+    github_installation integer
 );
 """
 
@@ -92,7 +96,8 @@ class Platform:
     def __init__(self, domain: str, database: str, key: str, owners: list[str] | None = None,
                  google: Google | None = None, files_root: str | Path = "agentcollab-files",
                  plan: str = "free", make_hub=None, hub_options: dict | None = None,
-                 gateway_keys: dict[str, str] | None = None, swarm_model: str = "", gateway_transport=None):
+                 gateway_keys: dict[str, str] | None = None, swarm_model: str = "", gateway_transport=None,
+                 github_app: GitHubApp | None = None):
         if len(key or "") < 32:
             raise RuntimeError("AGENTCOLLAB_PLATFORM_KEY must be a random secret of at least 32 characters")
         self.domain = domain.lower().strip(".")
@@ -110,6 +115,8 @@ class Platform:
             Path(database).mkdir(parents=True, exist_ok=True)
             self.db = dbmod.connect(str(Path(database) / "platform.db"))
         self.db.init_schema(SCHEMA)
+        dbmod.add_missing_columns(self.db, SCHEMA)
+        self.github_app = github_app
         self.gateway = Gateway(self.db, gateway_keys or {}, gateway_transport)
         self.swarm_model = swarm_model
         self.hubs: dict[str, tuple[Any, contextlib.AsyncExitStack]] = {}
@@ -141,6 +148,16 @@ class Platform:
         folder = Path(self.database) / "workspaces"
         folder.mkdir(parents=True, exist_ok=True)
         return str(folder / f"{slug}.db")
+
+    def webhook_secret(self, slug: str) -> str:
+        return hmac.new(self.key, b"github-webhook:" + slug.encode(), hashlib.sha256).hexdigest()
+
+    def set_installation(self, slug: str, installation: int | None) -> None:
+        self.db.execute("update tenants set github_installation=? where slug=?", (installation, slug))
+
+    def by_installation(self, installation: int) -> dict | None:
+        rows = self.db.query("select * from tenants where github_installation=?", (int(installation),))
+        return rows[0] if rows else None
 
     def admin_token(self, slug: str) -> str:
         """A workspace's admin token: derived from the platform's key, so it is kept nowhere."""
@@ -186,6 +203,7 @@ class Platform:
         """All a workspace's hub reads as its settings: its address and the platform's sign-in. Nothing of the
         server's own environment (its database, its keys) is in it."""
         out = {
+            "GITHUB_WEBHOOK_SECRET": self.webhook_secret(t["slug"]),   # the app's events, passed on by the platform
             "AGENTCOLLAB_PUBLIC_URL": f"https://{t['slug']}.{self.domain}",
             "AGENTCOLLAB_PLATFORM_SIGNIN": f"https://app.{self.domain}/go/{t['slug']}",
             "AGENTCOLLAB_SWARM_URL": "off",          # no model on the server's own machine for a workspace
@@ -214,7 +232,9 @@ class Platform:
 
     def _make(self, t: dict):
         slug = t["slug"]
-        app = self.make_hub(self.target(slug), self.admin_token(slug), t["owner_name"],
+        inst = t.get("github_installation")
+        gh = self.github_app.github(inst) if self.github_app and inst else GitHub(token="")
+        app = self.make_hub(self.target(slug), self.admin_token(slug), t["owner_name"], github=gh,
                             files_dir=str(self.files_root / slug), env=self.settings(t), hosted=True,
                             limits=PLANS.get(t["plan"], PLANS["free"]),
                             handoff=lambda code, s=slug: self.check_handoff(code, s), **self.hub_options)
@@ -242,7 +262,7 @@ class Platform:
         mac = hmac.new(self.key, body.encode(), hashlib.sha256).hexdigest()
         return f"{body}.{mac}"
 
-    def _unsign(self, value: str) -> dict | None:
+    def unsign(self, value: str) -> dict | None:
         body, _, mac = (value or "").rpartition(".")
         if not body or not hmac.compare_digest(hmac.new(self.key, body.encode(), hashlib.sha256).hexdigest(), mac):
             return None
@@ -258,7 +278,7 @@ class Platform:
 
     def check_handoff(self, code: str, slug: str) -> dict | None:
         """A hand-off for this workspace, not expired, not used before."""
-        got = self._unsign(code)
+        got = self.unsign(code)
         if not got or got.get("k") != "handoff" or got.get("t") != slug or got.get("j") in self.used:
             return None
         now = time.time()
@@ -267,7 +287,7 @@ class Platform:
         return {"email": got["e"], "name": got.get("n", "")}
 
     def who(self, request: Request) -> str | None:
-        got = self._unsign(request.cookies.get(SESSION, ""))
+        got = self.unsign(request.cookies.get(SESSION, ""))
         return got["e"] if got and got.get("k") == "session" else None
 
     # ---------- routing ----------
@@ -392,7 +412,10 @@ Nothing of it is shared with anybody else's.</p>
                 f"<li><a href='{base(request)}/go/{t['slug']}'><b>{html.escape(t['name'])}</b>"
                 f"<span>{t['slug']}.{me.domain} · {me.gateway.used(t['slug'])['tokens']:,} tokens this month"
                 f"</span></a>"
-                f"{' <em>paused</em>' if t['status'] != 'active' else ''}</li>" for t in mine)
+                f"{' <em>paused</em>' if t['status'] != 'active' else ''}"
+                + (("<small>GitHub connected</small>" if t.get("github_installation") else
+                    f"<small><a href='{base(request)}/github/connect/{t['slug']}'>Connect GitHub</a></small>")
+                   if me.github_app else "") + "</li>" for t in mine)
             console = f"<p><a href='{base(request)}/console'>Owner console</a></p>" if email in me.owners else ""
             return page("Your workspaces", f"""
 <h1>Your workspaces</h1>
@@ -437,6 +460,74 @@ Nothing of it is shared with anybody else's.</p>
             port = f":{request.url.port}" if request.url.port and request.url.port not in (80, 443) else ""
             return RedirectResponse(f"{scheme}://{slug}.{me.domain}{port}/auth/platform?code="
                                     f"{quote(me.handoff(slug, email))}", 303)
+
+        @app.get("/github/connect/{slug}", include_in_schema=False)
+        async def github_connect(request: Request, slug: str):
+            """A workspace's owner installs the platform's GitHub App on the repositories it may use."""
+            email = me.who(request)
+            t = me.tenant(slug)
+            if not email or not t or t["owner_email"] != email or not me.github_app:
+                return RedirectResponse(base(request) + "/spaces", 303)
+            state = me.sign({"k": "github", "t": slug, "e": email, "exp": time.time() + 1800})
+            return RedirectResponse(me.github_app.install_url(quote(state)), 303)
+
+        @app.get("/github/installed", include_in_schema=False)
+        async def github_installed(request: Request, installation_id: int = 0, state: str = "", code: str = ""):
+            """GitHub sends the installer back here. The installation is tied to the workspace only if the
+            person who installed it, signed in to GitHub, can see it."""
+            got = me.unsign(state)
+            email = me.who(request)
+            if not got or got.get("k") != "github" or got.get("e") != email or not me.github_app:
+                return RedirectResponse(base(request) + "/spaces?error=" + quote("Start again from your "
+                                                                                 "workspace list."), 303)
+            slug = got["t"]
+            try:
+                seen = await asyncio.to_thread(me.github_app.visible_to, code) if code else set()
+            except GitHubError as e:
+                return RedirectResponse(base(request) + "/spaces?error=" + quote(str(e)), 303)
+            if not installation_id or installation_id not in seen:
+                return RedirectResponse(base(request) + "/spaces?error=" + quote(
+                    "GitHub did not confirm that installation is yours: install the app again"), 303)
+            other = me.by_installation(installation_id)
+            if other and other["slug"] != slug:
+                return RedirectResponse(base(request) + "/spaces?error=" + quote(
+                    f"that installation is already used by {other['slug']}"), 303)
+            me.set_installation(slug, installation_id)
+            await me.stop(slug)                # started again, acting through the installation
+            return RedirectResponse(base(request) + "/spaces", 303)
+
+        @app.post("/github/webhook", include_in_schema=False)
+        async def github_webhook(request: Request):
+            """The app's events, for all workspaces: each goes to the workspace of its installation, signed
+            with that workspace's own secret, as if GitHub had sent it there."""
+            body = await request.body()
+            if not me.github_app or not verify_signature(me.github_app.webhook_secret, body,
+                                                         request.headers.get("x-hub-signature-256", "")):
+                return JSONResponse({"detail": "bad signature"}, 401)
+            try:
+                event = json.loads(body)
+            except ValueError:
+                return JSONResponse({"detail": "not JSON"}, 400)
+            installation = int((event.get("installation") or {}).get("id") or 0)
+            t = me.by_installation(installation) if installation else None
+            kind = request.headers.get("x-github-event", "")
+            if not t:
+                return {"ok": True, "to": None}
+            if kind == "installation" and event.get("action") == "deleted":
+                me.set_installation(t["slug"], None)
+                await me.stop(t["slug"])
+                return {"ok": True, "to": t["slug"], "uninstalled": True}
+            if t["status"] != "active":
+                return {"ok": True, "to": None}
+            hub = await me.hub(t["slug"])
+            mac = "sha256=" + hmac.new(me.webhook_secret(t["slug"]).encode(), body, hashlib.sha256).hexdigest()
+            import httpx
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=hub),
+                                         base_url=f"https://{t['slug']}.{me.domain}") as c:
+                r = await c.post("/api/github/webhook", content=body, headers={
+                    "content-type": "application/json", "x-github-event": kind, "x-hub-signature-256": mac,
+                    "x-github-delivery": request.headers.get("x-github-delivery", "")})
+            return JSONResponse({"ok": r.status_code < 400, "to": t["slug"]}, r.status_code)
 
         @app.get("/console", response_class=HTMLResponse)
         async def console(request: Request):
@@ -515,4 +606,5 @@ def from_env() -> Platform:
                     files_root=env.get("AGENTCOLLAB_FILES") or "agentcollab-files",
                     plan=env.get("AGENTCOLLAB_PLATFORM_PLAN", "free"),
                     gateway_keys={p: env.get(c["env"], "") for p, c in PROVIDERS.items()},
+                    github_app=GitHubApp.from_env(env),
                     swarm_model=env.get("AGENTCOLLAB_GATEWAY_SWARM_MODEL", ""))

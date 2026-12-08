@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentcollab"
-version = "0.53.0"
+version = "0.54.0"
 description = "Your own AI consulting and delivery team on your own server: agents of any vendor plan, build and review; you approve what matters"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -41,6 +41,8 @@ dependencies = [
 
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.1"]
+# the hosted platform's GitHub App signs its requests (RS256)
+platform = ["pyjwt[crypto]>=2.8"]
 dev = ["pytest>=8"]
 
 [project.urls]
