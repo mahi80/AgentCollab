@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+import httpx
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
@@ -135,6 +136,8 @@ class Platform:
         self.gateway.rates = credits.table(billing_env or {})
         self.searxng = searxng.rstrip("/")
         self.funds: dict = {}                   # OpenRouter credit, as last read (check_funds)
+        self.prices: dict = {}                  # what the models cost, as last read (check_prices)
+        self.auto_rates = (billing_env or {}).get("AGENTCOLLAB_GATEWAY_CREDITS_AUTO") == "1"
         self.low_funds = float((billing_env or {}).get("AGENTCOLLAB_GATEWAY_LOW_FUNDS") or 5)
         self.swarm_model = swarm_model
         self.research_model = research_model
@@ -290,6 +293,28 @@ class Platform:
             await self.apply_billing(slug)
         await self.check_funds()
 
+    async def check_prices(self, force: bool = False) -> list[dict]:
+        """Once a day: what the watched models cost now (OpenRouter's public model list, which carries Anthropic's
+        own prices for Claude), against the credit rates charged. A change shows on the owner console and in the
+        log; with AGENTCOLLAB_GATEWAY_CREDITS_AUTO=1 the rates follow it."""
+        if not self.gateway.on or (not force and time.time() - self.prices.get("at", 0) < 86400):
+            return self.prices.get("drift", [])
+        try:
+            r = await self.gateway.client.get("https://openrouter.ai/api/v1/models", timeout=30)
+            r.raise_for_status()
+            seen = credits.prices_of(r.json().get("data") or [])
+        except (httpx.HTTPError, ValueError):
+            return self.prices.get("drift", [])
+        found = credits.drift(seen, self.gateway.rates)
+        self.prices = {"at": time.time(), "drift": found}
+        for d in found:
+            if d["flag"]:
+                log.warning("%s now costs %.2f credits a token against %.2f charged (%+d%%)", d["id"], d["costs"],
+                            d["charged"], round(d["off"] * 100))
+                if self.auto_rates:
+                    self.gateway.rates[d["key"]] = d["costs"]
+        return found
+
     def limits(self, slug: str, plan: str) -> dict:
         """A workspace's model allowance now: its plan's windows, and whether extra usage carries it past them."""
         return self.billing.limits(slug, plan, self.gateway.extra_used(slug))
@@ -297,6 +322,7 @@ class Platform:
     async def check_funds(self) -> dict:
         """What is left at OpenRouter, kept for the console; a warning in the log when it runs low."""
         self.gateway.prune()
+        await self.check_prices()
         got = await self.gateway.funds()
         self.funds = {**got, "at": time.time()} if got else {}
         known = [v for k, v in got.items() if k in ("balance", "key_left")]
@@ -841,9 +867,20 @@ in your UPI app; PhonePe tells you a day before each one.</p>
                 + (f" · ${f['used']:,.2f} spent by this key" if "used" in f else "")
                 + (" · <b>low: <a href='https://openrouter.ai/credits'>top it up</a></b>"
                    if left and min(left) < me.low_funds else "") + "</p>")
+            drift = await me.check_prices()
+            prices = "" if not drift else (
+                "<h2>What the models cost</h2><p class='note'>Checked daily from OpenRouter's price list. Costs are "
+                "per token an agent uses (mostly input), against Nemotron; a change of more than 15% is marked."
+                + (" Rates follow it automatically." if me.auto_rates else " Change a rate with "
+                   "AGENTCOLLAB_GATEWAY_CREDITS on the server.") + "</p><table><tr><th>Model</th><th>$ per 1M in / "
+                "out</th><th>Costs (credits)</th><th>Charged</th><th></th></tr>"
+                + "".join(f"<tr><td>{html.escape(d['id'])}</td><td>{d['in']:g} / {d['out']:g}</td><td>{d['costs']:g}"
+                          f"</td><td>{d['charged']:g}</td><td>"
+                          + (f"<b>changed {d['off']:+.0%}</b>" if d["flag"] else "ok") + "</td></tr>"
+                          for d in drift) + "</table>")
             return page("Owner console", f"""
 <h1>Workspaces</h1>
-<p class="lede">{len(me.tenants())} workspaces, {len(me.hubs)} running.</p>{money}
+<p class="lede">{len(me.tenants())} workspaces, {len(me.hubs)} running.</p>{money}{prices}
 <table><tr><th>Workspace</th><th>Owner</th><th>Plan</th><th>Status</th><th>Since</th><th></th></tr>{rows}</table>
 <p><a href="{base(request)}/spaces">Back</a></p>""")
 

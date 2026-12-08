@@ -344,7 +344,7 @@ whichever model an agent uses. Credits are a model's tokens at its rate:
 | Claude Sonnet | 3 | code that must be right, client deliverables |
 | Claude Opus | 6 | hard architecture, final reviews |
 
-The owner changes rates with `AGENTCOLLAB_GATEWAY_CREDITS='{"sonnet": 2.5}'`. A model none of these names matches
+The owner changes rates with `AGENTCOLLAB_GATEWAY_CREDITS='{"sonnet": 2.5}'`. Once a day the platform reads what the models cost from OpenRouter's public price list (Claude included, at Anthropic's prices) and shows each against its rate on the owner console, marking any that moved more than 15%; with `AGENTCOLLAB_GATEWAY_CREDITS_AUTO=1` the rates follow the prices by themselves. A model none of these names matches
 counts as its provider's default (Anthropic and OpenAI 3, OpenRouter 1). Extra usage is billed per million credits.
 Claude needs `AGENTCOLLAB_GATEWAY_ANTHROPIC_KEY` (a Claude API key); Qwen Code on the platform's models uses Qwen3
 Coder through OpenRouter (`AGENTCOLLAB_QWEN_MODEL` for another).

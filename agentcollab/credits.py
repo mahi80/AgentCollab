@@ -98,3 +98,49 @@ def quote(mode: str, week: int | None, extra_paise_per_m: int | None, rates: dic
             "credits": r, "week_tokens": int(week / r) if week and r else None,
             "extra_per_m": round(extra_paise_per_m * r) if extra_paise_per_m is not None else None})
     return out
+
+
+# ---------- watching what the models cost ----------
+# The models whose price decides a credit rate, by their OpenRouter id. Nemotron is the yardstick (1 credit).
+WATCH: dict[str, str] = {"nemotron": "nvidia/nemotron-3-ultra-550b-a55b", "qwen3-coder": "qwen/qwen3-coder",
+                         "haiku": "anthropic/claude-haiku-5.5", "sonnet": "anthropic/claude-sonnet-5.5",
+                         "opus": "anthropic/claude-opus-5.5"}
+BASE = "nemotron"
+INPUT_SHARE = 0.8         # agents read far more than they write: a token they use is mostly input
+DRIFT = 0.15              # a model's cost this far from its rate is worth saying
+
+
+def blend(prompt: float, completion: float) -> float:
+    """What a token an agent uses costs, from the price of one in and one out (USD a token)."""
+    return INPUT_SHARE * prompt + (1 - INPUT_SHARE) * completion
+
+
+def prices_of(models: list[dict]) -> dict[str, dict]:
+    """The watched models' prices out of OpenRouter's /models list: {key: {id, in, out}} in USD per million tokens."""
+    by_id = {m.get("id"): m for m in models if isinstance(m, dict)}
+    out = {}
+    for key, mid in WATCH.items():
+        m = by_id.get(mid)
+        p = (m or {}).get("pricing") or {}
+        try:
+            out[key] = {"id": mid, "in": float(p["prompt"]) * 1e6, "out": float(p["completion"]) * 1e6}
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def drift(prices: dict[str, dict], rates: dict[str, float]) -> list[dict]:
+    """Each watched model: what it costs now against Nemotron, what it is charged at, and whether that is off by
+    more than DRIFT (a model now dearer than its rate eats the margin; a cheaper one over-charges)."""
+    base = prices.get(BASE)
+    if not base:
+        return []
+    unit = blend(base["in"], base["out"]) or 1.0
+    out = []
+    for key, p in prices.items():
+        costs = round(blend(p["in"], p["out"]) / unit, 2)
+        charged = rates.get(key, RATES.get(key, 1.0))
+        off = (costs - charged) / charged if charged else 0.0
+        out.append({"key": key, "id": p["id"], "in": round(p["in"], 3), "out": round(p["out"], 3), "costs": costs,
+                    "charged": charged, "off": round(off, 2), "flag": abs(off) > DRIFT and key != BASE})
+    return out
