@@ -145,3 +145,48 @@ def test_software_asks_for_the_repository_and_checks_it(database, tmp_path):
         assert say(c, "start a project")["say"]
         say(c, "Work out a question")
         assert "taken" in say(c, "shop")["say"]
+
+
+class Shared:
+    """The platform's people table, as a hub sees it."""
+    def __init__(self):
+        self.kept, self.ws = {}, []
+
+    def get(self, email):
+        return self.kept.get(email, {})
+
+    def put(self, email, profile):
+        self.kept[email] = profile
+
+    def places(self, email):
+        return self.ws
+
+
+def test_what_a_person_tells_the_coach_follows_them_to_their_other_workspaces(tmp_path):
+    shared = Shared()
+    shared.ws = [{"name": "Zydus", "url": "https://zydus.vajra.ink"}, {"name": "Acme", "url": "https://acme.vajra.ink"}]
+
+    def made(n):
+        app = create_app(str(tmp_path / f"{n}.db"), ADMIN, "mahi", files_dir=str(tmp_path / n), reap_interval=3600,
+                         env={"AGENTCOLLAB_PUBLIC_URL": f"https://{n}.vajra.ink"}, profiles=shared)
+        app.state.store.link_identity("platform", "Mahi@Example.com", "mahi@example.com", "mahi")
+        return app
+
+    with TestClient(made("zydus")) as a:
+        a.get("/api/coach", headers=H)
+        for answer in ("Independent consultant", "Pharma", "skip", "More clients", "Later", "call me Maahi"):
+            say(a, answer)
+        assert shared.kept["mahi@example.com"]["name"] == "Maahi"
+        assert a.post("/ui/login", data={"token": ADMIN}, follow_redirects=False).status_code == 303
+        assert a.get("/app/data/home").json()["me"]["call"] == "Maahi"            # the home header's name
+        ctx = coach.context("mahi", {**a.app.state.coach_facts({"name": "mahi", "kind": "human"})})
+        assert "Their other workspaces: Acme (https://acme.vajra.ink)" in ctx and "Zydus" not in ctx
+    with TestClient(made("acme")) as b:
+        hello = b.get("/api/coach", headers=H).json()
+        assert "I'm your coach" not in hello["say"] and "Maahi" in hello["say"]     # no questions again
+        assert hello["profile"]["industries"] == "Pharma"
+        facts = b.app.state.profile_of({"name": "mahi"})
+        assert facts["role"] == "Independent consultant"
+    with TestClient(create_app(str(tmp_path / "own.db"), ADMIN, "mahi", files_dir=str(tmp_path / "o"),
+                               reap_interval=3600, env={})) as c:
+        assert "I'm your coach" in c.get("/api/coach", headers=H).json()["say"]      # a hub of its own keeps its own

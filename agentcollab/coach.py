@@ -163,7 +163,9 @@ def context(name: str, p: dict) -> str:
     parts = [f"You coach {name}, an independent consultant using Vajra (AgentCollab): agents build software, "
              "research decks and draft social posts for their clients, and people approve what matters.",
              "Their profile: " + ("; ".join(f"{k}: {v}" for k, v in prof.items() if k != "coach") or "not told yet"),
-             "Their projects: " + (", ".join(p["projects"]) or "none yet"),
+             "Their projects in this workspace: " + (", ".join(p["projects"]) or "none yet"),
+             *(["Their other workspaces: " + ", ".join(f"{w['name']} ({w['url']})" for w in p["elsewhere"])]
+               if p.get("elsewhere") else []),
              "Connected: " + (", ".join(sorted(p["connected"])) or "nothing"),
              "What they asked recently: " + ("; ".join(r["title"] for r in p["recent"][:5]) or "nothing")]
     return "\n".join(parts) + ("\nCoach them: short, warm, specific to their work and clients, one next step at "

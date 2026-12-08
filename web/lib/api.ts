@@ -42,7 +42,7 @@ export type Project = {
   agents: { name: string; status: string; on: TaskBrief[] }[]; now: number; phases: Phase[];
 };
 export type Home = {
-  me: { name: string; role: string }; version: string;
+  me: { name: string; role: string; call?: string }; version: string;
   projects: { room: string; repo: string; stage: string; count: Partial<Record<State, number>>; total: number;
     needs: number }[];
   rooms: { room: string; topic: string }[];

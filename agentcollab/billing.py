@@ -118,7 +118,10 @@ def previous_month(month: str) -> str:
     return f"{y - 1}-12" if m == 1 else f"{y}-{m - 1:02d}"
 
 
-def rupees(paise: int) -> str:
+def rupees(paise: int, short: bool = False) -> str:
+    """₹2,499.00; `short`, for prices on a page rather than an invoice: ₹2,499 when there are no paise."""
+    if short and paise % 100 == 0:
+        return f"₹{paise // 100:,}"
     return f"₹{paise / 100:,.2f}"
 
 

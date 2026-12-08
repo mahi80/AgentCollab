@@ -76,6 +76,12 @@ SIGNIN = "acp_signin"         # what a Google sign-in remembers while the browse
 HANDOFF_SECONDS = 120
 
 SCHEMA = """
+create table if not exists people (          -- what each person told the coach, for all their workspaces
+    email text primary key,
+    profile text not null default '{}',
+    updated_at real not null
+);
+
 create table if not exists tenants (
     slug text primary key,
     name text not null,
@@ -103,6 +109,32 @@ def handle_of(email: str) -> str:
     name = re.sub(r"[^a-z0-9-]+", "-", email.split("@")[0].lower()).strip("-")[:30] or "owner"
     return name if name[0].isalpha() else "u-" + name
 
+
+
+
+def price(paise: int) -> str:
+    """A price on a page: ₹2,499, with paise only when there are some (invoices keep them always)."""
+    return rupees(paise, short=True)
+
+class Profiles:
+    """What each person told the coach, kept by their email for every workspace on the platform they work in."""
+
+    def __init__(self, platform: Platform):
+        self.p = platform
+
+    def get(self, email: str) -> dict:
+        rows = self.p.db.query("select profile from people where email=?", (email.strip().lower(),))
+        return json.loads(rows[0]["profile"] or "{}") if rows else {}
+
+    def put(self, email: str, profile: dict) -> None:
+        self.p.db.execute("insert into people(email, profile, updated_at) values(?,?,?) on conflict(email) do "
+                          "update set profile=excluded.profile, updated_at=excluded.updated_at",
+                          (email.strip().lower(), json.dumps(profile), time.time()))
+
+    def places(self, email: str) -> list[dict]:
+        """The workspaces they own (a member's others live in those hubs, which this does not open)."""
+        return [{"name": t["name"], "url": f"https://{t['slug']}.{self.p.domain}"}
+                for t in self.p.tenants(email.strip().lower()) if t["status"] == "active"]
 
 class Platform:
     """The platform: its own pages, and a hub per workspace, started when first asked for."""
@@ -271,7 +303,8 @@ class Platform:
                             limits={**PLANS.get(t["plan"], PLANS["free"]), "plan": t["plan"],
                                     "extra_rate": self.billing.rate if t["plan"] != "free" else None},
                             secret_key=hmac.new(self.key, b"connections:" + slug.encode(), hashlib.sha256).hexdigest(),
-                            handoff=lambda code, s=slug: self.check_handoff(code, s), **self.hub_options)
+                            handoff=lambda code, s=slug: self.check_handoff(code, s), profiles=Profiles(self),
+                            **self.hub_options)
         store = app.state.store
         if not store.identity("platform", t["owner_email"]):    # its owner signs in as its admin
             store.link_identity("platform", t["owner_email"], t["owner_email"], t["owner_name"])
@@ -479,7 +512,7 @@ Nothing of it is shared with anybody else's.</p>
             def n(x: int | None) -> str:
                 return "no limit" if x is None else (f"{x / 1_000_000:g}M" if x >= 1_000_000 else f"{x // 1000}K")
             plans = "".join(
-                f"<tr><td><b>{p.title()}</b></td><td>{rupees(bl.prices[p]) + ' a month' if bl.prices[p] else 'Free'}"
+                f"<tr><td><b>{p.title()}</b></td><td>{price(bl.prices[p]) + ' a month' if bl.prices[p] else 'Free'}"
                 f"</td><td>{lim['projects'] or 'Any'} projects · {lim['agents'] or 'Any'} agents · "
                 f"{lim['people'] or 'Any'} people</td><td>{n(lim['window'])} credits in any 5 hours<br>"
                 f"{n(lim['week'])} a week</td><td>"
@@ -489,7 +522,7 @@ Nothing of it is shared with anybody else's.</p>
             models = "".join(
                 f"<tr><td>{html.escape(name)}</td><td>{credits.rate(key, '', me.gateway.rates):g}×</td>"
                 f"<td>{html.escape(good)}</td><td>{n(int(week / max(credits.rate(key, '', me.gateway.rates), .01)))} "
-                f"tokens</td><td>{rupees(round(bl.rate * credits.rate(key, '', me.gateway.rates)))}</td></tr>"
+                f"tokens</td><td>{price(round(bl.rate * credits.rate(key, '', me.gateway.rates)))}</td></tr>"
                 for name, key, good in credits.GUIDE)
             modes = "".join(
                 f"<tr><td><b>{m['label']}</b></td><td>{html.escape(m['good'])}</td><td><code>{html.escape(m['open'])}"
@@ -504,7 +537,7 @@ every week, like Claude's own plans, and is counted in credits, so it means the 
 <table><tr><th>Plan</th><th>Price</th><th>Workspace</th><th>Model allowance</th><th>Past the allowance</th></tr>
 {plans}</table>
 <p class="note">Prices include 18% GST and are paid monthly by UPI AutoPay; cancel any time. Extra usage costs
-{rupees(bl.rate)} per million credits, added to the next month's payment, never more than the limit you approve in
+{price(bl.rate)} per million credits, added to the next month's payment, never more than the limit you approve in
 your UPI app.</p>
 <h2>Credits and models</h2>
 <p class="note">A token of Nemotron 3 Ultra, the default, is one credit. A stronger model counts for more, a lighter
@@ -760,7 +793,7 @@ cannot afford to lose; your code lives in your own repositories.</p>
                      "pending": "waiting for the payment to finish", "failed": "the payment did not go through",
                      "ended": "ended"}.get(b["state"], "") if b else ""
             plans = "".join(
-                f"<tr><td><b>{p.title()}</b></td><td>{rupees(bl.prices[p]) + ' a month' if bl.prices[p] else 'free'}"
+                f"<tr><td><b>{p.title()}</b></td><td>{price(bl.prices[p]) + ' a month' if bl.prices[p] else 'free'}"
                 f"</td><td>{lim['projects'] or 'any'} projects, {lim['agents'] or 'any'} agents, "
                 f"{lim['people'] or 'any'} people<br>{allowance(lim['window'])} credits in any five hours, "
                 f"{allowance(lim['week'])} a week<br><span class='note'>a month of steady use: roughly "
@@ -863,7 +896,7 @@ in your UPI app; PhonePe tells you a day before each one.</p>
                 pace = (f"At this pace a week uses about {f['week']:,} credits, {100 * (f['share'] or 0):.0f}% of the "
                         f"{cap:,} a week on {t['plan'].title()}.")
             if f["extra_month"] and t["plan"] != "free":
-                cost = rupees(bl.overage(t["plan"], f["extra_month"])[1])
+                cost = price(bl.overage(t["plan"], f["extra_month"])[1])
                 after = (f" That is about {f['extra_month']:,} credits of extra usage before the month ends, roughly "
                          f"{cost} on the next payment. A lighter model, or the "
                          f"{'Team' if t['plan'] == 'pro' else 'next'} plan, would bring it down.")

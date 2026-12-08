@@ -711,12 +711,14 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                rate_limit: int | None = None, auth_failures: int | None = None, max_body_mb: int | None = None,
                metrics_token: str | None = None, google: Google | None = None, sso: OIDC | None = None,
                env: Mapping[str, str] | None = None, hosted: bool = False, limits: dict | None = None,
-               handoff=None, secret_key: str | None = None) -> FastAPI:
+               handoff=None, secret_key: str | None = None, profiles=None) -> FastAPI:
     """One hub. `env` is where its own settings and keys come from (the process environment unless given): a
     hosted hub, one consultant's on the platform, gets only that consultant's, and runs nothing on the server.
     `limits`: how many projects, agents and people its plan allows ({"projects": 3, ...}; absent: no limit).
     `handoff`: checks a sign-in the platform hands over (code -> {"email", "name"} or None).
-    `secret_key`: what the connections its admin enters are encrypted with (connections.py)."""
+    `secret_key`: what the connections its admin enters are encrypted with (connections.py).
+    `profiles`: on the platform, where what each person told the coach is kept by their email, for all their
+    workspaces (get(email), put(email, profile), places(email) -> [{"name", "url"}])."""
     from collections import ChainMap
 
     from . import coach, credits, intake, social
@@ -4897,6 +4899,31 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     app.state.post_due = post_due               # the recovery loop runs it; tests run it once
 
     # ---------- the coach: a personal assistant that knows the person and does what it can by talking ----------
+    def my_profile(me: dict) -> dict:
+        """What a person told the coach. On the platform it is theirs, not the workspace's: kept by their email,
+        so every workspace they work in knows it; a hub of its own keeps it here."""
+        mine = store.coach_of(me["name"])["profile"]
+        email = next(iter(store.emails_of(me["name"])), "") if profiles else ""
+        if not email:
+            return mine
+        shared = profiles.get(email)
+        if not shared and mine:                     # told here before profiles were shared: share it
+            profiles.put(email, mine)
+            return mine
+        return shared or {}
+
+    def keep_profile(me: dict, prof: dict) -> None:
+        store.save_coach(me["name"], profile=prof)
+        if profiles and (email := next(iter(store.emails_of(me["name"])), "")):
+            profiles.put(email, prof)
+
+    def elsewhere(me: dict) -> list[dict]:
+        """The person's other workspaces on the platform, for the coach to point to."""
+        email = next(iter(store.emails_of(me["name"])), "") if profiles else ""
+        return [w for w in profiles.places(email) if w["url"] != public_base()] if email else []
+
+    app.state.profile_of = my_profile
+
     def coach_facts(me: dict) -> dict:
         """What the coach knows of a person from the hub: their projects, history, connections, what waits."""
         from . import consult
@@ -4929,13 +4956,15 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         waiting_ = [a for a in store.list_approvals("pending") if not a.get("workspace") or a["workspace"] in seen]
         return {"projects": projects, "connected": connected, "needs": needs, "recent": recent, "decks": decks,
                 "drafts": sum(1 for x in posts if x["status"] == "draft"), "waiting": len(waiting_),
-                "stale": stale, "profile": store.coach_of(me["name"])["profile"], "admin": is_admin(me)}
+                "stale": stale, "profile": my_profile(me), "admin": is_admin(me), "elsewhere": elsewhere(me)}
+
+    app.state.coach_facts = coach_facts
 
     def coach_view(me: dict, say: str = "", **more) -> dict:
         facts = coach_facts(me)
-        c = store.coach_of(me["name"])
+        prof = facts["profile"]
         return {"say": say, "chips": [], "secret": False, "field": "", "action": "",
-                "coach": c["profile"].get("coach", "maya"), "profile": c["profile"],
+                "coach": prof.get("coach", "maya"), "profile": prof,
                 "steps": coach.next_steps(facts), **more}
 
     def coach_ask_profile(me: dict, step: int) -> dict:
@@ -5066,7 +5095,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             kind = c["flow"]["kind"]
             q = coach.question(kind, next(f for f in conns.KINDS[kind]["fields"] if f[0] == c["flow"]["field"]))
             return coach_view(me, f"We were connecting {conns.KINDS[kind]['label']}. " + q.pop("say"), **q)
-        if not c["profile"]:
+        if not facts["profile"]:
             return {**coach_ask_profile(me, 0), "say": coach.greeting(me["name"], facts, coach.now_hour())
                     + " I'm your coach. " + coach.PROFILE[0][1]}
         return coach_view(me, coach.greeting(me["name"], facts, coach.now_hour()))
@@ -5077,6 +5106,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         text = body.text.strip()
         c = store.coach_of(me["name"])
         flow = c["flow"]
+        c["profile"] = my_profile(me)
         if text and coach.CANCEL.match(text) and flow:
             store.save_coach(me["name"], flow={})
             return coach_view(me, "Stopped. Anything else?")
@@ -5093,7 +5123,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             if text and not coach.SKIP.match(text):
                 prof[key] = text[:300]
             prof.setdefault("coach", "maya")
-            store.save_coach(me["name"], profile=prof, flow={})
+            keep_profile(me, prof)
+            store.save_coach(me["name"], flow={})
             if step + 1 < len(coach.PROFILE):
                 return coach_ask_profile(me, step + 1)
             if not coach_facts(me)["projects"] and decides(me):
@@ -5112,7 +5143,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             return coach_view(me, "OK, not now.")
         low = text.lower()
         if given := coach.name_in(text):
-            store.save_coach(me["name"], profile={**c["profile"], "name": given})
+            keep_profile(me, {**c["profile"], "name": given})
             return coach_view(me, f"Nice to meet you, {given}! I'll call you that from now on.")
         if kind := coach.wants_connect(text):
             store.save_coach(me["name"], flow={})
@@ -5125,7 +5156,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             return coach_view(me, coach.FIRST[0][1], chips=coach.FIRST[0][2] + ["Cancel"])
         if m := re.match(r"^\s*(?:coach|call yourself|switch to)\s+(maya|arjun)\b", low):
             prof = {**c["profile"], "coach": m.group(1)}
-            store.save_coach(me["name"], profile=prof)
+            keep_profile(me, prof)
             return coach_view(me, f"Hi, I'm {coach.COACHES[m.group(1)]}. Same memory, new face.")
         if re.search(r"\b(about me|my profile|update my profile|who am i)\b", low):
             prof = c["profile"]

@@ -396,6 +396,12 @@ what is connected. It greets you with your next steps and does what it can by ta
 - Other questions: with a model on the hub (the platform's gateway), answered with your profile and history as
   context; without one, from the board (what is stuck, what waits for you, who is working).
 
+The coach is yours, not the workspace's. Each person in a workspace has their own: what you tell it (your name,
+role, industries, goal, Maya or Arjun) is kept for you alone. On the platform it is kept by your email, so every
+workspace you sign in to knows it, and none asks again; the home page greets you by the name you gave it. Your
+projects, history and connections stay with each workspace, and the coach knows your other workspaces by name when
+you ask about them. A hub you run yourself keeps all of it in its own database.
+
 ### Connections: GitHub, Jira and the rest, set in the app
 
 An admin opens their account (top right) → **Connections** and fills in what the hub's projects may reach:

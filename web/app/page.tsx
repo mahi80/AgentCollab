@@ -129,7 +129,7 @@ export default function Page() {
       <ActorsProvider value={cast}><main className="home">
         <header className="hello">
           <div>
-            <p className="kicker">{hello(homeData.me.name)}</p>
+            <p className="kicker">{hello(homeData.me.call || homeData.me.name)}</p>
             <h1>Your projects</h1>
             <p className="lede">Every card is a project. Open one to see where each task is, who is on it and what waits for you.</p>
           </div>

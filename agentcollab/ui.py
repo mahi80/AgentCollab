@@ -615,7 +615,9 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         rooms = [{"room": r["name"], "topic": (r.get("topic") or "")[:200]}
                  for r in (await api(request, "GET", "/api/rooms"))[1] or []
                  if isinstance(r, dict) and r["name"] not in projects and not r.get("workspace")]
-        return {"me": {"name": me["name"], "role": me.get("role") or ""}, "projects": out, "rooms": rooms,
+        told = request.app.state.profile_of(me) if me.get("kind") == "human" else {}
+        return {"me": {"name": me["name"], "role": me.get("role") or "", "call": str(told.get("name") or "")[:60]},
+                "projects": out, "rooms": rooms,
                 "needs": [brief_ask(a) for a in waiting(me) if a.get("can_decide")][:40],
                 "version": __version__}
 
