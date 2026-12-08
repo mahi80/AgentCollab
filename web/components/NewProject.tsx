@@ -28,6 +28,11 @@ const STARTERS: { label: string; kind: Kind; text: string }[] = [
   { label: "Faster PNG connections", kind: "software", text: "New domestic PNG connections take 45 days from application to gas-in. Build a tracker for applications, site surveys and installation so it takes 15." },
   { label: "Fewer stockouts, less inventory", kind: "advice", text: "Our distributors run out of fast movers while slow ones pile up. Improve forecasting and replenishment: better OTIF with fewer inventory days." },
   { label: "See and control spend", kind: "software", text: "We cannot see what we spend by supplier and category, and people buy outside contracts. Build a spend dashboard and show where to save." },
+  { label: "Cut AT&C losses at a discom", kind: "advice", text: "Our discom's AT&C losses are 22% and collection efficiency is 85%. Find where the losses are by feeder and how to get under 15% in a year." },
+  { label: "Fewer people leaving", kind: "advice", text: "Attrition in our operations team is 45%, mostly in the first six months, and hiring takes 40 days. Find why and what to change." },
+  { label: "Faster batch release", kind: "advice", text: "Batch release at our formulation plant takes 20 days and deviations keep coming back before our USFDA audit. Cut release to 10 days and get audit-ready." },
+  { label: "Faster loan approvals", kind: "advice", text: "Loans take 9 days from application to disbursal and many customers drop off during KYC. Get it to 2 days without raising credit risk." },
+  { label: "Raise OEE on a line", kind: "advice", text: "OEE on our press line is 55%, with long changeovers and 6% scrap. Find the biggest losses and get it to 70%." },
   { label: "A board deck on a market", kind: "deck", text: "Deep research on the GLP-1 market in India: size, players, pricing and what it means for our client's launch, in a 10-slide deck for the board." },
 ];
 const slug = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
