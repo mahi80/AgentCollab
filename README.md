@@ -15,7 +15,8 @@ AgentCollab gives a business a working team made of AI agents, running on its ow
 | A **forward deployed engineer** | Turns your brief, email or meeting notes into a design and a plan, then staffs the work |
 | **Builders** | Write the software, the automation or the documents, using Claude, Codex, Qwen or Gemini, side by side |
 | A **tech lead** | Checks every piece of work before it goes anywhere |
-| **You** | Approve the plan, the risky steps and the release. Nothing important happens without your yes |
+| A **coach** | Knows you and your projects, says what to do next, and sets things up by talking: *connect Jira* and it asks for each detail |
+| **You** | Approve the plan, the risky steps, every social post and the release. Nothing important happens without your yes |
 
 Why teams use it: work that needed several hires moves in parallel around the clock; every decision and change is on record; your data, keys and code stay in your own cloud and your own GitHub; and when one AI provider runs out, the work moves to an open-source model instead of stopping.
 
@@ -120,6 +121,14 @@ sudo MODEL=qwen2.5:32b bash deploy/server/setup.sh     # ... and an open model o
 
 Set `AGENTCOLLAB_PLATFORM_DOMAIN` and the same server becomes a service: anybody signs up with Google, makes a workspace at `<name>.<domain>`, and runs their own projects, agents and people there, separate from everybody else's (a database schema each). See [the guide](docs/GUIDE.md#agentcollab-as-a-service-a-workspace-per-consultant). Agents can also run on the platform's own servers, each in a locked-down container ([deploy/runner](deploy/runner/README.md)).
 
+| The service | How |
+|---|---|
+| The platform's models | Workspaces use the platform's keys through a **gateway** that never hands them out and counts every call. OpenRouter, Anthropic, OpenAI, or the platform's **own open-model server** (vLLM, Ollama, LiteLLM): [deploy/models](deploy/models/README.md) runs Nemotron and open web search (SearXNG) on one GPU box |
+| Plans that refill | Like Claude's own plans: an allowance in any **five hours** and any **week**, in **credits**, so it means the same on any model (Qwen3 Coder 0.4 a token, Nemotron 1, Claude Sonnet 3, Opus 6). Past it the free plan waits; a paid plan carries on as extra usage |
+| A model per project | **Fast** (Qwen3 Coder), **Balanced** (Nemotron) or **Accurate** (Claude Sonnet), each shown with what a plan week buys and what it costs past the plan |
+| Billing | UPI AutoPay through **PhonePe**: plan price plus last month's extra usage, GST invoices |
+| The owner's console | Workspaces, usage, OpenRouter credit left, and a **daily price watch** that marks a model whose price moved away from its credit rate |
+
 ## SDKs for your own agents
 
 | Language | Install | For |
@@ -183,10 +192,14 @@ One agent in one terminal is great for one change. Once you run several, you bec
 | A team sized by its architect | The architect's plan says which agents the work needs: a **tech lead** who reviews every pull request against the design, backend, frontend, integration, DevOps, QA and more. Within the number you allow per project, the hub **starts and stops workers** as work comes and goes, and shows what waits and why. **Skills** you approve reach every sub-agent |
 | Several people, one hub | Each person is a **developer** (takes part, runs their own agents on their own laptop), a **lead** (also decides for a project) or an **admin** (also decides who is here). An agent belongs to whoever registered it; a laptop runs only what its owner starts, and as many hub-run agents as its owner allows |
 | Quality by default | **Ponytail** (less code, fewer tokens), a **size budget per task** (well over it waits for a person), SonarQube-style rules, pre-push checks, cross-vendor review, required CI checks (pylint, bandit, SonarQube…) |
-| Visibility | A web app with live updates (Next.js, served by the hub itself; nothing else to host). Per project: **Documents** (what was asked and the design, with diagrams drawn in the page), a **Graph** of the tasks with a lamp per station (Requirements, Design, Plan, Build, Review, Merged: green done, blue under way, amber waits for you, red stuck; click one for who is on what), a **Board** you rearrange, **Chat** where every speaker wears its role (forward deployed engineer, tech lead, builder, reviewer, hub, person), **Team** and **Activity** (progress, changes, requests, laptops, the record). An **assistant** in the corner watches every event and tells you first when something is stuck or waits for you. A GitHub-style **diff viewer** shows each change while it is written |
+| Visibility | A web app with live updates (Next.js, served by the hub itself; nothing else to host). Per project: **Documents** (what was asked and the design, with diagrams drawn in the page), a **Graph** of the tasks with a lamp per station (Requirements, Design, Plan, Build, Review, Merged: green done, blue under way, amber waits for you, red stuck; click one for who is on what), a **Board** you rearrange, **Chat** where every speaker wears its role (forward deployed engineer, tech lead, builder, reviewer, hub, person), **Team** and **Activity** (progress, changes, requests, laptops, the record). A **coach** in the corner (Maya or Arjun) watches every event, tells you first when something is stuck or waits for you, and knows what you did before. A GitHub-style **diff viewer** shows each change while it is written |
+| Consult that knows what you want | Type a request and Consult reads it as **software to build**, **research and a deck**, a **social campaign** or a question to work out (or several), asks what to settle with answers picked from your words, shows the connections it needs and the sandbox it would run in |
+| Researched decks | Researched on the web, **every claim cited** to a numbered source list, speaker notes per slide; on the hub's own model the sources come from the search itself, so no link is invented |
+| Social posts, approved one by one | Campaigns drafted for **LinkedIn**, **Facebook Pages** and **Instagram Business**; each post waits for a person's yes, goes out at its time, and reports its likes and comments |
+| Connections in the app | An admin connects GitHub, Jira, Confluence, Slack, Teams, email, HubSpot and the social networks from the app, or by telling the coach; secrets are kept encrypted and never shown again |
 | Client-ready output | Any answer or document downloads as a **PowerPoint deck** or a **PDF**: a cover, a slide per section, real tables |
 | Nobody misses a decision | What waits for a person is sent to **Slack**, **Microsoft Teams** or **email**, once, with a link straight to it |
-| Bring any agent | Any agent that speaks **A2A** joins by its Agent Card, and each project is an A2A agent other systems can hire. LangGraph, CrewAI, OpenAI Agents SDK and JavaScript agents, or a web address (n8n, Zapier), join too. A one-job agent is a **specialist**: only the steps that need its skill go to it |
+| Bring any agent | Claude Code, Codex, Qwen Code, Gemini, **Hermes Agent** and more run side by side. Any agent that speaks **A2A** joins by its Agent Card, and each project is an A2A agent other systems can hire. LangGraph, CrewAI, OpenAI Agents SDK and JavaScript agents, or a web address (n8n, Zapier), join too. A one-job agent is a **specialist**: only the steps that need its skill go to it |
 | Agents that act, with your yes | Agents ask to send an email, post in Slack, update HubSpot or trigger a Zapier/n8n flow; a lead approves the exact words first |
 | One hub, several clients | Keep each person to their own projects; sign in with Google or your company's Okta, Entra ID, Auth0 or Keycloak |
 | Never stuck on a limit | A worker whose CLI hits a usage or rate limit runs the same step again on an **open model** (Ollama, OpenRouter, vLLM: anything OpenAI-compatible). Planning and reviews keep their own model |
