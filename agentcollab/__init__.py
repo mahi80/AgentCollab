@@ -2,7 +2,7 @@
 
 import os
 
-__version__ = "0.51.0"
+__version__ = "0.52.0"
 
 # How a worker starts the hub's tool server for its agent's CLI (after the Python that runs the worker): by the
 # path of the installed file, never as `-m agentcollab.mcp_server`, which would look first in the directory the

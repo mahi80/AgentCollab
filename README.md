@@ -116,6 +116,10 @@ sudo MODEL=qwen2.5:32b bash deploy/server/setup.sh     # ... and an open model o
 - **Many people, one server.** Sign-in with Google or your company's Okta / Entra ID, and keep each person to their
   own projects (👤 → People → Projects).
 
+## Host it for many consultants
+
+Set `AGENTCOLLAB_PLATFORM_DOMAIN` and the same server becomes a service: anybody signs up with Google, makes a workspace at `<name>.<domain>`, and runs their own projects, agents and people there, separate from everybody else's (a database schema each). See [the guide](docs/GUIDE.md#agentcollab-as-a-service-a-workspace-per-consultant).
+
 ## SDKs for your own agents
 
 | Language | Install | For |
@@ -278,7 +282,7 @@ The full flow, from a requirement to a deploy, with every step a person decides:
 
 ## Status
 
-Version 0.51.0. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
+Version 0.52.0. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
 
 ## Paid support from the author
 

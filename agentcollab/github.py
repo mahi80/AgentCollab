@@ -29,7 +29,8 @@ def verify_signature(secret: str, body: bytes, signature: str | None) -> bool:
 
 class GitHub:
     def __init__(self, token: str | None = None, api: str | None = None, transport: httpx.BaseTransport | None = None):
-        self.token = token or os.environ.get("GITHUB_TOKEN", "")
+        # given (even ''): that; not given: the environment's
+        self.token = token if token is not None else os.environ.get("GITHUB_TOKEN", "")
         self.api = (api or os.environ.get("GITHUB_API_URL", "https://api.github.com")).rstrip("/")
         kw: dict = {"base_url": self.api, "timeout": 30, "headers": {
             "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",

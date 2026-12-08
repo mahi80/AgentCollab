@@ -1159,6 +1159,30 @@ hub says so in the room and keeps going.
 
 Identity & projects: `whoami` `list_workspaces` `use_workspace` `list_agents` `list_sessions` · Shared state: `get_brief` `record_decision` `checkpoint` `progress_report` · Rooms: `list_rooms` `create_room` `join_room` `send_message` `read_messages` `check_inbox` · Planning: `new_requirement` `submit_plan` `submit_design` `submit_change` · Tasks: `create_task` `list_tasks` `start_task` `claim_task` `complete_task` `split_task` `release_task` · Docs: `list_artifacts` `read_artifact` `analyze_artifact` `propose_artifact_update` `add_artifact` · Skills: `list_skills` `get_skill` · GitHub: `open_pr` `submit_internal_mr` `sync_pr` `get_pr_diff` `view_changes` `submit_review` `merge_gates` `request_merge` `deploy` · Sandbox: `sandbox_up` `sandbox_run` `sandbox_down` `sandbox_verify` `sandbox_starter` · Twin: `twin_status` `twin_sync` · Orchestrator: `pause_task` `resume_task` `team_status` `propose_team` `assign_task` · Architect mode: `list_roles` `project_stage` `advance_stage` `traceability` · Coordination: `lock_resource` `unlock_resource` `list_locks` `request_approval` `ask_human` `get_answer` `remember` `recall` · Outside code: `list_connectors` `take_action` `call_agent` · For Claude Code's `--permission-prompt-tool`: `permission_prompt`
 
+## AgentCollab as a service: a workspace per consultant
+
+One server can host many independent consultants, each in a workspace of their own at `<name>.<domain>`. Every workspace is a whole hub: its own tables (a PostgreSQL schema `t_<name>`, or a SQLite file under `workspaces/`), its own files, people, agents, laptops and settings. A request goes to the hub its address names, so nothing of one workspace is reachable from another.
+
+| Setting | What it is |
+|---|---|
+| `AGENTCOLLAB_PLATFORM_DOMAIN` | The domain, e.g. `agentcollab.example.com`. Setting it turns `agentcollab serve` into the platform |
+| `AGENTCOLLAB_PLATFORM_KEY` | A random secret of 32 characters or more (`python -c "import secrets; print(secrets.token_urlsafe(48))"`). It signs sign-ins and derives each workspace's admin token: keep it, and keep it secret |
+| `AGENTCOLLAB_PLATFORM_OWNERS` | Google addresses that see the owner console, comma-separated |
+| `AGENTCOLLAB_GOOGLE_CLIENT_ID`, `_SECRET` | Google sign-in for the platform. Authorised redirect URI: `https://app.<domain>/auth/google` |
+| `AGENTCOLLAB_DATABASE_URL` | PostgreSQL: a schema per workspace and `platform` for the list of workspaces |
+| `AGENTCOLLAB_PLATFORM_PLAN` | The plan a new workspace starts on: `free` (2 projects, 6 agents, 3 people), `pro` (20, 40, 15) or `team` (no limit) |
+
+DNS: `app.<domain>` and `*.<domain>` both point at the server (on Render: add both as custom domains; the wildcard needs its DNS verification record).
+
+| Who | What they do |
+|---|---|
+| A consultant | Signs in with Google at `app.<domain>`, makes a workspace (a name and an address), and is taken into it as its admin. Up to 3 workspaces per account |
+| Their colleagues and clients | Are invited by the workspace's admin (People → Invite, by Google address), then sign in at `app.<domain>` and open the workspace. Anybody not invited is refused by the workspace |
+| Laptops and agents | Connect to `https://<name>.<domain>` with that workspace's tokens, as with a hub of their own |
+| A platform owner | Opens the owner console from the workspace list: every workspace, its owner, plan and state; pause or resume it, change its plan |
+
+What a hosted workspace does not get: the server's own keys (GitHub, Jira, Confluence, Slack, email, Google, models; a workspace's hub reads only its own settings), and any command run on the server (a deploy goes through GitHub Actions; `mode: command` is refused). Coming next: the platform's model keys metered per workspace, a GitHub App each consultant installs on their repositories, and hosted runners that take a workspace's agents on the platform's machines.
+
 ## Security
 
 - The daemon runs on your laptop with that laptop's own token, which opens three calls and nothing else: report as that laptop, list the projects, fetch the token of an agent that was asked to run there. The hub can name an agent and one of seven CLIs for it to run; it cannot send it a command or a path, and it only ever starts `agentcollab worker` in a clone you gave it. Only you start a worker on your laptop, and the hub starts its own there only up to the number you gave with `--accept`.

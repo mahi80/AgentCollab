@@ -14,6 +14,7 @@ import secrets
 import sys
 import time
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -650,18 +651,25 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                files_dir: str | None = None, jira: Jira | None = None, confluence: Confluence | None = None,
                jira_webhook_secret: str | None = None, twin_interval: float | None = None,
                rate_limit: int | None = None, auth_failures: int | None = None, max_body_mb: int | None = None,
-               metrics_token: str | None = None, google: Google | None = None, sso: OIDC | None = None) -> FastAPI:
+               metrics_token: str | None = None, google: Google | None = None, sso: OIDC | None = None,
+               env: Mapping[str, str] | None = None, hosted: bool = False, limits: dict | None = None,
+               handoff=None) -> FastAPI:
+    """One hub. `env` is where its own settings and keys come from (the process environment unless given): a
+    hosted hub, one consultant's on the platform, gets only that consultant's, and runs nothing on the server.
+    `limits`: how many projects, agents and people its plan allows ({"projects": 3, ...}; absent: no limit).
+    `handoff`: checks a sign-in the platform hands over (code -> {"email", "name"} or None)."""
+    env = os.environ if env is None else env
     # a postgresql:// URL, or a SQLite file path (the zero-setup default)
     db_path = (db_path or os.environ.get("AGENTCOLLAB_DATABASE_URL")
                or os.environ.get("AGENTCOLLAB_DB", "agentcollab.db"))
     admin_token = admin_token or os.environ.get("AGENTCOLLAB_ADMIN_TOKEN")
     human_name = human_name or os.environ.get("AGENTCOLLAB_HUMAN", "human")
-    webhook_secret = webhook_secret if webhook_secret is not None else os.environ.get("GITHUB_WEBHOOK_SECRET", "")
-    gh = github or GitHub()
-    jira = jira or Jira()
-    confluence = confluence or Confluence()
+    webhook_secret = webhook_secret if webhook_secret is not None else env.get("GITHUB_WEBHOOK_SECRET", "")
+    gh = github or GitHub(token=env.get("GITHUB_TOKEN", ""), api=env.get("GITHUB_API_URL") or None)
+    jira = jira or Jira(env=env)
+    confluence = confluence or Confluence(env=env)
     if jira_webhook_secret is None:
-        jira_webhook_secret = os.environ.get("JIRA_WEBHOOK_SECRET", "")
+        jira_webhook_secret = env.get("JIRA_WEBHOOK_SECRET", "")
     generated = False
     if not admin_token:
         admin_token = "ac_admin_" + secrets.token_urlsafe(18)
@@ -689,7 +697,23 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     upload_mb = int(os.environ.get("AGENTCOLLAB_MAX_UPLOAD_MB", "25"))
     body_mb = max(limit(max_body_mb, "AGENTCOLLAB_MAX_BODY_MB", 32), upload_mb + 1 if max_body_mb is None else 0)
     if metrics_token is None:
-        metrics_token = os.environ.get("AGENTCOLLAB_METRICS_TOKEN", "")
+        metrics_token = env.get("AGENTCOLLAB_METRICS_TOKEN", "")
+
+    def public_base() -> str:
+        """The address people reach this hub at, if it is set."""
+        return (env.get("AGENTCOLLAB_PUBLIC_URL") or env.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+
+    def within_plan(kind: str, adding: int = 1) -> None:
+        """Refuse what would take the hub past its plan: projects, agents or people."""
+        cap = (limits or {}).get(kind)
+        if cap is None:
+            return
+        have = (len(store.list_workspaces()) if kind == "projects" else
+                sum(1 for a in store.list_agents() if (a["kind"] == "human") == (kind == "people")
+                    and not a.get("disabled")))
+        if have + adding > cap:
+            raise HTTPException(402, f"this plan allows {cap} {kind}; you have {have}. Remove one, or ask for a "
+                                     "bigger plan")
     counts: collections.Counter = collections.Counter()
 
     def paged(response: Response, rows: list[dict], limit: int | None) -> None:
@@ -903,7 +927,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         """What waits for a person and has waited long enough to be told outside the hub, and the stuck work."""
         now = now or time.time()
         al = app.state.alerter
-        base = (os.environ.get("AGENTCOLLAB_PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+        base = public_base()
         link = (lambda room: f"{base}/app/?room={room}") if base else (lambda room: "")
         busy = with_an_agent()
         people = [p for p in store.people() if not p.get("disabled")]
@@ -989,8 +1013,13 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     app.state.events = events
     app.state.github = gh
     app.state.jira, app.state.confluence = jira, confluence
-    app.state.google = google or Google()     # sign-in with Google, when the operator set it up
-    app.state.sso = sso or OIDC()             # and with the company's own (Okta, Entra ID, Auth0...)
+    # sign-in with Google, when the operator set it up, and with the company's own (Okta, Entra ID, Auth0...); a
+    # hosted hub's people sign in on the platform, which hands them over
+    app.state.google = google or (Google("", "", "") if hosted else Google())
+    app.state.sso = sso or (OIDC(issuer="", client_id="", client_secret="") if hosted else OIDC())
+    app.state.public_base, app.state.env, app.state.hosted = public_base, env, hosted
+    app.state.handoff = handoff               # a sign-in handed over by the platform, checked here
+    app.state.platform_signin = env.get("AGENTCOLLAB_PLATFORM_SIGNIN", "") if hosted else ""
 
     @app.exception_handler(StoreError)
     async def store_error(_: Request, exc: StoreError):
@@ -2051,11 +2080,13 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if body.kind == "human":
             if not is_admin(me):
                 raise HTTPException(403, "only an admin adds a person")
+            within_plan("people")
             agent, token = store.register_agent(body.name, "web", [], "human", access=body.access)
             await log(me["name"], "person.add", body.name, {"access": agent["access"]})
             await events.emit("agent", agent)
             return {"agent": agent, "token": token}
         may_grant(me, body.capabilities + role_capabilities([r for r in body.roles if r in ROLES]))
+        within_plan("agents")
         allowed = within(me, body.workspaces)
         agent, token = store.register_agent(body.name, body.runtime, body.capabilities, body.kind,
                                             workspaces=allowed, roles=body.roles, owner=me["name"])
@@ -2098,7 +2129,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 "client": "webhook", "version": ""}
 
     def hook_base() -> str:
-        return (os.environ.get("AGENTCOLLAB_PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+        return public_base()
 
     def hook_post(url: str, body: bytes, headers: dict) -> int:
         return httpx.post(url, content=body, headers=headers, timeout=20).status_code
@@ -2484,7 +2515,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if not al.on:
             raise HTTPException(409, "no channel is set: AGENTCOLLAB_ALERT_SLACK, AGENTCOLLAB_ALERT_TEAMS, or "
                                      "AGENTCOLLAB_ALERT_EMAIL with AGENTCOLLAB_SMTP_HOST")
-        base = (os.environ.get("AGENTCOLLAB_PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+        base = public_base()
         item = alerts.Item("test", "general", f"a test alert sent by {me['name']}: alerts reach you here",
                            "nobody needs to answer", f"{base}/app/" if base else "", store.emails_of(me["name"]))
         out = await asyncio.to_thread(al.send, [item])
@@ -2542,6 +2573,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     @app.post("/api/invites")
     async def invite(body: InviteIn, me: dict = Depends(admin)):
         """Let an address (or a whole Google Workspace domain) sign in with Google, with this access."""
+        within_plan("people")
         i = store.add_invite(body.email, body.access, me["name"], body.name.strip())
         await log(me["name"], "person.invite", i["email"], {"access": i["access"]})
         return i
@@ -2651,6 +2683,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
 
     @app.post("/api/workspaces")
     async def create_workspace(body: WorkspaceIn, me: dict = Depends(lead)):
+        within_plan("projects")
         ws = store.create_workspace(body.name, body.repo, body.default_branch, body.ci_required,
                                     body.review_required, body.merge_method, body.required_checks, body.rules,
                                     body.policy)
@@ -3082,6 +3115,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             mode = fields["deploy"].get("mode")
             if mode not in ("github", "command"):
                 raise StoreError("deploy.mode must be github or command")
+            if mode == "command" and hosted:
+                raise StoreError("on the hosted platform a deploy runs through GitHub Actions (mode github): the "
+                                 "platform's servers run no project's commands", 403)
         if "twin" in fields:
             fields["twin"] = check_config(fields["twin"], store.require_workspace(name)["twin"])
         if "sandbox" in fields:
@@ -3110,6 +3146,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                                             url=f"https://github.com/{ws['repo']}/actions")
             except GitHubError as e:
                 d = await deploy_finished(d, "failure", str(e))
+        elif hosted:
+            return await deploy_finished(d, "failure", "the hosted platform runs no commands: deploy through GitHub "
+                                                       "Actions (mode github)")
         else:
             argv = (cfg.get("commands") or {}).get(env_name)
             if not argv:
@@ -3930,7 +3969,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         """The swarm model on the hub's own machine (looked for once a minute)."""
         from . import swarm
         if time.time() - swarm_seen["at"] > 60:
-            swarm_seen.update(at=time.time(), cfg=swarm.detect())
+            swarm_seen.update(at=time.time(), cfg=swarm.detect(env))
         return swarm_seen["cfg"]
 
     @app.get("/api/swarm")
@@ -4527,6 +4566,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if unknown:
             raise StoreError(f"unknown CLI {unknown[0]!r}; known: {', '.join(PRESET_RUNTIME)}")
         names = [check_name(body.prefix + n, "agent name") for n, _, _ in TEAMS[body.team]["members"]]
+        within_plan("agents", len(names))
         taken = [n for n in names if store.get_agent(n)]
         if taken:       # all or none: half a team is of no use to anyone
             raise StoreError(f"already registered: {', '.join(taken)}. Give the team a prefix.", 409)
@@ -5344,9 +5384,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         return out
     app.state.permissions_again = permissions_again
     app.state.merge_wait, app.state.stalled = merge_wait, stalled
-    app.state.alerter, app.state.alert_once = alerts.Alerter.from_env(), alert_once
+    app.state.alerter, app.state.alert_once = alerts.Alerter.from_env(env), alert_once
     app.state.hook_post, app.state.tend_hooks = hook_post, tend_hooks
-    app.state.connectors = connectors.Connectors.from_env()
+    app.state.connectors = connectors.Connectors.from_env(env)
     app.state.a2a_http, app.state.tend_a2a = a2a_http, tend_a2a
 
     @app.get("/api/permissions/replay")

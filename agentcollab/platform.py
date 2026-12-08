@@ -1,0 +1,495 @@
+"""AgentCollab as a service: one server, a separate hub for each consultant.
+
+Each consultant's workspace is a whole hub of its own, at <name>.<domain>, with its own tables (a PostgreSQL schema,
+or a SQLite file), its own files, its own people, agents and laptops, and only its own settings and keys. The
+platform, at <domain> (and app.<domain>), signs people up with Google, makes a workspace, and hands its owner over
+to it signed in. Nothing of one workspace is reachable from another: a request is sent to the hub its address names.
+
+    AGENTCOLLAB_PLATFORM_DOMAIN=agentcollab.example.com agentcollab serve
+
+Settings (the platform's own; a workspace never sees them):
+    AGENTCOLLAB_PLATFORM_DOMAIN   the domain; workspaces are its subdomains
+    AGENTCOLLAB_PLATFORM_KEY      a long random secret: signs sign-ins and derives each workspace's admin token
+    AGENTCOLLAB_PLATFORM_OWNERS   Google addresses that see the owner console (comma-separated)
+    AGENTCOLLAB_GOOGLE_CLIENT_ID / _SECRET   Google sign-in (redirect URI: https://app.<domain>/auth/google)
+    AGENTCOLLAB_DATABASE_URL      PostgreSQL (one schema per workspace), else a SQLite folder
+    AGENTCOLLAB_PLATFORM_PLAN     the plan a new workspace starts on (default: free)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import contextlib
+import hashlib
+import hmac
+import html
+import json
+import os
+import re
+import secrets
+import time
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from fastapi import FastAPI, Form, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+
+from . import db as dbmod
+from .signin import Google, SignInError
+
+# What each plan allows. None: no limit.
+PLANS: dict[str, dict[str, int | None]] = {
+    "free": {"projects": 2, "agents": 6, "people": 3},
+    "pro": {"projects": 20, "agents": 40, "people": 15},
+    "team": {"projects": None, "agents": None, "people": None},
+}
+RESERVED = {"app", "www", "api", "admin", "console", "platform", "mail", "smtp", "status", "docs", "help", "support",
+            "static", "auth", "login", "signup", "billing", "dashboard", "hub", "agentcollab", "blog", "cdn", "ns1",
+            "ns2", "test", "dev", "staging", "gateway", "runner", "runners"}
+SLUG = re.compile(r"^[a-z][a-z0-9-]{1,28}[a-z0-9]$")
+SESSION = "acp_session"       # the platform's own sign-in (on the platform's address only)
+SIGNIN = "acp_signin"         # what a Google sign-in remembers while the browser is away
+HANDOFF_SECONDS = 120
+
+SCHEMA = """
+create table if not exists tenants (
+    slug text primary key,
+    name text not null,
+    owner_email text not null,
+    owner_name text not null,
+    status text not null default 'active',
+    plan text not null default 'free',
+    created_at real not null
+);
+"""
+
+
+def check_slug(slug: str) -> str:
+    slug = (slug or "").strip().lower()
+    if not SLUG.match(slug) or "--" in slug:
+        raise ValueError("an address of 3 to 30 letters, digits and hyphens, starting with a letter")
+    if slug in RESERVED:
+        raise ValueError(f"{slug} is reserved: choose another")
+    return slug
+
+
+def handle_of(email: str) -> str:
+    """A person's name in their workspace, from their address: mahi.b@x.com -> mahi-b."""
+    name = re.sub(r"[^a-z0-9-]+", "-", email.split("@")[0].lower()).strip("-")[:30] or "owner"
+    return name if name[0].isalpha() else "u-" + name
+
+
+class Platform:
+    """The platform: its own pages, and a hub per workspace, started when first asked for."""
+
+    def __init__(self, domain: str, database: str, key: str, owners: list[str] | None = None,
+                 google: Google | None = None, files_root: str | Path = "agentcollab-files",
+                 plan: str = "free", make_hub=None, hub_options: dict | None = None):
+        if len(key or "") < 32:
+            raise RuntimeError("AGENTCOLLAB_PLATFORM_KEY must be a random secret of at least 32 characters")
+        self.domain = domain.lower().strip(".")
+        self.key = key.encode()
+        self.owners = {o.strip().lower() for o in owners or [] if o.strip()}
+        self.google = google or Google()
+        self.files_root = Path(files_root)
+        self.plan = plan if plan in PLANS else "free"
+        self.database = database
+        self.pg = dbmod.is_postgres(database)
+        if self.pg:
+            self._schema("platform")
+            self.db = dbmod.connect(self._in_schema("platform"))
+        else:
+            Path(database).mkdir(parents=True, exist_ok=True)
+            self.db = dbmod.connect(str(Path(database) / "platform.db"))
+        self.db.init_schema(SCHEMA)
+        self.hubs: dict[str, tuple[Any, contextlib.AsyncExitStack]] = {}
+        self.locks: dict[str, asyncio.Lock] = {}
+        self.used: dict[str, float] = {}           # hand-off codes already used, until they expire
+        if make_hub is None:
+            from .hub import create_app
+            make_hub = create_app
+        self.make_hub, self.hub_options = make_hub, hub_options or {}
+        self.home = self._home()
+
+    # ---------- where a workspace lives ----------
+    def _in_schema(self, schema: str) -> str:
+        return f"{self.database}{'&' if '?' in self.database else '?'}options=-csearch_path%3D{schema}"
+
+    def _schema(self, schema: str) -> None:
+        c = dbmod.connect(self.database)
+        try:
+            c.execute(f'create schema if not exists "{schema}"')
+        finally:
+            c.close()
+
+    def target(self, slug: str) -> str:
+        """The database of a workspace: its own schema, or its own SQLite file."""
+        if self.pg:
+            schema = "t_" + slug.replace("-", "_")
+            self._schema(schema)
+            return self._in_schema(schema)
+        folder = Path(self.database) / "workspaces"
+        folder.mkdir(parents=True, exist_ok=True)
+        return str(folder / f"{slug}.db")
+
+    def admin_token(self, slug: str) -> str:
+        """A workspace's admin token: derived from the platform's key, so it is kept nowhere."""
+        return "ac_admin_" + hmac.new(self.key, b"admin:" + slug.encode(), hashlib.sha256).hexdigest()[:40]
+
+    # ---------- workspaces ----------
+    def tenant(self, slug: str) -> dict | None:
+        rows = self.db.query("select * from tenants where slug=?", (slug,))
+        return rows[0] if rows else None
+
+    def tenants(self, owner: str | None = None) -> list[dict]:
+        if owner:
+            return self.db.query("select * from tenants where owner_email=? order by created_at", (owner.lower(),))
+        return self.db.query("select * from tenants order by created_at")
+
+    def create(self, slug: str, name: str, owner_email: str) -> dict:
+        slug = check_slug(slug)
+        name = (name or "").strip()[:80] or slug
+        owner_email = owner_email.strip().lower()
+        if self.tenant(slug):
+            raise ValueError(f"{slug}.{self.domain} is taken: choose another")
+        if len(self.tenants(owner_email)) >= 3 and owner_email not in self.owners:
+            raise ValueError("an account may own 3 workspaces")
+        try:
+            self.db.execute("insert into tenants(slug, name, owner_email, owner_name, status, plan, created_at) "
+                            "values(?,?,?,?,?,?,?)",
+                            (slug, name, owner_email, handle_of(owner_email), "active", self.plan, time.time()))
+        except self.db.integrity_error as e:
+            raise ValueError(f"{slug}.{self.domain} is taken: choose another") from e
+        return self.tenant(slug)
+
+    def set_status(self, slug: str, status: str) -> None:
+        if status not in ("active", "suspended"):
+            raise ValueError("status: active or suspended")
+        self.db.execute("update tenants set status=? where slug=?", (status, slug))
+
+    def set_plan(self, slug: str, plan: str) -> None:
+        if plan not in PLANS:
+            raise ValueError(f"plan: {', '.join(PLANS)}")
+        self.db.execute("update tenants set plan=? where slug=?", (plan, slug))
+
+    def settings(self, t: dict) -> dict[str, str]:
+        """All a workspace's hub reads as its settings: its address and the platform's sign-in. Nothing of the
+        server's own environment (its database, its keys) is in it."""
+        return {
+            "AGENTCOLLAB_PUBLIC_URL": f"https://{t['slug']}.{self.domain}",
+            "AGENTCOLLAB_PLATFORM_SIGNIN": f"https://app.{self.domain}/go/{t['slug']}",
+            "AGENTCOLLAB_SWARM_URL": "off",          # no model on the server's own machine for a workspace
+        }
+
+    async def hub(self, slug: str):
+        """The workspace's hub, started on first use and kept running."""
+        if slug in self.hubs:
+            return self.hubs[slug][0]
+        lock = self.locks.setdefault(slug, asyncio.Lock())
+        async with lock:
+            if slug in self.hubs:
+                return self.hubs[slug][0]
+            t = self.tenant(slug)
+            app = await asyncio.to_thread(self._make, t)
+            stack = contextlib.AsyncExitStack()
+            await stack.enter_async_context(app.router.lifespan_context(app))
+            self.hubs[slug] = (app, stack)
+            return app
+
+    def _make(self, t: dict):
+        slug = t["slug"]
+        app = self.make_hub(self.target(slug), self.admin_token(slug), t["owner_name"],
+                            files_dir=str(self.files_root / slug), env=self.settings(t), hosted=True,
+                            limits=PLANS.get(t["plan"], PLANS["free"]),
+                            handoff=lambda code, s=slug: self.check_handoff(code, s), **self.hub_options)
+        store = app.state.store
+        if not store.identity("platform", t["owner_email"]):    # its owner signs in as its admin
+            store.link_identity("platform", t["owner_email"], t["owner_email"], t["owner_name"])
+        return app
+
+    async def stop(self, slug: str) -> None:
+        got = self.hubs.pop(slug, None)
+        if got:
+            app, stack = got
+            await stack.aclose()
+            app.state.store.close()
+
+    async def close(self) -> None:
+        for slug in list(self.hubs):
+            await self.stop(slug)
+        self.db.close()
+
+    # ---------- signing ----------
+    def sign(self, payload: dict) -> str:
+        body = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
+        mac = hmac.new(self.key, body.encode(), hashlib.sha256).hexdigest()
+        return f"{body}.{mac}"
+
+    def _unsign(self, value: str) -> dict | None:
+        body, _, mac = (value or "").rpartition(".")
+        if not body or not hmac.compare_digest(hmac.new(self.key, body.encode(), hashlib.sha256).hexdigest(), mac):
+            return None
+        try:
+            got = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        except ValueError:
+            return None
+        return got if isinstance(got, dict) and got.get("exp", 0) > time.time() else None
+
+    def handoff(self, slug: str, email: str, name: str = "") -> str:
+        return self.sign({"k": "handoff", "t": slug, "e": email, "n": name, "j": secrets.token_urlsafe(9),
+                           "exp": time.time() + HANDOFF_SECONDS})
+
+    def check_handoff(self, code: str, slug: str) -> dict | None:
+        """A hand-off for this workspace, not expired, not used before."""
+        got = self._unsign(code)
+        if not got or got.get("k") != "handoff" or got.get("t") != slug or got.get("j") in self.used:
+            return None
+        now = time.time()
+        self.used = {j: exp for j, exp in self.used.items() if exp > now}
+        self.used[got["j"]] = got["exp"]
+        return {"email": got["e"], "name": got.get("n", "")}
+
+    def who(self, request: Request) -> str | None:
+        got = self._unsign(request.cookies.get(SESSION, ""))
+        return got["e"] if got and got.get("k") == "session" else None
+
+    # ---------- routing ----------
+    def slug_of(self, host: str) -> str | None:
+        """The workspace an address names, or None for the platform's own pages."""
+        host = (host or "").split(":")[0].lower().rstrip(".")
+        if host in (self.domain, f"app.{self.domain}", f"www.{self.domain}") or not host.endswith("." + self.domain):
+            return None
+        return host[: -len(self.domain) - 1]
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "lifespan":
+            while True:
+                msg = await receive()
+                if msg["type"] == "lifespan.startup":
+                    await send({"type": "lifespan.startup.complete"})
+                elif msg["type"] == "lifespan.shutdown":
+                    await self.close()
+                    await send({"type": "lifespan.shutdown.complete"})
+                    return
+        host = dict(scope.get("headers") or []).get(b"host", b"").decode("latin-1")
+        slug = self.slug_of(host)
+        if slug is None:
+            return await self.home(scope, receive, send)
+        t = self.tenant(slug) if "." not in slug else None
+        if not t or t["status"] != "active":
+            if t and slug in self.hubs:
+                await self.stop(slug)
+            why = "This workspace is paused. Its owner can contact support." if t else "No workspace is here."
+            if scope["type"] == "websocket":
+                return await send({"type": "websocket.close", "code": 4404})
+            return await JSONResponse({"detail": why}, status_code=404 if not t else 403)(scope, receive, send)
+        app = await self.hub(slug)
+        return await app(scope, receive, send)
+
+    # ---------- the platform's own pages ----------
+    def _home(self) -> FastAPI:  # noqa: C901  one place for the platform's few pages
+        app = FastAPI(title="AgentCollab platform", docs_url=None, redoc_url=None, openapi_url=None)
+        me = self
+
+        def secure(request: Request) -> bool:
+            return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+
+        def base(request: Request) -> str:
+            return f"{'https' if secure(request) else 'http'}://app.{me.domain}" + (
+                f":{request.url.port}" if request.url.port and request.url.port not in (80, 443) else "")
+
+        def options(current: str) -> str:
+            return "".join(f"<option{' selected' if p == current else ''}>{p}</option>" for p in PLANS)
+
+        def csrf(email: str) -> str:
+            return hmac.new(me.key, b"csrf:" + email.encode(), hashlib.sha256).hexdigest()[:32]
+
+        @app.get("/healthz", include_in_schema=False)
+        async def healthz():
+            return {"ok": True, "platform": me.domain, "workspaces": len(me.tenants()), "running": len(me.hubs)}
+
+        @app.get("/", response_class=HTMLResponse)
+        async def landing(request: Request, error: str = ""):
+            email = me.who(request)
+            if email:
+                return RedirectResponse(base(request) + "/spaces", 303)
+            return page("AgentCollab", f"""
+<h1>A team of AI agents for every client engagement.</h1>
+<p class="lede">Your own workspace: projects, agents on your laptop or ours, and the people you invite.
+Nothing of it is shared with anybody else's.</p>
+{f'<p class="error">{html.escape(error)}</p>' if error else ''}
+<a class="button" href="{base(request)}/auth/start">Continue with Google</a>
+<p class="note">We never see your password. Free to start: {PLANS['free']['projects']} projects,
+{PLANS['free']['agents']} agents, {PLANS['free']['people']} people.</p>""")
+
+        @app.get("/auth/start", include_in_schema=False)
+        async def auth_start(request: Request, then: str = ""):
+            if not me.google.enabled:
+                return page("Sign-in", "<p class='error'>Google sign-in is not set up on this platform yet.</p>", 503)
+            url, kept = me.google.begin(base(request) + "/auth/google")
+            kept["then"] = then if re.fullmatch(r"[a-z0-9-]{0,30}", then) else ""
+            resp = RedirectResponse(url, 303)
+            resp.set_cookie(SIGNIN, base64.urlsafe_b64encode(json.dumps(kept).encode()).decode(), max_age=600,
+                            httponly=True, samesite="lax", secure=secure(request), path="/auth")
+            return resp
+
+        @app.get("/auth/google", include_in_schema=False)
+        async def auth_back(request: Request, code: str = "", state: str = "", error: str = ""):
+            try:
+                kept = json.loads(base64.urlsafe_b64decode(request.cookies.get(SIGNIN, "") or "e30="))
+            except ValueError:
+                kept = {}
+            try:
+                if error or not code:
+                    raise SignInError("Google sign-in did not finish. Start again.")
+                who = await asyncio.to_thread(me.google.finish, code, state, kept, False)
+            except SignInError as e:
+                return RedirectResponse(base(request) + "/?error=" + quote(str(e)), 303)
+            email = who["email"].lower()
+            then = kept.get("then", "")
+            # a page, not a redirect: the next request starts on this site, so its cookie is sent
+            target = base(request) + (f"/go/{then}" if then else "/spaces")
+            resp = HTMLResponse(f'<!doctype html><meta http-equiv="refresh" content="0;url={html.escape(target)}">'
+                                f'<a href="{html.escape(target)}">Continue</a>')
+            resp.set_cookie(SESSION, me.sign({"k": "session", "e": email, "exp": time.time() + 7 * 86400}),
+                            max_age=7 * 86400, httponly=True, samesite="lax", secure=secure(request))
+            resp.delete_cookie(SIGNIN, path="/auth")
+            return resp
+
+        @app.post("/auth/out", include_in_schema=False)
+        async def auth_out(request: Request):
+            resp = RedirectResponse(base(request) + "/", 303)
+            resp.delete_cookie(SESSION)
+            return resp
+
+        @app.get("/spaces", response_class=HTMLResponse)
+        async def spaces(request: Request, error: str = ""):
+            email = me.who(request)
+            if not email:
+                return RedirectResponse(base(request) + "/", 303)
+            mine = me.tenants(email)
+            rows = "".join(
+                f"<li><a href='{base(request)}/go/{t['slug']}'><b>{html.escape(t['name'])}</b>"
+                f"<span>{t['slug']}.{me.domain}</span></a>"
+                f"{' <em>paused</em>' if t['status'] != 'active' else ''}</li>" for t in mine)
+            console = f"<p><a href='{base(request)}/console'>Owner console</a></p>" if email in me.owners else ""
+            return page("Your workspaces", f"""
+<h1>Your workspaces</h1>
+<p class="lede">Signed in as {html.escape(email)}.</p>
+{f'<ul class="spaces">{rows}</ul>' if rows else '<p>You have no workspace yet. Make one: it takes a second.</p>'}
+{f'<p class="error">{html.escape(error)}</p>' if error else ''}
+<form method="post" action="{base(request)}/spaces">
+  <input type="hidden" name="csrf" value="{csrf(email)}">
+  <label>Name <input name="name" placeholder="Acme advisory" maxlength="80" required></label>
+  <label>Address <span class="addr"><input name="slug" placeholder="acme" pattern="[a-z][a-z0-9-]{{1,28}}[a-z0-9]"
+    required>.{me.domain}</span></label>
+  <button>Make a workspace</button>
+</form>
+<p class="note">People you invite into a workspace sign in here too, with the Google address you invited.</p>
+{console}
+<form method="post" action="{base(request)}/auth/out"><button class="link">Sign out</button></form>""")
+
+        @app.post("/spaces")
+        async def make_space(request: Request, name: str = Form(""), slug: str = Form(""), token: str = Form("",
+                             alias="csrf")):
+            email = me.who(request)
+            if not email or not hmac.compare_digest(token, csrf(email)):
+                return RedirectResponse(base(request) + "/", 303)
+            try:
+                t = me.create(slug, name, email)
+                await me.hub(t["slug"])                  # made now, so the first visit is quick
+            except ValueError as e:
+                return RedirectResponse(base(request) + "/spaces?error=" + quote(str(e)), 303)
+            return RedirectResponse(base(request) + f"/go/{t['slug']}", 303)
+
+        @app.get("/go/{slug}", include_in_schema=False)
+        async def go(request: Request, slug: str):
+            """Into a workspace, signed in: a one-time code its hub checks. Whether this person may come in is
+            for the workspace to say (its owner, or somebody its admin invited)."""
+            email = me.who(request)
+            if not email:
+                return RedirectResponse(base(request) + f"/auth/start?then={quote(slug)}", 303)
+            t = me.tenant(slug)
+            if not t:
+                return RedirectResponse(base(request) + "/spaces?error=" + quote("No workspace is there."), 303)
+            scheme = "https" if secure(request) else "http"
+            port = f":{request.url.port}" if request.url.port and request.url.port not in (80, 443) else ""
+            return RedirectResponse(f"{scheme}://{slug}.{me.domain}{port}/auth/platform?code="
+                                    f"{quote(me.handoff(slug, email))}", 303)
+
+        @app.get("/console", response_class=HTMLResponse)
+        async def console(request: Request):
+            email = me.who(request)
+            if email not in me.owners:
+                return RedirectResponse(base(request) + "/", 303)
+            rows = "".join(
+                f"<tr><td><b>{t['slug']}</b><br>{html.escape(t['name'])}</td><td>{html.escape(t['owner_email'])}</td>"
+                f"<td>{t['plan']}</td><td>{t['status']}{' · running' if t['slug'] in me.hubs else ''}</td>"
+                f"<td>{time.strftime('%Y-%m-%d', time.gmtime(t['created_at']))}</td><td>"
+                f"<form method='post' action='{base(request)}/console/{t['slug']}'>"
+                f"<input type='hidden' name='csrf' value='{csrf(email)}'>"
+                f"<select name='plan'>{options(t['plan'])}</select>"
+                f"<button name='status' value='{'suspended' if t['status'] == 'active' else 'active'}'>"
+                f"{'Pause' if t['status'] == 'active' else 'Resume'}</button>"
+                f"<button name='status' value='{t['status']}'>Save plan</button></form></td></tr>"
+                for t in me.tenants())
+            return page("Owner console", f"""
+<h1>Workspaces</h1>
+<p class="lede">{len(me.tenants())} workspaces, {len(me.hubs)} running.</p>
+<table><tr><th>Workspace</th><th>Owner</th><th>Plan</th><th>Status</th><th>Since</th><th></th></tr>{rows}</table>
+<p><a href="{base(request)}/spaces">Back</a></p>""")
+
+        @app.post("/console/{slug}")
+        async def console_set(request: Request, slug: str, status: str = Form(""), plan: str = Form(""),
+                              token: str = Form("", alias="csrf")):
+            email = me.who(request)
+            if email not in me.owners or not hmac.compare_digest(token, csrf(email)) or not me.tenant(slug):
+                return RedirectResponse(base(request) + "/", 303)
+            if plan and plan != me.tenant(slug)["plan"]:
+                me.set_plan(slug, plan)
+                await me.stop(slug)              # started again with the new plan's limits
+            if status:
+                me.set_status(slug, status)
+                if status != "active":
+                    await me.stop(slug)
+            return RedirectResponse(base(request) + "/console", 303)
+
+        return app
+
+
+def page(title: str, body: str, status: int = 200) -> HTMLResponse:
+    return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)}</title>
+<style>
+:root{{--ink:#1d2433;--soft:#5b6478;--line:#d9dde6;--bg:#f6f7f9;--accent:#2f5bd3}}
+*{{box-sizing:border-box}}body{{margin:0;font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);
+background:var(--bg)}}main{{max-width:44rem;margin:0 auto;padding:4rem 1.25rem}}
+h1{{font-size:2rem;line-height:1.2;margin:0 0 .75rem}}.lede{{color:var(--soft);font-size:1.1rem;margin:0 0 2rem}}
+a{{color:var(--accent)}}.button,button{{display:inline-block;background:var(--accent);color:#fff;border:0;
+border-radius:6px;padding:.7rem 1.2rem;font:inherit;text-decoration:none;cursor:pointer}}
+button.link{{background:none;color:var(--soft);padding:0;text-decoration:underline}}
+.note{{color:var(--soft);font-size:.9rem}}.error{{color:#b42318}}
+form{{display:grid;gap:.9rem;margin:2rem 0}}label{{display:grid;gap:.3rem;font-weight:600}}
+input,select{{font:inherit;padding:.55rem .7rem;border:1px solid var(--line);border-radius:6px;background:#fff}}
+.addr{{display:flex;align-items:center;gap:.3rem;font-weight:400}}.addr input{{flex:1}}
+ul.spaces{{list-style:none;padding:0;display:grid;gap:.6rem}}ul.spaces a{{display:flex;justify-content:space-between;
+padding:.9rem 1rem;background:#fff;border:1px solid var(--line);border-radius:8px;text-decoration:none;color:inherit}}
+ul.spaces span{{color:var(--soft)}}table{{border-collapse:collapse;width:100%;background:#fff}}
+td,th{{border-bottom:1px solid var(--line);padding:.5rem;text-align:left;vertical-align:top;font-size:.9rem}}
+td form{{margin:0;display:flex;gap:.4rem;flex-wrap:wrap}}td button{{padding:.35rem .7rem}}
+:focus-visible{{outline:3px solid var(--accent);outline-offset:2px}}
+</style></head><body><main>{body}</main></body></html>""", status_code=status)
+
+
+def from_env() -> Platform:
+    """The platform as the server's environment sets it up."""
+    env = os.environ
+    database = env.get("AGENTCOLLAB_DATABASE_URL") or env.get("AGENTCOLLAB_DB") or "agentcollab-platform"
+    if database.endswith(".db"):
+        database = str(Path(database).with_suffix(""))      # a folder: platform.db and a file per workspace
+    return Platform(env["AGENTCOLLAB_PLATFORM_DOMAIN"], database, env.get("AGENTCOLLAB_PLATFORM_KEY", ""),
+                    owners=env.get("AGENTCOLLAB_PLATFORM_OWNERS", "").lower().split(","),
+                    files_root=env.get("AGENTCOLLAB_FILES") or "agentcollab-files",
+                    plan=env.get("AGENTCOLLAB_PLATFORM_PLAN", "free"))

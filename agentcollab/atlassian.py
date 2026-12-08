@@ -27,8 +27,9 @@ class AtlassianError(Exception):
     pass
 
 
-def _env(*names: str) -> str:
-    return next((os.environ[n] for n in names if os.environ.get(n)), "")
+def _env(*names: str, env=None) -> str:
+    env = os.environ if env is None else env
+    return next((env[n] for n in names if env.get(n)), "")
 
 
 class _Client:
@@ -81,10 +82,11 @@ class Jira(_Client):
     FIELDS = "summary,description,status,issuetype,labels,updated"
 
     def __init__(self, url: str | None = None, email: str | None = None, token: str | None = None,
-                 transport: httpx.BaseTransport | None = None):
-        url = re.sub(r"/rest/api/(2|3|latest)/?$", "", (url if url is not None else _env("JIRA_URL")).rstrip("/"))
-        super().__init__(url, email if email is not None else _env("JIRA_EMAIL"),
-                         token if token is not None else _env("JIRA_TOKEN", "JIRA_API_TOKEN"), transport)
+                 transport: httpx.BaseTransport | None = None, env=None):
+        url = re.sub(r"/rest/api/(2|3|latest)/?$", "",
+                     (url if url is not None else _env("JIRA_URL", env=env)).rstrip("/"))
+        super().__init__(url, email if email is not None else _env("JIRA_EMAIL", env=env),
+                         token if token is not None else _env("JIRA_TOKEN", "JIRA_API_TOKEN", env=env), transport)
 
     def browse_url(self, key: str) -> str:
         return f"{self.url}/browse/{key}"
@@ -153,18 +155,18 @@ class Confluence(_Client):
     system = "Confluence"
 
     def __init__(self, url: str | None = None, email: str | None = None, token: str | None = None,
-                 transport: httpx.BaseTransport | None = None):
+                 transport: httpx.BaseTransport | None = None, env=None):
         if url is None:
-            url = _env("CONFLUENCE_URL")
-            jira = re.sub(r"/rest/api/(2|3|latest)/?$", "", _env("JIRA_URL").rstrip("/"))
+            url = _env("CONFLUENCE_URL", env=env)
+            jira = re.sub(r"/rest/api/(2|3|latest)/?$", "", _env("JIRA_URL", env=env).rstrip("/"))
             if not url and (urlparse(jira).hostname or "").endswith(".atlassian.net"):
                 url = jira + "/wiki"          # one Cloud site serves both
         parsed = urlparse(url)
         if (parsed.hostname or "").endswith(".atlassian.net") and not parsed.path.rstrip("/").endswith("/wiki"):
             url = url.rstrip("/") + "/wiki"
-        super().__init__(url, email if email is not None else _env("CONFLUENCE_EMAIL", "JIRA_EMAIL"),
-                         token if token is not None else _env("CONFLUENCE_TOKEN", "JIRA_TOKEN", "JIRA_API_TOKEN"),
-                         transport)
+        super().__init__(url, email if email is not None else _env("CONFLUENCE_EMAIL", "JIRA_EMAIL", env=env),
+                         token if token is not None else _env("CONFLUENCE_TOKEN", "JIRA_TOKEN", "JIRA_API_TOKEN",
+                                                              env=env), transport)
         self._spaces: dict[str, str] = {}
         self._people: dict[str, str] = {}
 

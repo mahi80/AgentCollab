@@ -263,14 +263,16 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
 
     def public_url(request: Request) -> str:
         """The address people reach this hub at: set by the operator (or by Render), else as this request came."""
-        fixed = os.environ.get("AGENTCOLLAB_PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL")
+        base = getattr(request.app.state, "public_base", None)
+        fixed = base() if base else ""
         if fixed:
             return fixed.rstrip("/")
         return f"{'https' if secure(request) else 'http'}://{request.headers.get('host') or request.url.netloc}"
 
     def login_page(request: Request, error: str | None = None, status: int = 200, waiting: str = "") -> HTMLResponse:
         google, sso = request.app.state.google, request.app.state.sso
-        return HTMLResponse(render("login.html", error=error, google=google.enabled, waiting=waiting,
+        on_platform = bool(getattr(request.app.state, "platform_signin", ""))
+        return HTMLResponse(render("login.html", error=error, google=google.enabled or on_platform, waiting=waiting,
                                    sso=sso.label if sso.enabled else "",
                                    open=bool(google.enabled and google.open)), status_code=status)
 
@@ -419,7 +421,39 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
 
     @app.get("/ui/login/google", include_in_schema=False)
     async def google_start(request: Request):
+        if getattr(request.app.state, "platform_signin", ""):       # a hosted hub: the platform signs people in
+            return RedirectResponse(request.app.state.platform_signin, 303)
         return signin_start(request, request.app.state.google, CALLBACK)
+
+    @app.get("/auth/platform", include_in_schema=False)
+    async def platform_back(request: Request, code: str = ""):
+        """The platform signed somebody in with Google and hands them over. The space's owner comes in as its
+        admin; anybody else only when an admin of this hub invited their address."""
+        check = getattr(request.app.state, "handoff", None)
+        who = check(code) if check and code else None
+        if not who:
+            return login_page(request, "That sign-in link is used up or expired. Sign in again.", 403)
+        known = store.identity("platform", who["email"])
+        person = store.get_agent(known["agent"]) if known else None
+        invite = None
+        if not person or person["kind"] != "human":
+            invite = store.invite_for(who["email"], who["email"].rpartition("@")[2])
+            if not invite:
+                store.audit("hub", "signin.refused", who["email"], {"via": "platform"})
+                return login_page(request, f"{who['email']} is not a member of this workspace. Its admin can "
+                                           "invite you (People → Invite).", 403)
+            person = store.person_for(invite["name"] if invite["name"] and not invite["email"].startswith("@")
+                                      else None, who["email"], access=invite["access"])
+        if person["disabled"]:
+            return login_page(request, f"{who['email']} was removed from this workspace.", 403)
+        if invite:
+            store.accept_invite(invite["id"], person["name"])
+        store.link_identity("platform", who["email"], who["email"], person["name"])
+        token = store.start_login(person["name"], "platform", who["email"])
+        store.audit(person["name"], "signin", who["email"], {"via": "platform"})
+        resp = HTMLResponse(render("signed_in.html", person=person["name"]))
+        resp.set_cookie(COOKIE, token, httponly=True, samesite="strict", secure=secure(request), max_age=7 * 86400)
+        return resp
 
     @app.get("/ui/login/sso", include_in_schema=False)
     async def sso_start(request: Request):

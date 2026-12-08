@@ -62,7 +62,11 @@ def cmd_serve(args) -> None:
     from .hub import create_app
 
     try:
-        app = create_app(args.db, args.admin_token, args.human)
+        if os.environ.get("AGENTCOLLAB_PLATFORM_DOMAIN"):    # the hosted service: a hub per workspace
+            from .platform import from_env
+            app = from_env()
+        else:
+            app = create_app(args.db, args.admin_token, args.human)
     except RuntimeError as e:  # database unreachable, wrong encoding, PostgreSQL driver not installed
         sys.exit(f"error: {e}")
     # behind Caddy/nginx: trust X-Forwarded-* only from the proxy (default: localhost)
