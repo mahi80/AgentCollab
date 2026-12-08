@@ -18,7 +18,7 @@ url = "https://acme.agentcollab.example.com"
 machine_token_file = "/etc/agentcollab/acme.token"     # or machine_token = "ac_mch_..."
 accept = 4                       # how many agents this workspace's hub may start here by itself
 accept_in = ["shop"]             # ... only in these projects (leave out: every project)
-# clone = "https://github.com/{repo}.git"
+# clone = "https://github.com/{repo}.git"   # the default; "{url}/git/{repo}.git" would clone through the hub
 
 [[workspace]]
 url = "https://globex.agentcollab.example.com"

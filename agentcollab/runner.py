@@ -75,7 +75,7 @@ class Workspace:
     machine_token: str = field(repr=False)
     accept: int = 0
     accept_in: tuple = ()
-    clone: str = "https://github.com/{repo}.git"     # {repo}: the project's OWNER/REPO, as the hub names it
+    clone: str = "https://github.com/{repo}.git"     # {repo}: the project's OWNER/REPO; {url}: the hub's address
     name: str = ""                  # the slug: the host's first label unless said
 
     def __post_init__(self) -> None:
@@ -84,6 +84,10 @@ class Workspace:
         if parts.scheme not in ("https", "http") or not parts.hostname:
             raise RunnerError(f"workspace url {self.url!r}: expected https://<slug>.<domain>")
         self.name = self.name or parts.hostname.split(".")[0]
+        try:                        # a mistyped placeholder shows now, not when the first worker starts
+            self.clone.format(repo="o/r", url=self.url)
+        except (KeyError, IndexError, ValueError) as e:
+            raise RunnerError(f"workspace {self.url}: clone {self.clone!r} takes {{repo}} and {{url}} only") from e
 
 
 @dataclass
@@ -253,7 +257,7 @@ class HostedDaemon(Daemon):
             out += ["--network", lim.network]
         for k in sorted(env):       # by name only: the values reach docker's environment, never its command line
             out += ["-e", k]
-        clone = self.workspace.clone.format(repo=self.clones[r.workspace])
+        clone = self.workspace.clone.format(repo=self.clones[r.workspace], url=self.workspace.url)
         return [*out, self.image, clone, self.repos[r.workspace], *argv]
 
     def client_env(self, extra: dict | None = None) -> dict[str, str]:

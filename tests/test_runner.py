@@ -83,8 +83,8 @@ def host_secrets(monkeypatch):
         monkeypatch.setenv(k, v)
 
 
-def hosted(client: Client, url: str, tmp_path, name: str = "acme", **kw) -> HostedDaemon:
-    ws = Workspace(url=url, machine_token=client.token, name=name)
+def hosted(client: Client, url: str, tmp_path, name: str = "acme", clone: str = Workspace.clone, **kw) -> HostedDaemon:
+    ws = Workspace(url=url, machine_token=client.token, name=name, clone=clone)
     return HostedDaemon(client, {}, name="hosted-test", log_dir=tmp_path / "logs" / name, log=lambda *_: None,
                         image="agentcollab-runner:test", limits=Limits(**kw), workspace=ws)
 
@@ -146,6 +146,8 @@ clone = "https://globex.agentcollab.example.com/git/{repo}.git"
     ('image = "i"\n[[workspace]]\nurl = "https://a.example.com"\nmachine_token = "t"\n'
      '[[workspace]]\nurl = "https://a.example.com/"\nmachine_token = "u"\n', "listed twice"),
     ('image = "i"\n[[workspace]\n', "runner.toml"),
+    ('image = "i"\n[[workspace]]\nurl = "https://a.example.com"\nmachine_token = "t"\nclone = "{host}/{repo}"\n',
+     "takes {repo} and {url} only"),
 ])
 def test_a_config_that_cannot_work_says_why(tmp_path, text, says):
     with pytest.raises(RunnerError, match=re.escape(says)):
@@ -234,7 +236,7 @@ def test_a_worker_runs_in_a_hardened_container_with_only_its_own_environment(doc
 @docker_only
 def test_limits_and_the_egress_network_come_from_the_config(docker, laptop, admin, hub, tmp_path):
     d = hosted(laptop, hub, tmp_path, memory="1g", cpus="0.5", pids=64, tmp="64m", work="1g", user="2000:3000",
-               network="agentcollab-runners", proxy="http://egress:3128")
+               network="agentcollab-runners", proxy="http://egress:3128", clone="{url}/git/{repo}.git")
     d.refresh(force=True)
     d.step()
     admin.start_agent("coder", "hosted-test", "codex", parallel=2)
@@ -248,6 +250,7 @@ def test_limits_and_the_egress_network_come_from_the_config(docker, laptop, admi
     assert "/work:rw,nosuid,nodev,exec,size=1g,uid=2000,gid=3000" in run
     assert "/tmp:rw,nosuid,nodev,noexec,size=64m" in run      # noqa: S108  a tmpfs inside the container
     assert run[-4:] == ["--workspace", "shop", "--parallel", "2"]
+    assert f"{hub}/git/mahi80/shop.git" in run          # a clone through the hub, which holds the repo's access
     assert box["env"]["HTTPS_PROXY"] == "http://egress:3128"
     d.shutdown()
 
