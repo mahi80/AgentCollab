@@ -1,0 +1,27 @@
+# Hosted runner: systemd unit (deploy/runner/README.md). The runner talks to Docker on this server; the
+# containers it starts get nothing of this server: no socket, no mounts, no variables of this unit.
+#   sudo cp agentcollab-runner.service /etc/systemd/system/ && sudo systemctl enable --now agentcollab-runner
+[Unit]
+Description=AgentCollab hosted runner
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+User=agentcollab-runner
+Group=agentcollab-runner
+SupplementaryGroups=docker
+WorkingDirectory=/var/lib/agentcollab-runner
+ExecStart=/opt/agentcollab-runner/bin/agentcollab runner --config /etc/agentcollab/runner.toml
+# SIGTERM: every container is stopped and removed before the runner ends
+KillMode=mixed
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/agentcollab-runner
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
