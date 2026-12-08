@@ -675,3 +675,22 @@ body:has(.home) { background-image: radial-gradient(rgba(19, 32, 28, .09) 1.2px,
 .post-edit { display: grid; gap: 8px; margin-top: 8px; }
 .post-edit label { display: grid; gap: 4px; font-size: 13px; }
 .posts .count { font-size: 14px; color: #a15c00; font-weight: 600; }
+
+/* the coach: a person to talk to */
+.talk.coach header { display: flex; align-items: center; gap: 8px; }
+.talk.coach header .who { display: flex; align-items: center; gap: 10px; margin-right: auto; }
+.talk.coach header .who .face { width: 48px; height: 48px; }
+.talk.coach header .who b { display: block; font-size: 16px; } .talk.coach header .who small { color: var(--muted, #667); }
+.talk.coach .qa > li.from-me { display: flex; justify-content: flex-end; }
+.talk.coach .qa > li.from-me .q { background: #6b5cff; color: #fff; border-radius: 16px 16px 4px 16px; padding: 8px 12px; max-width: 85%; margin: 0; }
+.talk.coach .qa > li.from-coach .a { background: #f4f2ff; border-radius: 16px 16px 16px 4px; padding: 8px 12px; max-width: 92%; margin: 0; white-space: pre-line; }
+.talk.coach .qa > li { margin: 6px 0; }
+.talk.coach .typing { letter-spacing: 3px; }
+.talk.coach .steps { display: grid; gap: 6px; }
+.talk.coach .step { display: grid; gap: 4px; text-align: left; border: 1px solid #e4e0ff; background: #fff; border-radius: 12px; padding: 10px 12px; cursor: pointer; }
+.talk.coach .step:hover, .talk.coach .step:focus-visible { border-color: #6b5cff; }
+.talk.coach .step b { color: #4b3bdb; font-size: 13px; }
+@media (prefers-reduced-motion: no-preference) {
+  .face .eye { animation: blink 5s infinite; transform-box: fill-box; transform-origin: center; }
+  @keyframes blink { 0%, 95%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.1); } }
+}

@@ -108,6 +108,13 @@ create table if not exists posts (
 );
 create index if not exists posts_due on posts(status, at);
 
+create table if not exists coach (
+    person text primary key,
+    profile text not null default '{}',
+    flow text not null default '{}',
+    updated_at real not null
+);
+
 create table if not exists connections (
     kind text primary key,
     data text not null,
@@ -618,6 +625,23 @@ class Store:
 
     def remove_connection(self, kind: str) -> int:
         return self._x("delete from connections where kind=?", (kind,))
+
+    # ---------- the coach: what each person told it, and where a conversation stands (coach.py) ----------
+    def coach_of(self, person: str) -> dict:
+        rows = self._q("select * from coach where person=?", (person,))
+        if not rows:
+            return {"person": person, "profile": {}, "flow": {}}
+        r = rows[0]
+        return {"person": person, "profile": json.loads(r["profile"] or "{}"), "flow": json.loads(r["flow"] or "{}")}
+
+    def save_coach(self, person: str, profile: dict | None = None, flow: dict | None = None) -> dict:
+        was = self.coach_of(person)
+        profile = was["profile"] if profile is None else profile
+        flow = was["flow"] if flow is None else flow
+        self._x("insert into coach(person, profile, flow, updated_at) values(?,?,?,?) on conflict(person) do update "
+                "set profile=excluded.profile, flow=excluded.flow, updated_at=excluded.updated_at",
+                (person, json.dumps(profile), json.dumps(flow), _now()))
+        return {"person": person, "profile": profile, "flow": flow}
 
     # ---------- social posts: drafted by agents, approved by a person, posted by the hub (social.py) ----------
     POST_FIELDS = ("network", "text", "image_url", "link", "at", "status", "approved_by", "approved_at",

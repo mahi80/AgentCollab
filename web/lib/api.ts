@@ -270,6 +270,11 @@ export const signOut = () => change("/app/data/signout", {}) as Promise<{ ok: bo
 export type Phase = { key: string; word: string; state: "done" | "now" | "waits" | "stuck" | "later"; says: string;
   tasks: { id: number; title: string; who: string; status: string }[] };
 export type Watch = { mood: string; line: string; items: { id: string; level: "red" | "amber"; room: string; text: string; task?: number | null; ask?: number }[] };
+export type CoachStep = { say: string; do: string; label: string };
+export type CoachSays = { say: string; chips: string[]; secret: boolean; field: string; action: string; coach: string;
+  profile: Record<string, string>; steps: CoachStep[] };
+export const coachHello = () => ask<CoachSays>("/app/data/coach");
+export const coachSay = (text: string, room: string) => change("/app/data/coach", { text, room }) as Promise<CoachSays>;
 export const watch = (room: string) => ask<Watch>(`/app/data/watch?room=${encodeURIComponent(room)}`);
 
 /* ---- consulting: a question worked out before or beside the building ---- */

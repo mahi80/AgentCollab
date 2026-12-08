@@ -331,6 +331,20 @@ Connect the networks under Account → Connections:
 While a Meta app is in development mode it can post to the pages of people who have a role on the app, which is
 enough for your own pages; posting for other businesses needs Meta's App Review.
 
+### Your coach
+
+The face in the corner is your coach, Maya or Arjun (**Switch** in its header). It knows you from what you tell it
+(asked once, a question at a time: your role, industries, what you deliver, your goal; *about me* goes through it
+again) and from what you did here: your projects, what you asked Consult, the decks and campaigns that came of it,
+what is connected. It greets you with your next steps and does what it can by talking:
+
+- *connect Jira* (or GitHub, Slack, Teams, email, HubSpot, LinkedIn, Facebook, Instagram): it asks for each detail,
+  says where to find it, takes secrets in a password field (kept encrypted, never shown again), tries the
+  connection and tells you what came back. *cancel* stops; *skip* leaves a field for later. Admins only.
+- *what should I do next?*: the steps that matter most for you now.
+- Other questions: with a model on the hub (the platform's gateway), answered with your profile and history as
+  context; without one, from the board (what is stuck, what waits for you, who is working).
+
 ### Connections: GitHub, Jira and the rest, set in the app
 
 An admin opens their account (top right) → **Connections** and fills in what the hub's projects may reach:

@@ -380,6 +380,11 @@ class PostEdit(In):
     link: str | None = Field(None, max_length=2000)
 
 
+class CoachIn(In):
+    text: str = Field("", max_length=8000)
+    room: str = Field("", max_length=200)
+
+
 class IntakeIn(In):
     question: str = Field(max_length=8000)
 
@@ -708,8 +713,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     `secret_key`: what the connections its admin enters are encrypted with (connections.py)."""
     from collections import ChainMap
 
+    from . import coach, intake, social
     from . import connections as conns
-    from . import intake, social
     base_env = os.environ if env is None else env
     conn_settings: dict[str, str] = {}             # what the hub's admin connected in the app, over base_env
     env = ChainMap(conn_settings, base_env)
@@ -4800,6 +4805,189 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 await log(HUB, "post.failed", f"post:{p['id']}", {"network": p["network"], "why": p["error"]})
             await events.emit("post", post_view(p))
     app.state.post_due = post_due               # the recovery loop runs it; tests run it once
+
+    # ---------- the coach: a personal assistant that knows the person and does what it can by talking ----------
+    def coach_facts(me: dict) -> dict:
+        """What the coach knows of a person from the hub: their projects, history, connections, what waits."""
+        from . import consult
+        mine = bounded(me)
+        projects = [w["name"] for w in store.list_workspaces() if not mine or w["name"] in mine]
+        seen = set(projects)
+        tasks = [t for t in store.list_tasks() if t["kind"] == consult.KIND and t.get("workspace") in seen]
+        own = [t for t in tasks if t["created_by"] == me["name"]] or tasks
+        recent = [{"title": t["title"].split(": ", 1)[-1][:90], "done": t["status"] == "done", "id": t["id"]}
+                  for t in sorted(own, key=lambda t: -(t.get("updated_at") or 0))[:5]]
+        view = {k["kind"]: k for k in connections_view()["kinds"]}
+        connected = {k for k, v in view.items() if v["connected"]} | ({"github"} if gh.target.enabled else set())
+        needs: dict[str, str] = {}
+        if any(w.get("repo") for w in store.list_workspaces() if w["name"] in seen):
+            needs["github"] = "your projects' code lives on GitHub"
+        for t in tasks:
+            if "Track the work in Jira? Yes" in (t.get("detail") or ""):
+                needs["jira"] = "you chose to track work in Jira"
+            if social.wanted(t.get("detail") or ""):
+                for n in social.scope_of(t["detail"])["networks"]:
+                    needs[n] = f"your campaign posts on {social.NETWORKS[n]}"
+        posts = [x for w in projects for x in store.list_posts(workspace=w)]
+        decks = []
+        for t in tasks:
+            doc = (t.get("plan") or {}).get("doc") or {}
+            if doc.get("deck") and not any(x["task_id"] and x["workspace"] == t["workspace"] for x in posts):
+                decks.append({"name": t["title"].split(": ", 1)[-1][:80], "workspace": t["workspace"]})
+        stale = [k for k in ("linkedin",) if k in connected and view[k].get("updated_at")
+                 and time.time() - view[k]["updated_at"] > 50 * 86400]
+        waiting_ = [a for a in store.list_approvals("pending") if not a.get("workspace") or a["workspace"] in seen]
+        return {"projects": projects, "connected": connected, "needs": needs, "recent": recent, "decks": decks,
+                "drafts": sum(1 for x in posts if x["status"] == "draft"), "waiting": len(waiting_),
+                "stale": stale, "profile": store.coach_of(me["name"])["profile"], "admin": is_admin(me)}
+
+    def coach_view(me: dict, say: str = "", **more) -> dict:
+        facts = coach_facts(me)
+        c = store.coach_of(me["name"])
+        return {"say": say, "chips": [], "secret": False, "field": "", "action": "",
+                "coach": c["profile"].get("coach", "maya"), "profile": c["profile"],
+                "steps": coach.next_steps(facts), **more}
+
+    def coach_ask_profile(me: dict, step: int) -> dict:
+        key, ask, chips = coach.PROFILE[step]
+        store.save_coach(me["name"], flow={"flow": "profile", "step": step})
+        return coach_view(me, ask, chips=chips + ["Skip"])
+
+    async def coach_connect(me: dict, kind: str, answer: str | None) -> dict:
+        """One turn of connecting a tool: take the answer to the field asked, save it at once, ask the next."""
+        label = conns.KINDS[kind]["label"]
+        if not is_admin(me):
+            store.save_coach(me["name"], flow={})
+            return coach_view(me, f"Connecting {label} is for an admin of this workspace. Ask one of them, or I can "
+                                  "tell you what they will need.", chips=[f"What does {label} need?"])
+        if not sealed:
+            store.save_coach(me["name"], flow={})
+            return coach_view(me, connections_view()["why"])
+        flow = store.coach_of(me["name"])["flow"]
+        saved, _ = connections_saved()
+        if answer is not None and flow.get("field"):
+            if not coach.SKIP.match(answer):
+                try:
+                    values = conns.merged(saved.get(kind, {}), {flow["field"]: answer.strip()}, kind)
+                except ValueError as e:
+                    return coach_view(me, f"That did not fit: {e}. Try again, or say cancel.",
+                                      **coach.question(kind, next(f for f in conns.KINDS[kind]["fields"]
+                                                                  if f[0] == flow["field"])))
+                store.save_connection(kind, sealed.seal(values), me["name"])
+                connections_apply()
+                await log(me["name"], "connection.save", kind, {"fields": [flow["field"]], "by": "coach"})
+                saved[kind] = values
+        skipped = set(flow.get("skipped") or []) | ({flow["field"]} if answer is not None and flow.get("field")
+                                                    and coach.SKIP.match(answer) else set())
+        left = [f for f in coach.fields_to_ask(kind, saved.get(kind, {})) if f[0] not in skipped]
+        if left:
+            store.save_coach(me["name"], flow={"flow": "connect", "kind": kind, "field": left[0][0],
+                                               "skipped": sorted(skipped)})
+            intro = "" if flow.get("kind") == kind else f"Let's connect {label}. I'll ask for each thing in turn. "
+            q = coach.question(kind, left[0])
+            return coach_view(me, intro + q.pop("say"), **q)
+        store.save_coach(me["name"], flow={})
+        if not saved.get(kind):
+            return coach_view(me, f"Nothing was saved for {label}. Say 'connect {kind}' when you have the details.")
+        tried = await connection_test(kind, me)
+        if tried["ok"]:
+            return coach_view(me, f"{label} is connected and works: {tried['said']}. ✓", chips=["What next?"])
+        return coach_view(me, f"I saved it, but trying {label} said: {tried['said']}. Want to enter it again?",
+                          chips=[f"Connect {kind}", "Later"])
+
+    def coach_model_answer(me: dict, text: str) -> str:
+        """A free question, answered by the hub's model with the person's profile and history; '' without one."""
+        cfg = hub_swarm()
+        if not cfg:
+            return ""
+        headers = {"Authorization": f"Bearer {cfg['key']}"} if cfg.get("key") else {}
+        try:
+            with httpx.Client(timeout=60, headers=headers, transport=app.state.http_transport) as c:
+                r = c.post(cfg["url"] + "/chat/completions", json={
+                    "model": research_here()["model"] if research_here() else cfg["model"], "max_tokens": 600,
+                    "temperature": 0.5, "messages": [
+                        {"role": "system", "content": coach.context(me["name"], coach_facts(me))},
+                        {"role": "user", "content": text[:4000]}]})
+                r.raise_for_status()
+                return (r.json()["choices"][0]["message"]["content"] or "").strip()[:4000]
+        except (httpx.HTTPError, KeyError, IndexError, ValueError):
+            return ""
+
+    @app.get("/api/coach")
+    async def coach_hello(me: dict = Depends(human)):
+        """The coach's opening: a greeting from what the person did last, and their next steps."""
+        c = store.coach_of(me["name"])
+        facts = coach_facts(me)
+        if c["flow"].get("flow") == "connect":            # a conversation left half way: pick it up
+            kind = c["flow"]["kind"]
+            q = coach.question(kind, next(f for f in conns.KINDS[kind]["fields"] if f[0] == c["flow"]["field"]))
+            return coach_view(me, f"We were connecting {conns.KINDS[kind]['label']}. " + q.pop("say"), **q)
+        if not c["profile"]:
+            return {**coach_ask_profile(me, 0), "say": coach.greeting(me["name"], facts, coach.now_hour())
+                    + " I'm your coach. " + coach.PROFILE[0][1]}
+        return coach_view(me, coach.greeting(me["name"], facts, coach.now_hour()))
+
+    @app.post("/api/coach")
+    async def coach_talk(body: CoachIn, me: dict = Depends(human)):
+        """One thing the person said to the coach, and what it says and does back."""
+        text = body.text.strip()
+        c = store.coach_of(me["name"])
+        flow = c["flow"]
+        if text and coach.CANCEL.match(text) and flow:
+            store.save_coach(me["name"], flow={})
+            return coach_view(me, "Stopped. Anything else?")
+        if flow.get("flow") == "connect":
+            return await coach_connect(me, flow["kind"], text)
+        if flow.get("flow") == "profile" and (text.endswith("?") or coach.wants_connect(text)):
+            store.save_coach(me["name"], flow={})      # a question or a request, not an answer: the rest can wait
+            flow = {}
+        if flow.get("flow") == "profile":
+            step = int(flow.get("step", 0))
+            key = coach.PROFILE[step][0]
+            prof = dict(c["profile"])
+            if text and not coach.SKIP.match(text):
+                prof[key] = text[:300]
+            prof.setdefault("coach", "maya")
+            store.save_coach(me["name"], profile=prof, flow={})
+            if step + 1 < len(coach.PROFILE):
+                return coach_ask_profile(me, step + 1)
+            return coach_view(me, "Thanks, that helps. I'll keep it in mind. Here's what I'd do next:")
+        if flow.get("flow") == "campaign":
+            store.save_coach(me["name"], flow={})
+            if re.match(r"^\s*(yes|y|ok|sure|go|do it|start)\b", text, re.I):
+                t = await ask_consult(flow["workspace"], ConsultIn(question=flow["question"]), me)
+                return coach_view(me, f"Started #{t['id']}: the posts will be drafted, and each waits for your "
+                                      "approval under Posts.", action=f"room:{flow['workspace']}")
+            return coach_view(me, "OK, not now.")
+        low = text.lower()
+        if kind := coach.wants_connect(text):
+            store.save_coach(me["name"], flow={})
+            return await coach_connect(me, kind, None)
+        if m := re.match(r"^\s*(?:coach|call yourself|switch to)\s+(maya|arjun)\b", low):
+            prof = {**c["profile"], "coach": m.group(1)}
+            store.save_coach(me["name"], profile=prof)
+            return coach_view(me, f"Hi, I'm {coach.COACHES[m.group(1)]}. Same memory, new face.")
+        if re.search(r"\b(about me|my profile|update my profile|who am i)\b", low):
+            prof = c["profile"]
+            known = "; ".join(f"{k}: {v}" for k, v in prof.items() if k != "coach")
+            return {**coach_ask_profile(me, 0), "say": (f"What I know: {known}. " if known else "")
+                    + "Let's go through it. " + coach.PROFILE[0][1]}
+        if low.startswith("campaign "):
+            facts = coach_facts(me)
+            deck = next((d for d in facts["decks"] if d["name"] == text[9:].strip()), None)
+            if deck:
+                q = (f"Plan a 4-week LinkedIn campaign, 3 posts a week, from the deck “{deck['name']}”, "
+                     "to bring in clients")
+                store.save_coach(me["name"], flow={"flow": "campaign", "workspace": deck["workspace"], "question": q})
+                return coach_view(me, f"I'll ask for a LinkedIn campaign from “{deck['name']}” in "
+                                      f"{deck['workspace']}: 12 posts over 4 weeks, each waiting for your approval. "
+                                      "Start it?", chips=["Yes", "No"])
+        if re.search(r"\b(what next|what should i do|next step|suggest|help me)\b", low):
+            steps = coach.next_steps(coach_facts(me))
+            return coach_view(me, "Here's what I'd do next:" if steps else "You're all caught up. What would "
+                                                                            "you like to work on?")
+        said = await asyncio.to_thread(coach_model_answer, me, text) if text else ""
+        return coach_view(me, said, fallback=not said)
 
     # ---------- git over the hub, for workers that hold no GitHub credential (gitproxy.py) ----------
     app.state.git_transport = None             # tests put GitHub's stand-in here

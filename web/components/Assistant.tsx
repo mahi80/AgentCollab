@@ -1,40 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { askBoard, watch, type Watch } from "@/lib/api";
+import { coachHello, coachSay, watch, type CoachSays, type Watch } from "@/lib/api";
+import Face from "@/components/Face";
 
-const TRY = ["What is stuck?", "What waits for me?", "Who is working on what?", "What is left to do?"];
+export { Face };
+
+const TRY = ["What should I do next?", "Connect Jira", "What is stuck?", "About me"];
+type Line = { from: "coach" | "me"; text: string };
 const KEY = "agentcollab.assistant.at";
 type At = { x: number; y: number };                 // the bubble's middle, as a share of the window (0 to 1)
 
-/** The assistant's face: a friendly person, smiling when all is well. Their expression says the project's state
- *  for whoever does not see colour (the ring around them says it too), and stays cheerful: a big smile when things
- *  run, a wave when something waits for you, raised brows and an "oh!" when something is stuck, a calm smile with
- *  closed eyes when nothing is going on. */
-export function Face({ mood }: { mood: string }) {
-  const worried = mood === "worried", asks = mood === "waving", rests = mood === "resting";
-  return (
-    <svg className="face" viewBox="0 0 48 48" aria-hidden="true">
-      <circle cx="24" cy="24" r="23" className="ring" />
-      <path d="M8 44 q16 -14 32 0 v4 h-32 z" className="shirt" />
-      <rect x="20.5" y="31" width="7" height="6" rx="2.5" className="skin" />
-      <ellipse cx="24" cy="23" rx="11.8" ry="12.6" className="skin" />
-      <path d="M12.6 21.5 q-0.6 -11.5 11.4 -12 q12 0.5 11.4 12 q-2.2 -6.6 -7.6 -7.8 q-4.4 3.4 -14.2 7.8 z" className="hair" />
-      <ellipse cx="17.6" cy="27.4" rx="2.2" ry="1.4" className="cheek" />
-      <ellipse cx="30.4" cy="27.4" rx="2.2" ry="1.4" className="cheek" />
-      {rests ? (<><path d="M17 23.4 q2.2 1.8 4.4 0" className="stroke" /><path d="M26.6 23.4 q2.2 1.8 4.4 0" className="stroke" /></>)
-        : (<><circle cx="19.2" cy="23" r="1.6" className="ink" /><circle cx="28.8" cy="23" r="1.6" className="ink" />
-          <circle cx="19.7" cy="22.5" r=".5" className="glint" /><circle cx="29.3" cy="22.5" r=".5" className="glint" /></>)}
-      {worried ? (<><path d="M16.6 17.8 q2.4 -2.2 4.8 -1" className="stroke" /><path d="M31.4 17.8 q-2.4 -2.2 -4.8 -1" className="stroke" /></>)
-        : (<><path d="M16.8 19.4 q2.4 -1.6 4.8 -.2" className="stroke" /><path d="M31.2 19.4 q-2.4 -1.6 -4.8 -.2" className="stroke" /></>)}
-      {worried ? <ellipse cx="24" cy="29.8" rx="1.9" ry="2.3" className="mouth" />
-        : asks ? <path d="M18.8 27.4 q5.2 6.4 10.4 0 z" className="mouth" />
-          : rests ? <path d="M21.4 29.4 q2.6 1.6 5.2 0" className="stroke" />
-            : <path d="M19.4 28 q4.6 5.2 9.2 0 z" className="mouth" />}
-      {asks && <g className="hand"><circle cx="40" cy="31" r="3.6" className="skin" /><path d="M38.6 27.6 v-3 M40.6 27.2 v-3.4 M42.4 28 v-2.6" className="finger" /></g>}
-    </svg>
-  );
-}
 const clean = (s: string) => s.replace(/^[^A-Za-z0-9#]+/, "");
 
 /** The assistant in the corner of every page. It says the most important thing about the project (or all of
@@ -48,7 +24,8 @@ export default function Assistant({ room, tick, onPick, onNeeds }: {
   const [fresh, setFresh] = useState<Watch["items"]>([]);   // what turned up since: said aloud beside the bubble
   const [notify, setNotify] = useState(false);
   const [text, setText] = useState("");
-  const [said, setSaid] = useState<{ q: string; a: string }[]>([]);
+  const [chat, setChat] = useState<Line[]>([]);
+  const [last, setLast] = useState<CoachSays | null>(null);       // what the coach said last: its chips, its field
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLLIElement>(null);
   const [at, setAt] = useState<At | null>(null);      // where the person put it; the corner until they do
@@ -106,6 +83,10 @@ export default function Assistant({ room, tick, onPick, onNeeds }: {
     return () => window.removeEventListener("resize", place);
   }, [open, at]);
   const box = useRef<HTMLInputElement>(null);
+  useEffect(() => {                                    // the coach opens the conversation once, when first opened
+    if (!open || last) return;
+    coachHello().then((x) => { setLast(x); setChat([{ from: "coach", text: x.say }]); }).catch(() => undefined);
+  }, [open, last]);
 
   useEffect(() => { try { setNotify("Notification" in window && Notification.permission === "granted" && window.localStorage.getItem("agentcollab.notify") === "1"); } catch { /* none */ } }, []);
   useEffect(() => { known.current = null; setFresh([]); }, [room]);
@@ -135,9 +116,9 @@ export default function Assistant({ room, tick, onPick, onNeeds }: {
     } catch { /* not here */ }
   }
   const go = (i: Watch["items"][number]) => { setOpen(false); setFresh([]); if (i.ask && !i.task) onNeeds(i.room); else if (i.task) onPick(i.task, i.room); else onNeeds(i.room); };
-  useEffect(() => { setSaid([]); }, [room]);
+
   useEffect(() => { if (open) box.current?.focus(); }, [open]);
-  useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [said, busy]);
+  useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [chat, busy]);
   useEffect(() => {
     if (!open) return;
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setOpen(false); } };
@@ -145,16 +126,31 @@ export default function Assistant({ room, tick, onPick, onNeeds }: {
     return () => window.removeEventListener("keydown", key, true);
   }, [open]);
 
-  async function ask(q: string) {
+  function act(what: string) {                          // a step the app does itself rather than the coach
+    if (what === "posts" || what === "needs") { setOpen(false); onNeeds(room); return true; }
+    if (what === "new project") { setOpen(false); window.location.href = "/app/"; return true; }
+    if (what.startsWith("room:")) { setOpen(false); onNeeds(what.slice(5)); return true; }
+    return false;
+  }
+  async function ask(q: string, shown?: string) {
     if (!q.trim() || busy) return;
+    if (act(q.trim())) return;
+    const secret = !!last?.secret && !shown;
     setBusy(true); setText("");
-    try { const got = await askBoard(room, q.trim()); setSaid((s) => [...s, { q: q.trim(), a: clean(got.reply) }]); }
-    catch (e) { setSaid((s) => [...s, { q: q.trim(), a: (e as Error).message }]); } finally { setBusy(false); }
+    setChat((c) => [...c, { from: "me", text: shown || (secret ? "•".repeat(Math.min(12, q.length)) : q.trim()) }]);
+    try {
+      const got = await coachSay(q.trim(), room);
+      setLast(got);
+      if (got.say) setChat((c) => [...c, { from: "coach", text: clean(got.say) }]);
+      if (got.action) act(got.action);
+    } catch (e) { setChat((c) => [...c, { from: "coach", text: (e as Error).message }]); } finally { setBusy(false); }
   }
   // a task number in an answer opens that task
   const linked = (a: string) => a.split(/(#\d+)/).map((part, i) => (/^#\d+$/.test(part)
     ? <button key={i} className="textlink" onClick={() => { setOpen(false); onPick(Number(part.slice(1)), room); }}>{part}</button> : part));
   const mood = m?.mood || "resting";
+  const coachKey = last?.coach || "maya";
+  const who = coachKey === "arjun" ? "Arjun" : "Maya";
   const count = m?.items.length || 0;
   const red = m?.items.some((i) => i.level === "red");
 
@@ -170,10 +166,21 @@ export default function Assistant({ room, tick, onPick, onNeeds }: {
   return (
     <>
       {open && (
-        <section className="talk" role="dialog" aria-label="Ask the assistant" style={where}>
-          <header><h2>Ask about {room || "your projects"}</h2><button className="close" onClick={() => setOpen(false)}>Close</button></header>
+        <section className="talk coach" role="dialog" aria-label={`Your coach ${who}`} style={where}>
+          <header>
+            <span className="who"><Face mood={mood} who={coachKey} /><span><b>{who}</b><small>your coach</small></span></span>
+            <button className="plain" disabled={busy} onClick={() => void ask(`switch to ${coachKey === "arjun" ? "maya" : "arjun"}`, `Switch to ${coachKey === "arjun" ? "Maya" : "Arjun"}`)}>Switch to {coachKey === "arjun" ? "Maya" : "Arjun"}</button>
+            <button className="close" onClick={() => setOpen(false)}>Close</button>
+          </header>
           <ol className="qa" aria-live="polite">
-            <li><p className="a">{m ? linked(clean(m.line)) : "One moment…"}</p></li>
+            {chat.length === 0 && <li className="from-coach"><p className="a">{m ? linked(clean(m.line)) : "One moment…"}</p></li>}
+            {chat.map((x, i) => (<li key={i} className={`from-${x.from}`}><p className={x.from === "me" ? "q" : "a"}>{x.from === "me" ? x.text : linked(x.text)}</p></li>))}
+            {busy && <li className="from-coach"><p className="a quiet typing" aria-label="Typing">•••</p></li>}
+            {!busy && last && last.steps.length > 0 && !last.field && (
+              <li className="steps">{last.steps.map((st) => (
+                <button key={st.do} className="step" onClick={() => void ask(st.do, st.label)}><span>{st.say}</span><b>{st.label}</b></button>
+              ))}</li>
+            )}
             {m && m.items.length > 0 && (
               <li className="attn"><p className="q">Needs you now</p>
                 <ul>{m.items.map((i) => (
@@ -181,17 +188,17 @@ export default function Assistant({ room, tick, onPick, onNeeds }: {
                     <span>{clean(i.text)}{!room && <span className="quiet"> in {i.room}</span>}</span></button></li>
                 ))}</ul></li>
             )}
-            {said.map((x, i) => (<li key={i}><p className="q">{x.q}</p><p className="a">{linked(x.a)}</p></li>))}
-            {busy && <li><p className="a quiet">Looking…</p></li>}
             <li ref={end} aria-hidden="true" />
           </ol>
-          <div className="tries">{TRY.map((t) => <button key={t} disabled={busy} onClick={() => void ask(t)}>{t}</button>)}</div>
+          <div className="tries">{(last?.chips?.length ? last.chips : TRY).map((t) => <button key={t} disabled={busy} onClick={() => void ask(t, t)}>{t}</button>)}</div>
           <form onSubmit={(e) => { e.preventDefault(); void ask(text); }}>
-            <label className="sr" htmlFor="askq">Your question</label>
-            <input id="askq" ref={box} value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask, or a task as in #12" disabled={busy} />
-            <button className="go" disabled={busy || !text.trim()}>Ask</button>
+            <label className="sr" htmlFor="askq">{last?.secret ? "The secret asked for" : "Say something to your coach"}</label>
+            <input id="askq" ref={box} value={text} onChange={(e) => setText(e.target.value)} disabled={busy}
+              type={last?.secret ? "password" : "text"} autoComplete={last?.secret ? "new-password" : "off"}
+              placeholder={last?.secret ? "Paste it here: kept encrypted, never shown" : last?.field ? "Type it here" : "Ask, or say what you want done"} />
+            <button className="go" disabled={busy || !text.trim()}>Send</button>
           </form>
-          <p className="quiet small">I watch every change on the hub and say so here when something is stuck or waits for you.{" "}
+          <p className="quiet small">I know your projects and what you asked before, and I watch every change on the hub.{" "}
             {typeof window !== "undefined" && "Notification" in window && <button className="textlink" onClick={() => void wantNotices()}>{notify ? "Stop notifying me on this device" : "Also notify me on this device"}</button>}</p>
         </section>
       )}
@@ -204,9 +211,9 @@ export default function Assistant({ room, tick, onPick, onNeeds }: {
       <div className={`assistant ${at ? "placed" : ""}`} style={at ? { left: `${at.x * 100}%`, top: `${at.y * 100}%` } : undefined}>
         <button ref={bubble} className={`bubble ${mood} ${red ? "alarm" : ""}`} aria-expanded={open} onPointerDown={down} onPointerMove={move} onPointerUp={up}
           onPointerCancel={() => { drag.current = null; }} onKeyDown={keys} title="Drag me anywhere"
-          aria-label={open ? "Close the assistant" : `Ask the assistant${count ? `: ${count} to look at` : ""}. Drag to move it.`}>
-          <Face mood={mood} />
-          <span className="word">{open ? "Close" : "Ask"}</span>
+          aria-label={open ? "Close your coach" : `Talk to ${who}, your coach${count ? `: ${count} to look at` : ""}. Drag to move it.`}>
+          <Face mood={mood} who={coachKey} />
+          <span className="word">{open ? "Close" : who}</span>
           {!open && count > 0 && <span className="badge" aria-hidden="true">{count}</span>}
         </button>
       </div>

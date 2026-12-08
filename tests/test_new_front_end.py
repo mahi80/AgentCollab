@@ -470,8 +470,8 @@ def test_the_last_pieces_of_the_classic_view_are_in_the_new_one(hub, admin, agen
     said = c.get("/ui/q/ask", params={"room": "shop", "text": "what is stuck?"}).json()
     assert said["reply"]
     built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
-    for words in ("Ask for the design", "Show all", "I will start it myself", "Jira and Confluence", "/ui/q/ask",
-                  "Ask the assistant"):
+    for words in ("Ask for the design", "Show all", "I will start it myself", "Jira and Confluence", "/app/data/coach",
+                  "your coach"):
         assert words in built
 
 

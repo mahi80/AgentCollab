@@ -1303,6 +1303,34 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                             "says": (t["result"] or "")[:600] if t["status"] == "done" else ""})
         return {"can": bool(me.get("decides")), "asked": out[::-1]}
 
+    @app.get("/app/data/coach", include_in_schema=False)
+    async def app_coach(request: Request):
+        """The coach's opening for this person."""
+        app_need(request)
+        status, got = await api(request, "GET", "/api/coach")
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "the coach is not here")
+        return got
+
+    @app.post("/app/data/coach", include_in_schema=False)
+    async def app_coach_talk(request: Request):
+        """What the person said to the coach. A question the coach leaves is answered from the board."""
+        me = app_need(request, mutate=True)
+        body = await request.json()
+        text, room = str(body.get("text") or "")[:8000], str(body.get("room") or "")
+        status, got = await api(request, "POST", "/api/coach", json={"text": text, "room": room})
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "the coach could not answer")
+        if got.get("fallback"):
+            s = q_look(me, room)
+            here = room if room and store.get_room(room) else ""
+
+            def task_of(tid: int) -> dict | None:
+                t = store.get_task(tid)
+                return t if t and (not here or t["room"] == here) else None
+            got["say"] = agentq.answer(text[:500], s, task_of)
+        return got
+
     @app.get("/app/data/posts", include_in_schema=False)
     async def app_posts(request: Request, room: str):
         """A project's social posts: drafts to approve, what is approved and when it goes out, what was posted."""
