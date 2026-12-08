@@ -321,7 +321,9 @@ What is built is in the [changelog](CHANGELOG.md). What is next:
 | | A researched deck on the platform's own model, start to finish | Nothing: try it in a workspace |
 | | Real posts on LinkedIn, Facebook and Instagram, approved one by one | The Meta and LinkedIn developer apps |
 | | Paid plans switched on | PhonePe production keys and the final prices |
-| | The platform's GitHub App, so workspaces connect GitHub in one click; GitHub Releases for each version | The app's registration |
+| | The platform's GitHub App, so workspaces connect GitHub in one click | The app's registration |
+| | **GitHub Releases catch up**: the last release is v0.49.1 while the code is at 0.76; one release for 0.76 with the notes from 0.50 on, then one per minor version | The owner publishes releases |
+| | **Repository tidy-up**: five old branches, all already merged into main (`hosted-runners`, `wip/docs-merge`, `wip/0.25.3`, `wip/0.25.4`, `wip/0.25.5`), deleted; work lands on main and merged branches are removed after each merge | The owner's yes to delete |
 | **Next: build** | **Sandboxes on our servers**: each change built and tested in its own container on the platform, not only on laptops | A Docker server |
 | | **Analyses on the client's data**: upload the data request's files and the hub computes the baseline itself (the gas balance by DRS, AT&C by feeder, close days, OEE losses, the spend cube) | |
 | | **Monthly tracking**: the measures of an improvement project kept month by month against baseline and target, with an owner each, as a dashboard | |
