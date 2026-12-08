@@ -103,6 +103,7 @@ class Platform:
                  google: Google | None = None, files_root: str | Path = "agentcollab-files",
                  plan: str = "free", make_hub=None, hub_options: dict | None = None,
                  gateway_keys: dict[str, str] | None = None, swarm_model: str = "", gateway_transport=None,
+                 research_model: str = "",
                  github_app: GitHubApp | None = None, phonepe: PhonePe | None = None, billing_env=None):
         if len(key or "") < 32:
             raise RuntimeError("AGENTCOLLAB_PLATFORM_KEY must be a random secret of at least 32 characters")
@@ -126,6 +127,7 @@ class Platform:
         self.github_app = github_app
         self.gateway = Gateway(self.db, gateway_keys or {}, gateway_transport)
         self.swarm_model = swarm_model
+        self.research_model = research_model
         self.billing = Billing(self.db, phonepe, PLANS, billing_env or {},
                                lambda slug, month: self.gateway.used(slug, month)["tokens"])
         self._ticker: asyncio.Task | None = None
@@ -218,11 +220,14 @@ class Platform:
             "AGENTCOLLAB_PLATFORM_SIGNIN": f"https://app.{self.domain}/go/{t['slug']}",
             "AGENTCOLLAB_SWARM_URL": "off",          # no model on the server's own machine for a workspace
         }
-        if "openrouter" in self.gateway.keys and self.swarm_model:
-            # the hub's own model calls (the simulation) go through the gateway too, counted like the agents'
+        if "openrouter" in self.gateway.keys and (self.swarm_model or self.research_model):
+            # the hub's own model calls (the simulation, researched decks) go through the gateway too, counted
+            # like the agents'
             out.update({"AGENTCOLLAB_SWARM_URL": f"https://{t['slug']}.{self.domain}/llm/openrouter/v1",
-                        "AGENTCOLLAB_SWARM_MODEL": self.swarm_model,
+                        "AGENTCOLLAB_SWARM_MODEL": self.swarm_model or self.research_model,
                         "AGENTCOLLAB_SWARM_KEY": self.admin_token(t["slug"])})
+            if self.research_model:
+                out["AGENTCOLLAB_RESEARCH_MODEL"] = self.research_model
         return out
 
     async def hub(self, slug: str):
@@ -872,4 +877,5 @@ def from_env() -> Platform:
                     plan=env.get("AGENTCOLLAB_PLATFORM_PLAN", "free"),
                     gateway_keys={p: env.get(c["env"], "") for p, c in PROVIDERS.items()},
                     github_app=GitHubApp.from_env(env), phonepe=PhonePe.from_env(env), billing_env=env,
-                    swarm_model=env.get("AGENTCOLLAB_GATEWAY_SWARM_MODEL", ""))
+                    swarm_model=env.get("AGENTCOLLAB_GATEWAY_SWARM_MODEL", ""),
+                    research_model=env.get("AGENTCOLLAB_GATEWAY_RESEARCH_MODEL", ""))

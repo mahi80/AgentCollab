@@ -84,6 +84,7 @@ export default function Consult({ room, tick, onDoc }: { room: string; tick: num
                       </div>
                     );
                   })}
+                  {p.kind === "deck" && <p className="quiet">{it.research_here ? "Our servers research it on the web and write it: no laptop needed. Every claim links to its source." : "An agent researches it with its own web search; every claim links to its source."}</p>}
                   {p.sandbox && <p className="quiet">Sandbox on our servers: <b>{p.sandbox.size}</b>, {p.sandbox.what}; {p.sandbox.note}.</p>}
                   {p.needs.length > 0 && <ul className="ineeds">{p.needs.map((n) => (
                     <li key={n.kind} className={n.connected ? "ok" : n.required ? "miss" : ""}>
@@ -117,9 +118,9 @@ export default function Consult({ room, tick, onDoc }: { room: string; tick: num
               <span className="because">#{a.id}{a.simulate ? ", with a simulation" : ""}, asked by <Who name={a.by} tag /> {ago(a.at)}{a.who && a.status !== "done" ? <> · with <Who name={a.who} /></> : null}</span>
               {a.says && <span className="because">{a.says}</span>}
               {a.led_to && <span className="because">Led to plan #{a.led_to}: the forward deployed engineer designs and plans it; you approve the plan under what waits for you.</span>}</span>
-            {a.doc && d?.can && !a.led_to && <button className="go" disabled={busy} onClick={() => void build(a.id)}>Build this</button>}
+            {a.doc && d?.can && !a.led_to && !a.deck && <button className="go" disabled={busy} onClick={() => void build(a.id)}>Build this</button>}
             {a.sim && <button onClick={() => onDoc(a.sim as number)}>The simulation</button>}
-            {a.doc && <button onClick={() => onDoc(a.doc as number)}>Read the answer</button>}
+            {a.doc && <button onClick={() => onDoc(a.doc as number)}>{a.deck ? "Read the deck" : "Read the answer"}</button>}
             {a.doc && <button onClick={() => { location.href = `/app/data/doc/${a.doc}/export?as=pptx`; }} title="The answer as a PowerPoint deck for your client">Deck</button>}
             {a.doc && <button onClick={() => { location.href = `/app/data/doc/${a.doc}/export?as=pdf`; }} title="The answer as a PDF">PDF</button>}
           </li>

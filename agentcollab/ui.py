@@ -1299,7 +1299,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                 out.append({"id": t["id"], "question": asked[:4000], "by": t["created_by"], "at": t["created_at"],
                             "status": t["status"], "who": t["claimed_by"] or "", "doc": doc.get("artifact"),
                             "sim": doc.get("simulation"), "simulate": consult.SIM_MARK in t["detail"],
-                            "led_to": doc.get("led_to"),
+                            "led_to": doc.get("led_to"), "deck": bool(doc.get("deck")),
                             "says": (t["result"] or "")[:600] if t["status"] == "done" else ""})
         return {"can": bool(me.get("decides")), "asked": out[::-1]}
 

@@ -41,6 +41,7 @@ class Block:
 class Section:
     title: str
     blocks: list = field(default_factory=list)
+    notes: str = ""                             # "Notes: ..." paragraphs: what the presenter says, not on the slide
 
 
 def _runs(inline) -> list:
@@ -63,7 +64,8 @@ def _runs(inline) -> list:
 
 def parse(text: str) -> tuple[str, list[Section]]:
     """The document's title (its `#` heading, if any) and its sections, each with its blocks in order."""
-    tokens = MarkdownIt("commonmark").enable("table").parse(text.replace("\r\n", "\n"))
+    text = re.sub(r"\n(?=Notes:)", "\n\n", text.replace("\r\n", "\n"))   # a notes line ends the list above it
+    tokens = MarkdownIt("commonmark").enable("table").parse(text)
     title, sections = "", [Section("")]
     lists: list[list] = []                      # [kind, how many so far] for each list we are in
     i = 0
@@ -84,6 +86,11 @@ def parse(text: str) -> tuple[str, list[Section]]:
         elif t.type in ("bullet_list_close", "ordered_list_close"):
             lists.pop()
         elif t.type == "inline" and tokens[i - 1].type == "paragraph_open":
+            words = "".join(r[0] for r in _runs(t)).strip()
+            if not lists and words[:6].lower() == "notes:":
+                sections[-1].notes = (sections[-1].notes + "\n" + words[6:].strip()).strip()
+                i += 1
+                continue
             kind, n = (lists[-1][0], lists[-1][1] + 1) if lists else ("para", 0)
             if lists and tokens[i - 2].type == "list_item_open":
                 lists[-1][1] = n
@@ -185,6 +192,8 @@ def pptx(name: str, text: str, project: str = "", when: str = "") -> bytes:
     for sec in sections:
         for n, page in enumerate(_pages(sec)):
             s = frame(sec.title + (" (continued)" if n else "") if sec.title else name)
+            if sec.notes and not n:
+                s.notes_slide.notes_text_frame.text = sec.notes
             big = first and not n and all(b.kind == "para" for b in page)
             if any(b.kind == "table" for b in page):
                 rows = page[0].rows

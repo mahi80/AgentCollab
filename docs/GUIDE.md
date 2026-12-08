@@ -298,6 +298,20 @@ what to settle before it starts, with an answer already picked from your words w
 A connection that is missing shows with **Connect** beside it (for admins), which opens just that one. **Start**
 sends the request with your choices to the forward deployed engineer, who keeps to them.
 
+### Research, then a deck
+
+When Consult reads a request as research and a deck, the work is researched on the web and written as slides:
+the answer first, the evidence grouped without overlap, what it means, what to do next. Every claim carries [n],
+numbered in a Sources section at the end; a `Notes:` paragraph under a slide becomes its speaker notes. The
+document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
+
+- **On an agent** (laptop or hosted runner): the agent uses its own web search. A draft that cites a source it does
+  not list goes back once to be fixed.
+- **On the hub**, when it has a model behind OpenRouter (self-hosted: `AGENTCOLLAB_SWARM_URL` at OpenRouter and
+  `AGENTCOLLAB_RESEARCH_MODEL`; the platform: `OPENROUTER` gateway key and `AGENTCOLLAB_GATEWAY_RESEARCH_MODEL`):
+  searches run through OpenRouter's web plugin and the sources are taken from its citations, so every link was
+  really read. No laptop is needed. If it fails, the task goes back open for an agent.
+
 ### Connections: GitHub, Jira and the rest, set in the app
 
 An admin opens their account (top right) → **Connections** and fills in what the hub's projects may reach:

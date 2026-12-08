@@ -1184,8 +1184,11 @@ class Worker:
     def do_consult(self, t: dict) -> None:
         """A consulting question: worked out from the project's documents and what the agent knows, answered as
         one document that takes a position. Nothing in the code is changed."""
-        from . import consult
+        from . import consult, research
         head = self.preamble(t["room"], t) + f"\nConsulting question (task #{t['id']}):\n\n{t['detail']}\n"
+        if research.wanted(t["detail"]):
+            self.do_deck(t, head)
+            return
         sim = ""
         with self.at_base(t) as code_at:
             if consult.SIM_MARK in t["detail"]:         # the rehearsal first; the answer is written from it
@@ -1213,6 +1216,33 @@ class Worker:
         text = text[start:] if 0 <= start < 600 else text
         said = re.search(r"## Recommendation\s+(.+?)(?:\n\s*\n|\n## )", text + "\n\n", re.S)
         self.client.submit_consult(t["id"], text[:200000], said.group(1).strip()[:600] if said else "", sim[:200000])
+
+    def do_deck(self, t: dict, head: str) -> None:
+        """Research and a deck: the agent searches the web with its own tools and writes the deck as one document,
+        every claim cited; a citation with no source sends it back once to be fixed."""
+        from . import research
+        rules = research.rules(research.scope_of(t["detail"]))
+        with self.at_base(t) as code_at:
+            prompt, _ = self.with_documents(
+                t, lambda docs: head + ("\nProject documents:" + docs if docs else "") + "\n\n" + rules)
+            code, out = self.run_cli(prompt, cwd=code_at, task_id=t["id"], purpose="consult", edits=False)
+            if code == PAUSED:
+                return
+            text = out.strip()
+            text = text[text.find("# "):] if 0 <= text.find("# ") < 600 else text
+            wrong = research.check(text) if code == 0 and len(text) >= 200 else []
+            if wrong:
+                code, out = self.run_cli(prompt + "\n\nYour last draft is below. Fix this and reply with the whole "
+                                         "document again: " + "; ".join(wrong) + "\n\n" + text[:60000],
+                                         cwd=code_at, task_id=t["id"], purpose="consult", edits=False)
+                if code == PAUSED:
+                    return
+                text = out.strip()
+                text = text[text.find("# "):] if 0 <= text.find("# ") < 600 else text
+        if code != 0 or len(text) < 200:
+            self.report(t["id"], f"could not research and write the deck: {out[-2000:]}", "open")
+            return
+        self.client.submit_consult(t["id"], text[:200000], research.summary(text), "")
 
     def do_change(self, t: dict) -> None:
         """Change request: a new version of a project document. Propose what it changes in the planned work; a

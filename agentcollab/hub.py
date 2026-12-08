@@ -3973,6 +3973,55 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                   sender=me["name"])
         return t
 
+    async def consult_answered(t: dict, text: str, summary: str, simulation: str, by: str) -> dict:
+        """A consulting answer (or a researched deck) kept as a document of the project, and the asker told."""
+        from . import consult, research
+        tid = t["id"]
+        asked = t["title"].split(": ", 1)[-1]
+        deck_ = research.wanted(t["detail"]) and "## Sources" in text
+        art = store.create_artifact(t["workspace"], consult.doc_name(asked, tid, "Deck" if deck_ else "Consulting"),
+                                    "doc", by)
+        keep_version(art, f"{'deck' if deck_ else 'consulting'}-{tid}.md", text.encode(), f"the answer to #{tid}",
+                     by, "current", tid)
+        await events.emit("artifact", store.get_artifact(art["id"]))
+        doc = {"artifact": art["id"], "name": art["name"], "deck": deck_}
+        if len(simulation.strip()) >= 200:        # the rehearsal, kept beside the answer it led to
+            sim = store.create_artifact(t["workspace"], consult.doc_name(asked, tid, "Simulation"), "doc", by)
+            keep_version(sim, f"simulation-{tid}.md", simulation.strip().encode(), f"the rehearsal for #{tid}",
+                         by, "current", tid)
+            await events.emit("artifact", store.get_artifact(sim["id"]))
+            doc["simulation"] = sim["id"]
+        says = " ".join(summary.split())[:600]
+        t = await task_changed(store.update_task(
+            tid, status="done", lease_expires=None, result=says or f"answered in “{art['name']}”",
+            plan=json.dumps({"doc": doc})))
+        await log(by, "consult.answered", f"task:{tid}", {"artifact": art["id"]})
+        await say(t["room"], f"{'📊' if deck_ else '🧭'} #{tid} is answered @{t['created_by']}: “{art['name']}” is "
+                             "in Documents." + (f" {says}" if says else ""), sender=by)
+        return t
+
+    def research_here() -> dict | None:
+        """The hub's own research model (web search through OpenRouter), when it has one."""
+        from . import research
+        return research.hub_config(hub_swarm(), env)
+
+    async def research_on_hub(tid: int, cfg: dict) -> None:
+        """Do a researched deck on the hub: the task is held by the hub while it runs; if it fails, it goes back
+        open for an agent, with why."""
+        from . import research
+        t = store.require_task(tid)
+        asked = t["detail"].split(":\n", 1)[-1].split("\n\n" + intake.SCOPE_HEAD)[0]
+        scope = research.scope_of(t["detail"])
+
+        def alive(what: str) -> None:
+            store.note(tid, what)
+        try:
+            text = await asyncio.to_thread(research.on_hub, cfg, asked, scope, app.state.http_transport, alive)
+            await consult_answered(store.require_task(tid), text, research.summary(text), "", HUB)
+        except Exception as e:  # noqa: BLE001  any failure hands the work to an agent instead
+            store.note(tid, f"the hub could not research it ({str(e)[:200] or type(e).__name__}): an agent takes it")
+            await task_changed(store.update_task(tid, status="open", claimed_by=None, lease_expires=None))
+
     @app.post("/api/workspaces/{name}/consult/intake")
     async def consult_intake(name: str, body: IntakeIn, me: dict = Depends(human)):
         """What a request is (software, a researched deck, a social campaign, advice), what to settle before it
@@ -3990,6 +4039,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         got["missing"] = sorted({n["kind"] for p in got["parts"] for n in p["needs"]
                                  if n["required"] and not n["connected"]})
         got["can_connect"] = is_admin(me)
+        got["research_here"] = "deck" in got["kinds"] and bool(await asyncio.to_thread(research_here))
         return got
 
     @app.post("/api/workspaces/{name}/consult")
@@ -4013,10 +4063,18 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                               + intake.brief(scope) + "\n\n" + consult.ANSWER_IS,
                               me["name"], "any",
                               requires=["plan"], workspace=name, kind=consult.KIND)
+        cfg = await asyncio.to_thread(research_here) if "deck" in scope["kinds"] else None
+        if cfg:                                   # the hub researches it itself, on its own model
+            t = store.update_task(t["id"], status="claimed", claimed_by=HUB, lease_expires=time.time() + 3600)
+            job = asyncio.create_task(research_on_hub(t["id"], cfg))
+            background.add(job)
+            job.add_done_callback(background.discard)
         await task_changed(t)
-        await log(me["name"], "consult.asked", f"task:{t['id']}", {"workspace": name})
-        await say(room, f"🧭 #{t['id']}: {me['name']} asks for a consulting answer. The forward deployed engineer "
-                        "works it out; the answer will be in Documents.", sender=HUB)
+        await log(me["name"], "consult.asked", f"task:{t['id']}", {"workspace": name, "on_hub": bool(cfg)})
+        await say(room, f"🧭 #{t['id']}: {me['name']} asks for a consulting answer. "
+                        + ("The hub researches it on the web and writes the deck" if cfg else
+                           "The forward deployed engineer works it out")
+                        + "; the answer will be in Documents.", sender=HUB)
         return t
 
     swarm_seen: dict = {"at": 0.0, "cfg": None}
@@ -4070,25 +4128,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if len(text) < 200:
             raise StoreError("a consulting answer is a document: the recommendation, how it was reached, three "
                              "scenarios, the next steps")
-        asked = t["title"].split(": ", 1)[-1]
-        art = store.create_artifact(t["workspace"], consult.doc_name(asked, tid), "doc", me["name"])
-        keep_version(art, f"consulting-{tid}.md", text.encode(), f"the answer to #{tid}", me["name"], "current", tid)
-        await events.emit("artifact", store.get_artifact(art["id"]))
-        doc = {"artifact": art["id"], "name": art["name"]}
-        if len(body.simulation.strip()) >= 200:        # the rehearsal, kept beside the answer it led to
-            sim = store.create_artifact(t["workspace"], consult.doc_name(asked, tid, "Simulation"), "doc", me["name"])
-            keep_version(sim, f"simulation-{tid}.md", body.simulation.strip().encode(), f"the rehearsal for #{tid}",
-                         me["name"], "current", tid)
-            await events.emit("artifact", store.get_artifact(sim["id"]))
-            doc["simulation"] = sim["id"]
-        says = " ".join((body.summary or "").split())[:600]
-        t = await task_changed(store.update_task(
-            tid, status="done", lease_expires=None, result=says or f"answered in “{art['name']}”",
-            plan=json.dumps({"doc": doc})))
-        await log(me["name"], "consult.answered", f"task:{tid}", {"artifact": art["id"]})
-        await say(t["room"], f"🧭 #{tid} is answered @{t['created_by']}: “{art['name']}” is in Documents."
-                             + (f" {says}" if says else ""), sender=me["name"])
-        return t
+        return await consult_answered(t, text, body.summary or "", body.simulation, me["name"])
 
     @app.post("/api/tasks/{tid}/design")
     async def submit_design(tid: int, body: DesignIn, me: dict = Depends(principal)):
@@ -4447,6 +4487,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     # ---------- connections: the tools this hub uses, set by its admin in the app (connections.py) ----------
     secret = secret_key or env.get("AGENTCOLLAB_SECRET_KEY") or ("" if generated else admin_token)
     sealed = conns.Sealed(secret) if secret else None
+    background: set = set()                    # work the hub runs itself (a researched deck), kept till done
     app.state.http_transport = None            # tests put the services' stand-ins here
 
     def connections_saved() -> tuple[dict, dict]:
