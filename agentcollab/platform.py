@@ -105,6 +105,7 @@ class Platform:
         self.domain = domain.lower().strip(".")
         self.key = key.encode()
         self.owners = {o.strip().lower() for o in owners or [] if o.strip()}
+        self.contact = os.environ.get("AGENTCOLLAB_PLATFORM_CONTACT") or next(iter(sorted(self.owners)), "the owner")
         self.google = google or Google()
         self.files_root = Path(files_root)
         self.plan = plan if plan in PLANS else "free"
@@ -362,7 +363,47 @@ Nothing of it is shared with anybody else's.</p>
 {f'<p class="error">{html.escape(error)}</p>' if error else ''}
 <a class="button" href="{base(request)}/auth/start">Continue with Google</a>
 <p class="note">We never see your password. Free to start: {PLANS['free']['projects']} projects,
-{PLANS['free']['agents']} agents, {PLANS['free']['people']} people.</p>""")
+{PLANS['free']['agents']} agents, {PLANS['free']['people']} people.</p>
+<p class="note"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>""")
+
+        @app.get("/privacy", response_class=HTMLResponse)
+        async def privacy():
+            return page("Privacy", f"""
+<h1>Privacy</h1>
+<p class="lede">What this service keeps about you, and why. Questions: {html.escape(me.contact)}.</p>
+<h2>What we keep</h2>
+<p>When you sign in with Google we receive your email address and name, and use them only to sign you in and to
+show who did what in your workspace. Your password never reaches us.</p>
+<p>A workspace holds what its members put in it: projects, tasks, messages, documents, and the work of their
+agents. Each workspace is kept in its own part of the database and is reachable only at its own address, by the
+people its admin lets in.</p>
+<p>When agents use the platform's model keys, we record how many tokens each workspace used, per model and agent,
+to apply plan limits and to bill. The prompts pass through to the model provider (Anthropic, OpenAI or OpenRouter)
+under their terms; we do not keep them beyond the workspace's own records.</p>
+<p>When you connect GitHub, the platform's GitHub App acts only on the repositories you choose.</p>
+<h2>What we do not do</h2>
+<p>We do not sell your data or show you advertising, and we do not use your workspace's content to train models.</p>
+<h2>Leaving</h2>
+<p>A workspace's owner can ask us to delete it and everything in it; write to {html.escape(me.contact)}.</p>
+<p class="note">Last updated {time.strftime('%Y-%m-%d')}.</p>""")
+
+        @app.get("/terms", response_class=HTMLResponse)
+        async def terms():
+            return page("Terms", f"""
+<h1>Terms of service</h1>
+<p class="lede">The short version of how this service works. Questions: {html.escape(me.contact)}.</p>
+<h2>Your workspace</h2>
+<p>You are responsible for what you and the people you invite put in your workspace, for the repositories and
+services you connect to it, and for reviewing what agents produce before you rely on it.</p>
+<h2>Plans and limits</h2>
+<p>Each plan has limits on projects, agents, people and model tokens a month. We may pause a workspace that is
+abused, or that goes far beyond its plan, and will tell its owner.</p>
+<h2>Availability</h2>
+<p>The service is provided as it is, and may change. We keep backups, but keep your own copy of anything you
+cannot afford to lose; your code lives in your own repositories.</p>
+<h2>Ending</h2>
+<p>You may stop using the service at any time and ask us to delete your workspace.</p>
+<p class="note">Last updated {time.strftime('%Y-%m-%d')}.</p>""")
 
         @app.get("/auth/start", include_in_schema=False)
         async def auth_start(request: Request, then: str = ""):
@@ -579,6 +620,7 @@ def page(title: str, body: str, status: int = 200) -> HTMLResponse:
 :root{{--ink:#1d2433;--soft:#5b6478;--line:#d9dde6;--bg:#f6f7f9;--accent:#2f5bd3}}
 *{{box-sizing:border-box}}body{{margin:0;font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);
 background:var(--bg)}}main{{max-width:44rem;margin:0 auto;padding:4rem 1.25rem}}
+h2{{font-size:1.15rem;margin:2rem 0 .4rem}}
 h1{{font-size:2rem;line-height:1.2;margin:0 0 .75rem}}.lede{{color:var(--soft);font-size:1.1rem;margin:0 0 2rem}}
 a{{color:var(--accent)}}.button,button{{display:inline-block;background:var(--accent);color:#fff;border:0;
 border-radius:6px;padding:.7rem 1.2rem;font:inherit;text-decoration:none;cursor:pointer}}

@@ -83,6 +83,7 @@ def at(slug):
 def test_sign_up_make_a_workspace_and_come_in_as_its_admin(made):
     p, browser, sign_in, space, enter = made
     assert "Continue with Google" in browser.get("/").text
+    assert "Privacy" in browser.get("/privacy").text and "Terms of service" in browser.get("/terms").text
     sign_in("mahi@example.com")
     assert "no workspace yet" in browser.get("/spaces").text
     slug = space("acme", "Acme advisory")
