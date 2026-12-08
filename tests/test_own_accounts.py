@@ -92,3 +92,55 @@ def test_the_coach_connects_your_own_linkedin_even_if_you_are_not_an_admin(datab
         assert got["field"] == "token" and got["secret"]
         done = c.post("/api/coach", headers=H, json={"text": "li-mine"}).json()
         assert "Your own LinkedIn is connected" in done["say"] and "Maahi" in done["say"]   # the author was found
+
+
+class People:
+    """The platform's people tables, as a hub sees them."""
+    def __init__(self):
+        self.kept, self.acc = {}, {}
+
+    def get(self, email):
+        return self.kept.get(email, {})
+
+    def put(self, email, profile):
+        self.kept[email] = profile
+
+    def places(self, email):
+        return []
+
+    def accounts(self, email):
+        return dict(self.acc.get(email, {}))
+
+    def put_account(self, email, kind, values):
+        mine = self.acc.setdefault(email, {})
+        if values is None:
+            mine.pop(kind, None)
+        else:
+            mine[kind] = (values, time.time())
+
+
+def test_your_own_accounts_follow_you_to_every_workspace(tmp_path):
+    from agentcollab.hub import create_app
+    from tests.conftest import ADMIN
+    people = People()
+
+    def made(n):
+        app = create_app(str(tmp_path / f"{n}.db"), ADMIN, "mahi", files_dir=str(tmp_path / n), reap_interval=3600,
+                         env={"AGENTCOLLAB_PUBLIC_URL": f"https://{n}.vajra.ink"}, profiles=people,
+                         secret_key=f"secret-{n}")
+        app.state.store.link_identity("platform", "mahi@example.com", "mahi@example.com", "mahi")
+        return app
+
+    with TestClient(made("zydus")) as a:
+        a.app.state.http_transport = graph([])
+        assert a.put("/api/me/connections/linkedin", headers=H, json={"values": {"token": "li-mine"}}).json()["ok"]
+        assert a.get("/api/me/connections", headers=H).json()["everywhere"]
+        assert people.acc["mahi@example.com"]["linkedin"][0]["author"] == "urn:li:person:abc123"
+        assert a.app.state.store.person_connections("mahi") == []            # kept once, by the platform
+    with TestClient(made("acme")) as b:
+        li = b.get("/api/me/connections", headers=H).json()["kinds"][0]
+        assert li["kind"] == "linkedin" and li["connected"]
+        post = drafted(b)["linkedin"]
+        assert post["goes_as"] == "mahi's own LinkedIn" and not post["ready"]
+        assert b.delete("/api/me/connections/linkedin", headers=H).status_code == 200
+        assert "linkedin" not in people.acc["mahi@example.com"]

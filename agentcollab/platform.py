@@ -44,6 +44,7 @@ import httpx
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
+from . import connections as conns
 from . import credits
 from . import db as dbmod
 from .billing import MAX_DEBIT, Billing, PaymentError, PhonePe, buys, guide_rows, rupees
@@ -80,6 +81,14 @@ create table if not exists people (          -- what each person told the coach,
     email text primary key,
     profile text not null default '{}',
     updated_at real not null
+);
+
+create table if not exists people_accounts (  -- each person's own social accounts, sealed, for all their workspaces
+    email text not null,
+    kind text not null,
+    data text not null,
+    updated_at real not null,
+    primary key (email, kind)
 );
 
 create table if not exists tenants (
@@ -121,6 +130,8 @@ class Profiles:
 
     def __init__(self, platform: Platform):
         self.p = platform
+        # sealed with a key of the platform's own: no workspace can open another's, and these follow the person
+        self.box = conns.Sealed(hmac.new(platform.key, b"people-accounts", hashlib.sha256).hexdigest())
 
     def get(self, email: str) -> dict:
         rows = self.p.db.query("select profile from people where email=?", (email.strip().lower(),))
@@ -130,6 +141,21 @@ class Profiles:
         self.p.db.execute("insert into people(email, profile, updated_at) values(?,?,?) on conflict(email) do "
                           "update set profile=excluded.profile, updated_at=excluded.updated_at",
                           (email.strip().lower(), json.dumps(profile), time.time()))
+
+    def accounts(self, email: str) -> dict[str, tuple[dict, float]]:
+        """Their own LinkedIn, Facebook and Instagram: kind -> (values, when saved), opened."""
+        rows = self.p.db.query("select kind, data, updated_at from people_accounts where email=?",
+                               (email.strip().lower(),))
+        return {r["kind"]: (self.box.open(r["data"]), r["updated_at"]) for r in rows}
+
+    def put_account(self, email: str, kind: str, values: dict | None) -> None:
+        email = email.strip().lower()
+        if values is None:
+            self.p.db.execute("delete from people_accounts where email=? and kind=?", (email, kind))
+            return
+        self.p.db.execute("insert into people_accounts(email, kind, data, updated_at) values(?,?,?,?) on conflict("
+                          "email, kind) do update set data=excluded.data, updated_at=excluded.updated_at",
+                          (email, kind, self.box.seal(values), time.time()))
 
     def places(self, email: str) -> list[dict]:
         """The workspaces they own (a member's others live in those hubs, which this does not open)."""

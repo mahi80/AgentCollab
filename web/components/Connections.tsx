@@ -7,7 +7,7 @@ import { ago, type Connection } from "@/lib/api";
 /** The tools this hub works with — GitHub, Jira, Slack… — set here by an admin. Secrets go in and never come back
  *  out: the page only says whether one is set. */
 export default function Connections({ only, onChange, mine }: { only?: string[]; onChange?: () => void; mine?: boolean } = {}) {
-  const [all, setAll] = useState<{ ready: boolean; why?: string; kinds: Connection[] } | null>(null);
+  const [all, setAll] = useState<{ ready: boolean; why?: string; everywhere?: boolean; kinds: Connection[] } | null>(null);
   const [open, setOpen] = useState(only?.length === 1 ? only[0] : "");
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [said, setSaid] = useState<Record<string, { ok: boolean; text: string }>>({});
@@ -33,7 +33,7 @@ export default function Connections({ only, onChange, mine }: { only?: string[];
   if (!all) return <p className="quiet">One moment…</p>;
   return (
     <div className="conns">
-      <p className="hint">{mine ? "Your own accounts. Posts you ask for go out here, and only you approve them. Give the token: your LinkedIn id, your Page and the Instagram account linked to it are found from it. Kept encrypted, never shown again."
+      <p className="hint">{mine ? "Your own accounts. Posts you ask for go out here, and only you approve them. Give the token: your LinkedIn id, your Page and the Instagram account linked to it are found from it. Kept encrypted, never shown again." + (all?.everywhere ? " They follow you to every workspace you sign in to." : "")
         : "What agents may reach for this hub’s projects. Secrets are kept encrypted and are never shown again; leave a field blank to keep what is set."}</p>
       {!all.ready && <p className="trouble" role="alert">{all.why}</p>}
       {all.kinds.filter((c) => !only || only.includes(c.kind)).map((c) => (

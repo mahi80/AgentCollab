@@ -231,7 +231,7 @@ export const connections = () => ask<{ ready: boolean; why: string; kinds: Conne
 export const connectionDo = (kind: string, what: "save" | "remove" | "test", values?: Record<string, string | null>) =>
   change(`/app/data/connections/${encodeURIComponent(kind)}/${what}`, { values: values || {} }) as Promise<Connection & { ok?: boolean; said?: string }>;
 
-export const myConnections = () => ask<{ ready: boolean; why?: string; kinds: Connection[] }>("/app/data/my-connections");
+export const myConnections = () => ask<{ ready: boolean; why?: string; everywhere?: boolean; kinds: Connection[] }>("/app/data/my-connections");
 export const myConnectionDo = (kind: string, what: "save" | "remove" | "test", values?: Record<string, string | null>) =>
   change(`/app/data/my-connections/${encodeURIComponent(kind)}/${what}`, { values: values || {} }) as Promise<{ ok?: boolean; said?: string }>;
 

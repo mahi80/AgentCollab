@@ -4778,10 +4778,10 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     SOCIAL = ("linkedin", "facebook", "instagram")
 
     def own_view(person: str) -> dict:
-        mine = own_accounts(person)
-        rows = {r["kind"]: r for r in store.person_connections(person)}
-        return {"ready": bool(sealed), "kinds": [conns.view(k, mine.get(k, {}), {}, {"updated_at": rows[k][
-            "updated_at"]} if k in rows else None) for k in SOCIAL]}
+        rows = own_rows(person)
+        return {"ready": bool(sealed) or bool(own_email(person)), "everywhere": bool(own_email(person)),
+                "kinds": [conns.view(k, rows[k][0] if k in rows else {}, {},
+                                     {"updated_at": rows[k][1]} if k in rows else None) for k in SOCIAL]}
 
     async def own_try(kind: str, values: dict, person: str = "") -> tuple[dict, str, bool]:
         """Try a person's account; fill in what the token can tell (their LinkedIn id, the Page; for Instagram,
@@ -4816,16 +4816,16 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             raise StoreError(str(e)) from e
         via_page = kind == "instagram" and own_accounts(me["name"]).get("facebook", {}).get("page")
         if not values and not via_page:
-            store.remove_person_connection(me["name"], kind)
+            own_keep(me["name"], kind, None)
             return {**own_view(me["name"]), "said": "removed", "ok": True}
         values, said, ok = await own_try(kind, values, me["name"])
-        store.save_person_connection(me["name"], kind, sealed.seal(values))
+        own_keep(me["name"], kind, values)
         await log(me["name"], "connection.own", kind, {"fields": sorted(values), "works": ok})
         return {**own_view(me["name"]), "said": said, "ok": ok}
 
     @app.delete("/api/me/connections/{kind}")
     async def my_connection_remove(kind: str, me: dict = Depends(human)):
-        if not store.remove_person_connection(me["name"], kind):
+        if not own_keep(me["name"], kind, None):
             raise HTTPException(404, f"your {kind} is not connected")
         await log(me["name"], "connection.own_remove", kind)
         return own_view(me["name"])
@@ -4839,11 +4839,45 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         return {"ok": ok, "said": said}
 
     # ---------- social posts: drafted by an agent, approved post by post by a person, posted on time ----------
+    def own_email(person: str) -> str:
+        return next(iter(store.emails_of(person)), "") if profiles and person else ""
+
+    def own_rows(person: str) -> dict[str, tuple[dict, float]]:
+        """A person's own social accounts: kind -> (its values, when saved). On the platform they are kept by the
+        person's email, so they follow them to every workspace; a hub of its own keeps them here."""
+        if not person:
+            return {}
+        here = {r["kind"]: (sealed.open(r["data"]), r["updated_at"]) for r in store.person_connections(person)} \
+            if sealed else {}
+        email = own_email(person)
+        if not email:
+            return here
+        shared = profiles.accounts(email)
+        for kind, (values, _) in here.items():          # kept here before accounts followed people: share them
+            if kind not in shared:
+                profiles.put_account(email, kind, values)
+                shared[kind] = (values, time.time())
+        return shared
+
     def own_accounts(person: str) -> dict[str, dict]:
         """A person's own social accounts (kind -> its values), opened."""
-        if not sealed or not person:
-            return {}
-        return {r["kind"]: sealed.open(r["data"]) for r in store.person_connections(person)}
+        return {k: v for k, (v, _) in own_rows(person).items()}
+
+    def own_keep(person: str, kind: str, values: dict | None) -> bool:
+        """Save (or with None remove) one of a person's own accounts, where they are kept. Whether there was one."""
+        email = own_email(person)
+        had = kind in own_rows(person)
+        if values is None:
+            store.remove_person_connection(person, kind)
+            if email:
+                profiles.put_account(email, kind, None)
+            return had
+        if email:
+            profiles.put_account(email, kind, values)
+            store.remove_person_connection(person, kind)  # one place for it: the platform's
+        else:
+            store.save_person_connection(person, kind, sealed.seal(values))
+        return had
 
     def own_on(p: dict) -> bool:
         """Whether a post goes out on its owner's own account (else on the workspace's)."""
@@ -5174,7 +5208,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                                       **coach.question(kind, next(f for f in conns.KINDS[kind]["fields"]
                                                                   if f[0] == flow["field"])))
                 if own:
-                    store.save_person_connection(me["name"], kind, sealed.seal(values))
+                    own_keep(me["name"], kind, values)
                 else:
                     store.save_connection(kind, sealed.seal(values), me["name"])
                     connections_apply()
@@ -5200,7 +5234,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             return coach_view(me, f"Nothing was saved for {label}. Say 'connect {kind}' when you have the details.")
         if own:
             values, said, ok = await own_try(kind, saved[kind], me["name"])
-            store.save_person_connection(me["name"], kind, sealed.seal(values))
+            own_keep(me["name"], kind, values)
             tried = {"ok": ok, "said": said}
         else:
             tried = await connection_test(kind, me)

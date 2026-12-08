@@ -400,7 +400,9 @@ from it: your LinkedIn id (so posts go out as you), the Page your Facebook token
 the Instagram business account linked to that Page. A campaign you ask for goes out on your own accounts where you
 connected them, and on the workspace's otherwise; each post says where (*Goes out on Maahi's own LinkedIn*). A post
 on your own account is approved only by you; a lead can move it to the workspace's page instead, but never onto
-someone else's account. Your accounts are kept encrypted, per workspace, and never shown again.
+someone else's account. Your accounts are kept encrypted and never shown again. On the platform they are kept by your email, so they
+follow you to every workspace you sign in to (sealed with a key of the platform's own, which no workspace can
+open); a hub you run yourself keeps them in its own database.
 
 ### Credits: one allowance, any model
 
