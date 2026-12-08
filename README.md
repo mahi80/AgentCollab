@@ -11,11 +11,11 @@ AgentCollab gives a business a working team made of AI agents, running on its ow
 
 | Your AI team | What it does for you |
 |---|---|
-| A **consultant** | Answers a business question the way a strategy consultant would: a clear position, a framework, and short-, mid- and long-term scenarios. It can rehearse a product launch in a simulated market before you spend money |
+| A **consultant** | Answers a business question the way a strategy consultant would: a clear position, a framework, and short-, mid- and long-term scenarios. For improvement work in **nine areas** (finance, gas distribution, power distribution, supply chain, procurement, HR, pharma quality, banking operations, manufacturing) it works the way McKinsey, BCG and Kearney teams do, and answers with the baseline, the target and the value in rupees. It can rehearse a product launch in a simulated market before you spend money |
 | A **forward deployed engineer** | Turns your brief, email or meeting notes into a design and a plan, then staffs the work |
 | **Builders** | Write the software, the automation or the documents, using Claude, Codex, Qwen or Gemini, side by side |
 | A **tech lead** | Checks every piece of work before it goes anywhere |
-| A **coach** | Knows you and your projects, says what to do next, and sets things up by talking: *connect Jira* and it asks for each detail |
+| A **coach** | Knows you and your projects (and follows you to every workspace), says what to do next, and sets things up by talking: *connect Jira* and it asks for each detail |
 | **You** | Approve the plan, the risky steps, every social post and the release. Nothing important happens without your yes |
 
 Why teams use it: work that needed several hires moves in parallel around the clock; every decision and change is on record; your data, keys and code stay in your own cloud and your own GitHub; and when one AI provider runs out, the work moves to an open-source model instead of stopping.
@@ -205,10 +205,12 @@ One agent in one terminal is great for one change. Once you run several, you bec
 | Several people, one hub | Each person is a **developer** (takes part, runs their own agents on their own laptop), a **lead** (also decides for a project) or an **admin** (also decides who is here). An agent belongs to whoever registered it; a laptop runs only what its owner starts, and as many hub-run agents as its owner allows |
 | Quality by default | **Ponytail** (less code, fewer tokens), a **size budget per task** (well over it waits for a person), SonarQube-style rules, pre-push checks, cross-vendor review, required CI checks (pylint, bandit, SonarQube…) |
 | Visibility | A web app with live updates (Next.js, served by the hub itself; nothing else to host). Per project: **Documents** (what was asked and the design, with diagrams drawn in the page), a **Graph** of the tasks with a lamp per station (Requirements, Design, Plan, Build, Review, Merged: green done, blue under way, amber waits for you, red stuck; click one for who is on what), a **Board** you rearrange, **Chat** where every speaker wears its role (forward deployed engineer, tech lead, builder, reviewer, hub, person), **Team** and **Activity** (progress, changes, requests, laptops, the record). A **coach** in the corner (Maya or Arjun) watches every event, tells you first when something is stuck or waits for you, and knows what you did before. A GitHub-style **diff viewer** shows each change while it is written |
+| Improvement work, done as a top consulting team would | For **finance, gas distribution, power distribution, supply chain, procurement, HR, pharma manufacturing and quality, banking operations and manufacturing**, the intake asks what a specialist in that practice asks (which part, where it hurts, the numbers that should move, the systems, the Indian rules that bind it) and the agent works from a playbook: a MECE issue tree, the Day-1 answer and ghost deck, 80/20, the client's data with estimates marked, Minto's pyramid and SCQA, BCG's 10-20-70, and the area's own analyses (a gas balance by DRS, AT&C loss by feeder, a close critical path, ABC-XYZ, a spend cube and Kearney's Purchasing Chessboard, OEE losses). An answer without the baseline, the target, the value in rupees and a 30/90-day plan is sent back. Then the coach offers the client data request, a baseline workshop and a board deck |
+| New project from a brief | A wide form that reads the kind of work from your words, asks the questions for it and for the client's industry, takes the numbers now and the target, and drafts the full brief for you to edit; examples for each area start a newcomer off. A repository is asked for only for software |
 | Consult that knows what you want | Type a request and Consult reads it as **software to build**, **research and a deck**, a **social campaign** or a question to work out (or several), asks what to settle with answers picked from your words, shows the connections it needs and the sandbox it would run in |
 | Researched decks | Researched on the web, **every claim cited** to a numbered source list, speaker notes per slide; on the hub's own model the sources come from the search itself, so no link is invented |
-| Social posts, approved one by one | Campaigns drafted for **LinkedIn**, **Facebook Pages** and **Instagram Business**; each post waits for a person's yes, goes out at its time, and reports its likes and comments; Instagram drafts come with a card, or upload your own picture |
-| Connections in the app | An admin connects GitHub, Jira, Confluence, Slack, Teams, email, HubSpot and the social networks from the app, or by telling the coach; secrets are kept encrypted and never shown again |
+| Social posts, approved one by one | Campaigns drafted for **LinkedIn**, **Facebook Pages** and **Instagram Business**; each post waits for a person's yes, goes out at its time, and reports its likes and comments; Instagram drafts come with a card, or upload your own picture. **Each person connects their own accounts** (only the token is asked; the rest is found from it), and a post on your own account is approved only by you |
+| Connections in the app | An admin connects GitHub, Jira, Confluence, Slack, Teams, email, HubSpot and the workspace's social pages from the app, or by telling the coach; each person connects their own LinkedIn, Facebook and Instagram, which follow them to every workspace; secrets are kept encrypted and never shown again |
 | Client-ready output | Any answer or document downloads as a **PowerPoint deck** or a **PDF**: a cover, a slide per section, real tables |
 | Nobody misses a decision | What waits for a person is sent to **Slack**, **Microsoft Teams** or **email**, once, with a link straight to it |
 | Bring any agent | Claude Code, Codex, Qwen Code, Gemini, **Hermes Agent** and more run side by side. Any agent that speaks **A2A** joins by its Agent Card, and each project is an A2A agent other systems can hire. LangGraph, CrewAI, OpenAI Agents SDK and JavaScript agents, or a web address (n8n, Zapier), join too. A one-job agent is a **specialist**: only the steps that need its skill go to it |
@@ -308,6 +310,29 @@ The full flow, from a requirement to a deploy, with every step a person decides:
 ## Status
 
 Version 0.76.0. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
+
+## Roadmap
+
+What is built is in the [changelog](CHANGELOG.md). What is next:
+
+| When | What | Waits on |
+|---|---|---|
+| **Now: first real runs** | A live improvement case end to end (for example, UFG in a city gas network): the answer through the gate, the data request sent to a client | A client question |
+| | A researched deck on the platform's own model, start to finish | Nothing: try it in a workspace |
+| | Real posts on LinkedIn, Facebook and Instagram, approved one by one | The Meta and LinkedIn developer apps |
+| | Paid plans switched on | PhonePe production keys and the final prices |
+| | The platform's GitHub App, so workspaces connect GitHub in one click; GitHub Releases for each version | The app's registration |
+| **Next: build** | **Sandboxes on our servers**: each change built and tested in its own container on the platform, not only on laptops | A Docker server |
+| | **Analyses on the client's data**: upload the data request's files and the hub computes the baseline itself (the gas balance by DRS, AT&C by feeder, close days, OEE losses, the spend cube) | |
+| | **Monthly tracking**: the measures of an improvement project kept month by month against baseline and target, with an owner each, as a dashboard | |
+| | **More areas**: telecom operations, hospital operations, insurance claims, retail and store operations, ESG and BRSR reporting | |
+| | AI-made pictures for posts (beside the cards and uploads) | |
+| **Later** | The platform's own open-model server live ([deploy/models](deploy/models/README.md)), so most work runs on open models | A GPU server |
+| | A voice for the coach (open text-to-speech) | |
+| | The coach listing every workspace you are a member of, not only those you own | |
+| | A phone app | |
+
+Have a need that is not here? [Open an issue](https://github.com/mahi80/AgentCollab/issues).
 
 ## Paid support from the author
 
