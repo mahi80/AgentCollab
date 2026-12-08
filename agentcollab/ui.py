@@ -334,7 +334,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
 
     def my_laptops(me: dict) -> list[dict]:
         """This person's laptops that are reporting now: where they can start a worker."""
-        return [m for m in store.list_machines() if m["online"] and m["owner"] == me["name"]]
+        return [m for m in store.list_machines() if m["online"] and m["owner"] == me["name"] and not m.get("hosted")]
 
 
 
@@ -1099,7 +1099,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                        "can": bool(me.get("decides") or r["created_by"] == me["name"])}
                       for r in store.list_rules() if r["room"] == room],
             "laptops": [{"name": m["name"], "owner": m.get("owner") or "", "online": bool(m["online"]),
-                         "version": m.get("version") or "", "clis": m.get("clis") or [],
+                         "hosted": bool(m.get("hosted")), "version": m.get("version") or "",
+                         "clis": m.get("clis") or [],
                          "says": laptop_line(m),
                          "seen": m.get("last_seen"), "accept": m.get("accept") or 0,
                          "accept_in": m.get("accept_in") or [], "repos": m.get("repos") or {},
@@ -1150,7 +1151,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             "tokens": [{"id": t["id"], "name": t.get("name") or "", "made": t["created_at"], "used": t.get("last_used")}
                        for t in (store.list_person_tokens(me["name"]) if person else [])],
             "laptops": [{"name": m["name"], "online": bool(m["online"]), "seen": m.get("last_seen")}
-                        for m in machines if isinstance(m, dict) and m.get("owner") == me["name"]],
+                        for m in machines if isinstance(m, dict) and m.get("owner") == me["name"]
+                        and not m.get("hosted")],
             "people": [{"name": x["name"], "access": x.get("access") or "", "emails": x.get("emails") or [],
                         "agents": len(x.get("agents") or []), "laptops": x.get("laptops") or [],
                         "operator": bool(x.get("operator")), "gone": bool(x.get("disabled")),

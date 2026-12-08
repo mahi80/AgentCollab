@@ -158,21 +158,27 @@ export default function Activity({ room, tick }: { room: string; tick: number })
         </>)}
 
         {part === "laptops" && (<>
-          <section className="block">
-            <h2>Laptops</h2>
-            {d.laptops.length === 0 && <p className="quiet">No laptop runs the daemon. On the laptop with the code and the agent CLIs: <code>agentcollab daemon --repo .</code> with that laptop's token.</p>}
-            <ul className="rows tall">{d.laptops.map((m) => (
+          {[{ key: "hosted", title: "Hosted runners", list: d.laptops.filter((m) => m.hosted),
+              none: "", note: "The platform's machines: each agent there runs in a container of its own, with only its own token." },
+            { key: "laptops", title: "Laptops", list: d.laptops.filter((m) => !m.hosted),
+              none: "No laptop runs the daemon. On the laptop with the code and the agent CLIs: agentcollab daemon --repo . with that laptop's token.", note: "" }]
+            .filter((g) => g.key === "laptops" || g.list.length > 0).map((g) => (
+          <section className="block" key={g.key}>
+            <h2>{g.title}</h2>
+            {g.note && <p className="quiet">{g.note}</p>}
+            {g.list.length === 0 && g.none && <p className="quiet">{g.none}</p>}
+            <ul className="rows tall">{g.list.map((m) => (
               <li key={m.name}>
                 <span className={`state ${m.online ? "idle" : ""}`}>{m.online ? "Reporting" : "Silent"}</span>
-                <span className="grow"><b>{m.name}</b> <span className="quiet">{m.owner || "nobody"}'s{!m.online && m.seen ? `, last heard from ${ago(m.seen)}` : ""}.
+                <span className="grow"><b>{m.name}</b> <span className="quiet">{m.hosted ? "hosted" : `${m.owner || "nobody"}'s`}{!m.online && m.seen ? `, last heard from ${ago(m.seen)}` : ""}.
                   {m.accept ? ` Takes ${m.accept} of the hub's agents${m.accept_in.length ? ` in ${m.accept_in.join(", ")}` : ""}.` : " Takes none of the hub's agents."}</span>
                   {m.says && <span className="because">{m.says}</span>}
-                  <span className="because">Clones: {Object.entries(m.repos).map(([w, p]) => `${w} at ${p}`).join(", ") || "none"}</span>
+                  {!m.hosted && <span className="because">Clones: {Object.entries(m.repos).map(([w, p]) => `${w} at ${p}`).join(", ") || "none"}</span>}
                   {m.workers.map((w, i) => <span key={i} className="because">{w.agent}{w.project ? ` in ${w.project}` : ""}: {w.state}{w.restarts ? `, started ${w.restarts} times over` : ""}{w.error ? <em className="bad"> {w.error}</em> : null}</span>)}
                 </span>
               </li>
             ))}</ul>
-          </section>
+          </section>))}
           <section className="block">
             <h2>Running now</h2>
             <p className="quiet">Instances seen in the last five minutes.</p>

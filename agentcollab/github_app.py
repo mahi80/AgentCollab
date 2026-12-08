@@ -110,6 +110,9 @@ class InstallationGitHub(GitHub):
     def enabled(self) -> bool:
         return bool(self.installation)
 
+    def git_token(self) -> str:
+        return self.app.token(self.installation)
+
     def _req(self, method: str, path: str, **kw) -> httpx.Response:
         self.http.headers["Authorization"] = f"Bearer {self.app.token(self.installation)}"
         return super()._req(method, path, **kw)

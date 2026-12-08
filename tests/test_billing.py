@@ -87,6 +87,8 @@ def test_an_owner_upgrades_with_a_upi_mandate_and_the_plan_follows(made):
     p, browser, fake, sign_in = made
     page = browser.get("/billing/acme").text
     assert "Choose Pro" in page and "Choose Team" in page and "₹2,499.00 a month" in page
+    assert "What tokens get you" in page and "15 to 30 decks, 6 to 15 features, up to 1 small app" in page
+    assert "a fifth to half of a small app" in page
     r, order = upgrade(browser, fake)
     setup = fake.bodies("/checkout/v2/pay")[-1]
     assert setup["amount"] == 249_900 and setup["paymentFlow"]["type"] == "SUBSCRIPTION_CHECKOUT_SETUP"

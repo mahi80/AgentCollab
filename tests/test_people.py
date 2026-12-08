@@ -262,7 +262,8 @@ def test_a_laptops_own_token_serves_that_laptop_and_nothing_else(hub, admin, lap
     made = ravi.add_machine("ravi-mac")
     assert made["token"].startswith("ac_mch_") and made["owner"] == "ravi" and made["online"] is False
     box = Client(hub, made["token"])
-    assert box.machine_whoami() == {"name": "ravi-mac", "owner": "ravi"} and ravi.machine_whoami() is None
+    assert box.machine_whoami() == {"name": "ravi-mac", "owner": "ravi", "hosted": False}
+    assert ravi.machine_whoami() is None
     assert box.machine_projects("ravi-mac") == [{"name": "shop", "repo": "mahi80/shop"}]
     # it is no person and no agent: everything else is closed to it
     for path in ("/api/me", "/api/agents", "/api/rooms", "/api/approvals", "/api/people", "/api/me/tokens"):

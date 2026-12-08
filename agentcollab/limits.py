@@ -85,13 +85,14 @@ class Gate:
     """ASGI middleware: refuses a request body above `max_body` bytes (declared, or counted while it streams in)
     and counts every answer by method and status class for /metrics."""
 
-    def __init__(self, app, max_body: int, counts: Counter):
-        self.app, self.max_body, self.counts = app, max_body, counts
+    def __init__(self, app, max_body: int, counts: Counter, big: dict[str, int] | None = None):
+        self.app, self.max_body, self.counts, self.big = app, max_body, counts, big or {}
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         method, seen, too_large, answered = scope.get("method", "GET"), 0, False, False
+        limit = next((n for prefix, n in self.big.items() if scope.get("path", "").startswith(prefix)), self.max_body)
 
         async def answer(message):
             nonlocal answered
@@ -109,7 +110,7 @@ class Gate:
             await send({"type": "http.response.body", "body": body})
 
         declared = dict(scope.get("headers") or []).get(b"content-length", b"")
-        if declared.isdigit() and int(declared) > self.max_body:
+        if declared.isdigit() and int(declared) > limit:
             return await refuse()
 
         async def counted_receive():
@@ -117,7 +118,7 @@ class Gate:
             message = await receive()
             if message["type"] == "http.request":
                 seen += len(message.get("body") or b"")
-                if seen > self.max_body:      # stop feeding the app: to it, the client has gone away
+                if seen > limit:              # stop feeding the app: to it, the client has gone away
                     too_large = True
                     return {"type": "http.disconnect"}
             return message

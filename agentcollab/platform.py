@@ -42,7 +42,7 @@ from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from . import db as dbmod
-from .billing import MAX_DEBIT, Billing, PaymentError, PhonePe, rupees
+from .billing import MAX_DEBIT, Billing, PaymentError, PhonePe, buys, guide_rows, rupees
 from .gateway import Gateway
 from .github import GitHub, GitHubError, verify_signature
 from .github_app import GitHubApp
@@ -636,7 +636,8 @@ cannot afford to lose; your code lives in your own repositories.</p>
             plans = "".join(
                 f"<tr><td><b>{p.title()}</b></td><td>{rupees(bl.prices[p]) + ' a month' if bl.prices[p] else 'free'}"
                 f"</td><td>{lim['projects'] or 'any'} projects, {lim['agents'] or 'any'} agents, "
-                f"{lim['people'] or 'any'} people, {lim['tokens']:,} tokens</td><td>"
+                f"{lim['people'] or 'any'} people, {lim['tokens']:,} tokens<br><span class='note'>roughly "
+                f"{buys(lim['tokens'])}</span></td><td>"
                 + ("current" if p == t["plan"] else (
                     f"<form method='post' action='{base(request)}/billing/{slug}/upgrade'>"
                     f"<input type='hidden' name='csrf' value='{csrf(email)}'><button name='plan' value='{p}'>"
@@ -648,6 +649,7 @@ cannot afford to lose; your code lives in your own repositories.</p>
                 + f"</td><td>{c['state']}</td><td>"
                 + (f"<a href='{base(request)}/billing/{slug}/invoice/{c['order_id']}'>Invoice</a>"
                    if c["state"] == "paid" else "") + "</td></tr>" for c in bl.charges(slug))
+            guide = "".join(f"<tr><td>{html.escape(w)}</td><td>{t_}</td><td>{n}</td></tr>" for w, t_, n in guide_rows())
             cancel = (f"<form method='post' action='{base(request)}/billing/{slug}/cancel'>"
                       f"<input type='hidden' name='csrf' value='{csrf(email)}'><button class='link'>Cancel the paid "
                       f"plan</button></form>" if b and b["state"] in ("active", "pending") else "")
@@ -658,6 +660,13 @@ cannot afford to lose; your code lives in your own repositories.</p>
 {f'<p class="error">{html.escape(error)}</p>' if error else ''}
 {'' if bl.on else '<p class="note">Payments are not switched on for this platform yet.</p>'}
 <table><tr><th>Plan</th><th>Price</th><th>Includes</th><th></th></tr>{plans}</table>
+<h2>What tokens get you</h2>
+<p class="note">Rough guides: agents re-read the code and documents they work on, so a large repository, a stronger
+model or more review rounds take more. Agents that run on your own laptop with your own Claude or ChatGPT plan use
+none of these.</p>
+<table><tr><th>Work</th><th>Tokens, roughly</th><th>In 1 million tokens</th></tr>
+{guide}
+</table>
 <p class="note">Prices include 18% GST. A paid plan's tokens beyond what it includes cost {rupees(bl.rate)} per million,
 added to the next month's payment; one payment is at most {rupees(MAX_DEBIT)}. You approve the monthly payment once
 in your UPI app; PhonePe tells you a day before each one.</p>
@@ -753,13 +762,44 @@ in your UPI app; PhonePe tells you a day before each one.</p>
                 f"<select name='plan'>{options(t['plan'])}</select>"
                 f"<button name='status' value='{'suspended' if t['status'] == 'active' else 'active'}'>"
                 f"{'Pause' if t['status'] == 'active' else 'Resume'}</button>"
-                f"<button name='status' value='{t['status']}'>Save plan</button></form></td></tr>"
+                f"<button name='status' value='{t['status']}'>Save plan</button></form>"
+                f"<form method='post' action='{base(request)}/console/{t['slug']}/runner'>"
+                f"<input type='hidden' name='csrf' value='{csrf(email)}'>"
+                f"<input name='name' value='hosted-runner-1' aria-label='Runner name' size='14'>"
+                f"<button>Runner token</button></form></td></tr>"
                 for t in me.tenants())
             return page("Owner console", f"""
 <h1>Workspaces</h1>
 <p class="lede">{len(me.tenants())} workspaces, {len(me.hubs)} running.</p>
 <table><tr><th>Workspace</th><th>Owner</th><th>Plan</th><th>Status</th><th>Since</th><th></th></tr>{rows}</table>
 <p><a href="{base(request)}/spaces">Back</a></p>""")
+
+        @app.post("/console/{slug}/runner", response_class=HTMLResponse)
+        async def console_runner(request: Request, slug: str, name: str = Form("hosted-runner-1"),
+                                 token: str = Form("", alias="csrf")):
+            """A hosted runner's token for one workspace: it reports as that machine there, and nothing else."""
+            email = me.who(request)
+            t = me.tenant(slug)
+            if email not in me.owners or not hmac.compare_digest(token, csrf(email)) or not t:
+                return RedirectResponse(base(request) + "/", 303)
+            hub = await me.hub(slug)
+            try:
+                m, secret = hub.state.store.claim_machine(name.strip(), t["owner_name"], hosted=True)
+            except Exception as e:  # noqa: BLE001  a name that is taken or not a name: said as it is
+                return page("Runner", f"<p class='error'>{html.escape(str(e))}</p><p><a href='{base(request)}/console'>"
+                                      "Back</a></p>", 400)
+            hub.state.store.audit(email, "runner.token", m["name"], {"by": "platform"})
+            url = f"https://{slug}.{me.domain}"
+            return page("Runner token", f"""
+<h1>Runner token for {html.escape(t['name'])}</h1>
+<p class="lede">Shown this once. Asking again replaces it, and the old one stops working.</p>
+<table><tr><th>Workspace URL</th><td><code>{url}</code></td></tr>
+<tr><th>Machine</th><td><code>{html.escape(m['name'])}</code> (hosted)</td></tr>
+<tr><th>Machine token</th><td><code>{html.escape(secret)}</code></td></tr>
+<tr><th>Clone through</th><td><code>{url}/git/{{repo}}.git</code></td></tr></table>
+<p class="note">Add these to the runner's configuration (deploy/runner/README.md). The runner's own name must be
+<code>{html.escape(m['name'])}</code>.</p>
+<p><a href="{base(request)}/console">Back</a></p>""")
 
         @app.post("/console/{slug}")
         async def console_set(request: Request, slug: str, status: str = Form(""), plan: str = Form(""),

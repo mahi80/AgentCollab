@@ -305,7 +305,8 @@ create table if not exists machines(            -- a daemon on somebody's comput
     accept_in text not null default '[]',         -- ... and for which projects ([]: every project it has a clone of)
     signed_out text not null default '{}',        -- CLI -> when a run there said it is not signed in
     self_update integer not null default 0,       -- 1: its owner has it keep itself on the hub's version
-    update_note text not null default ''          -- what it last did, or could not do, about its own version
+    update_note text not null default '',         -- what it last did, or could not do, about its own version
+    hosted integer not null default 0             -- 1: one of the platform's runners, not somebody's laptop
 );
 create table if not exists permission_rules(    -- a person's standing answer to an agent's permission requests
     id integer primary key,
@@ -2285,9 +2286,9 @@ class Store:
         return out
 
     @_atomic
-    def claim_machine(self, name: str, owner: str) -> tuple[dict, str]:
+    def claim_machine(self, name: str, owner: str, hosted: bool | None = None) -> tuple[dict, str]:
         """A token for this laptop's daemon. The laptop becomes `owner`'s if it is nobody's; a token it had
-        stops working. Only its hash is kept."""
+        stops working. Only its hash is kept. `hosted`: it is a runner of the platform's (set or cleared)."""
         check_name(name, "machine name")
         m = self.get_machine(name)
         if m and m["owner"] and m["owner"] != owner:
@@ -2298,6 +2299,8 @@ class Store:
         else:       # known before it ever reported: last seen never
             self._x("insert into machines(name, last_seen, owner, token) values(?,?,?,?)",
                     (name, 0, owner, _kept(token)))
+        if hosted is not None:
+            self._x("update machines set hosted=? where name=?", (int(hosted), name))
         return self.get_machine(name), token
 
     def reserve_machine(self, name: str, owner: str) -> dict:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import collections
 import contextlib
 import hashlib
@@ -20,7 +21,7 @@ from typing import Any
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from . import __version__, a2a, alerts, connectors, design, gitutil, metrics, permissions, plainly, skills
@@ -222,6 +223,7 @@ class TokenIn(In):
 
 class MachineNewIn(In):
     name: str
+    hosted: bool = False                 # a runner of the platform's, not a person's laptop
 
 
 class AgentWorkspacesIn(In):
@@ -1000,7 +1002,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         store.close()
 
     app = FastAPI(title="AgentCollab", version=__version__, lifespan=lifespan)
-    app.add_middleware(Gate, max_body=body_mb * 1024 * 1024, counts=counts)
+    app.add_middleware(Gate, max_body=body_mb * 1024 * 1024, counts=counts,
+                       big={"/git/": int(env.get("AGENTCOLLAB_GIT_MAX_MB") or 500) * 1024 * 1024})
     app.state.failures, app.state.counts = failures, counts
     app.state.store = store
     app.state.permission_keeps = 3600.0  # a permission request nobody answered is withdrawn after this long
@@ -4388,12 +4391,82 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await events.emit("agent", {"name": agent})
         return {"removed": agent}
 
+    # ---------- git over the hub, for workers that hold no GitHub credential (gitproxy.py) ----------
+    app.state.git_transport = None             # tests put GitHub's stand-in here
+
+    @app.api_route("/git/{owner}/{repo}.git/{rest:path}", methods=["GET", "POST"], include_in_schema=False)
+    async def git_proxy(request: Request, owner: str, repo: str, rest: str,
+                        authorization: str | None = Header(default=None)):
+        from . import gitproxy
+        def say(status: int, text: str) -> PlainTextResponse:
+            return PlainTextResponse(text + "\n", status, headers={"WWW-Authenticate": 'Basic realm="AgentCollab"'}
+                                     if status == 401 else None)
+        address = request.client.host if request.client else ""
+        token = presented(authorization, None) or ""
+        if authorization and authorization.lower().startswith("basic "):   # git may send the token as a password
+            with contextlib.suppress(ValueError, UnicodeDecodeError):
+                token = base64.b64decode(authorization[6:]).decode().partition(":")[2]
+        who = known(token, address) if token else None
+        if not who or who.get("disabled"):
+            return say(401, "AgentCollab: an agent's token of this hub is needed (Authorization: Bearer)")
+        who = {**who, "workspaces": bounded(who)}
+        if not gitproxy.REPO.match(owner) or not gitproxy.REPO.match(repo):
+            return say(404, "AgentCollab: no such repository")
+        ws = next((w for w in store.list_workspaces() if (w["repo"] or "").lower() == f"{owner}/{repo}".lower()), None)
+        if not ws:
+            return say(404, f"AgentCollab: {owner}/{repo} is no project's repository on this hub")
+        if not may_enter(who, ws["name"]):
+            return say(403, f"AgentCollab: {who['name']} does not work on {ws['name']}")
+        service = request.query_params.get("service", "") if rest == "info/refs" else rest
+        if service not in gitproxy.SERVICES or (rest != "info/refs" and request.method != "POST"):
+            return say(404, "AgentCollab: only git's smart HTTP is passed on")
+        if not gh.enabled:
+            return say(503, "AgentCollab: this hub has no GitHub access for the project (connect GitHub)")
+        body = await request.body() if request.method == "POST" else b""
+        if service == "git-receive-pack" and request.method == "POST":
+            try:
+                refs = gitproxy.pushed_refs(gitproxy.maybe_gunzip(body, request.headers.get("content-encoding", "")))
+            except (ValueError, OSError):
+                return say(400, "AgentCollab: that is not a git push")
+            why = gitproxy.refused(refs, ws["default_branch"])
+            if why:
+                await log(who["name"], "git.push_refused", ws["name"], {"refs": refs[:10]})
+                return say(403, f"AgentCollab: {why}")
+            await log(who["name"], "git.push", ws["name"], {"refs": refs[:10]})
+        try:
+            credential = await asyncio.to_thread(gh.git_token)
+        except GitHubError as e:
+            return say(503, f"AgentCollab: no GitHub access right now ({str(e)[:160]})")
+        keep = ("content-type", "content-encoding", "accept", "accept-encoding", "git-protocol", "user-agent")
+        headers = {k: v for k, v in request.headers.items() if k.lower() in keep}
+        headers["Authorization"] = gitproxy.basic(credential)
+        client = httpx.AsyncClient(timeout=httpx.Timeout(600, connect=20), transport=app.state.git_transport)
+        url = f"{gitproxy.GITHUB}/{owner}/{repo}.git/{rest}"
+        try:
+            up = await client.send(client.build_request(request.method, url, params=dict(request.query_params),
+                                                        headers=headers, content=body), stream=True)
+        except httpx.HTTPError as e:
+            await client.aclose()
+            return say(502, f"AgentCollab: GitHub did not answer ({type(e).__name__})")
+
+        async def stream():
+            try:
+                async for chunk in up.aiter_bytes():          # decoded: the answer goes on uncompressed
+                    yield chunk
+            finally:
+                await up.aclose()
+                await client.aclose()
+        passed = {k: v for k, v in up.headers.items() if k.lower() in ("content-type", "cache-control", "expires",
+                                                                         "pragma")}
+        return StreamingResponse(stream(), up.status_code, headers=passed)
+
     # ---------- laptops: whose each is, its own token, and what its daemon may ask ----------
     def laptop_view(m: dict) -> dict:
         return {"name": m["name"], "owner": m["owner"], "online": m["online"], "last_seen": m["last_seen"],
                 "host": m["host"], "version": m["version"], "clis": m["clis"], "projects": sorted(m["repos"]),
                 "accept": m["accept"], "accept_in": m["accept_in"],
                 "self_update": bool(m.get("self_update")), "update_note": m.get("update_note") or "",
+                "hosted": bool(m.get("hosted")),
                 "running": sum(1 for f in store.list_fleet(m["name"]) if f["desired"] == "run")}
 
     @app.get("/api/machines")
@@ -4404,8 +4477,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     async def add_machine(body: MachineNewIn, me: dict = Depends(human)):
         """A token for the daemon on one of your laptops. It can report as that laptop and get the tokens of
         the agents asked to run there, and nothing else. Shown once; asking again replaces it."""
-        m, token = store.claim_machine(body.name, me["name"])
-        await log(me["name"], "laptop.token", m["name"])
+        if body.hosted and (hosted or not is_admin(me)):
+            raise HTTPException(403, "the platform makes its own runners" if hosted else
+                                "only an admin adds a hosted runner")
+        m, token = store.claim_machine(body.name, me["name"], hosted=True if body.hosted else None)
+        await log(me["name"], "runner.token" if body.hosted else "laptop.token", m["name"])
         return {**laptop_view(m), "token": token}
 
     @app.delete("/api/machines/{name}")
@@ -4431,7 +4507,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             if not known(token, address):
                 raise HTTPException(401, "missing or invalid token")
             raise HTTPException(404, "this is not a laptop's token")
-        return {"name": m["name"], "owner": m["owner"]}
+        return {"name": m["name"], "owner": m["owner"], "hosted": bool(m.get("hosted"))}
 
     @app.get("/api/machines/{name}/projects")
     async def machine_projects(_: dict = Depends(machine_of)):

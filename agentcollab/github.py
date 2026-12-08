@@ -45,6 +45,10 @@ class GitHub:
     def enabled(self) -> bool:
         return bool(self.token)
 
+    def git_token(self) -> str:
+        """The token git itself uses on this hub's behalf (clone, fetch, push over HTTPS)."""
+        return self.token
+
     def _req(self, method: str, path: str, **kw) -> httpx.Response:
         if not self.enabled:
             raise GitHubError("GitHub is not configured on the hub (set GITHUB_TOKEN)")

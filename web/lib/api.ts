@@ -195,7 +195,7 @@ export type Activity = {
   room: string;
   asked: { id: number; kind: string; word: string; what: string; says?: string; who: string; status: string; at: number; by: string; reason: string; waits_for: string }[];
   rules: { id: number; behavior: string; tool: string; pattern: string; agent: string; room: string; by: string; at: number; can: boolean; says?: string }[];
-  laptops: { name: string; owner: string; online: boolean; version?: string; clis?: string[]; says?: string; seen: number | null; accept: number; accept_in: string[]; repos: Record<string, string>;
+  laptops: { name: string; owner: string; online: boolean; hosted?: boolean; version?: string; clis?: string[]; says?: string; seen: number | null; accept: number; accept_in: string[]; repos: Record<string, string>;
     workers: { agent: string; project: string; state: string; restarts: number; error: string }[] }[];
   sessions: { agent: string; project: string; client: string; host: string; seen: number; cwd: string }[];
   locks: { resource: string; holder: string; can: boolean }[];

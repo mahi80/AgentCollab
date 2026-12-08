@@ -61,6 +61,50 @@ create table if not exists charges (
 """
 
 
+# What model tokens buy, roughly: (work, its short plural, low, high). Agents re-read the code and documents they
+# work on, so most tokens are input; the range is wide because a large repository, a stronger model or more review
+# rounds take more.
+WORK = (
+    ("A consulting answer, a BRD or a design document", "documents", 50_000, 150_000),
+    ("A deck of 10 to 15 slides", "decks", 100_000, 200_000),
+    ("A launch simulation", "simulations", 300_000, 800_000),
+    ("One feature or bug fix in an existing Next.js app, reviewed", "features", 200_000, 500_000),
+    ("A small Next.js app from scratch: a few pages, sign-in, a form, CI", "small apps", 2_000_000, 5_000_000),
+)
+
+
+def tokens_word(n: int) -> str:
+    return f"{n / 1_000_000:g}M" if n >= 1_000_000 else f"{n // 1000}K"
+
+
+def _share(x: float) -> str:
+    return ("a fifth" if x < .25 else "a quarter" if x < .3 else "a third" if x < .4 else "half" if x < .6
+            else "most" if x < .9 else "all")
+
+
+def how_many(tokens: int, low: int, high: int, one: str, many: str) -> str:
+    """'5 to 10 decks', 'up to 1 feature', 'a fifth to half of a small app': how much of a kind of work fits."""
+    least, most = tokens // high, tokens // low
+    if least >= 1:
+        return f"{least} to {most} {many}" if most > least else f"about {least} {one if least == 1 else many}"
+    if most >= 1:
+        return f"up to {most} {one if most == 1 else many}"
+    lo, hi = _share(tokens / high), _share(tokens / low)
+    return f"{lo} to {hi} of a {one}" if lo != hi else f"{lo} of a {one}"
+
+
+def buys(tokens: int) -> str:
+    """A plan's tokens, in work: '15 to 30 decks, 6 to 15 features, up to 1 small app'."""
+    return ", ".join(how_many(tokens, low, high, plural[:-1], plural) for _, plural, low, high in WORK
+                     if plural in ("decks", "features", "small apps"))
+
+
+def guide_rows() -> list[tuple[str, str, str]]:
+    """The billing page's table: (work, tokens it takes, how many fit in a million)."""
+    return [(what, f"{tokens_word(low)} to {tokens_word(high)}",
+             how_many(1_000_000, low, high, plural[:-1], plural)) for what, plural, low, high in WORK]
+
+
 class PaymentError(RuntimeError):
     pass
 
