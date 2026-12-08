@@ -211,6 +211,7 @@ def cmd_worker(args) -> None:
         supervisor=args.command == "orchestrate", adapter=adapter, poll_wait=args.poll,
         fallback=(list(PRESETS[args.fallback]) if args.fallback in PRESETS else shlex.split(args.fallback))
         if getattr(args, "fallback", None) else None,
+        platform_models=bool(getattr(args, "platform_models", False)),
     )
     if args.once:
         w.step(wait=0)
@@ -1043,6 +1044,10 @@ def _worker_args(s) -> None:
     s.add_argument("--ask-permission", action="store_true",
                    help="what the CLI may not do on its own (a shell command, say) waits for your Allow or Deny on "
                         "the hub instead of being refused (claude preset; includes --mcp)")
+    s.add_argument("--platform-models", action="store_true",
+                   default=os.environ.get("AGENTCOLLAB_PLATFORM_MODELS", "") in ("1", "true", "yes"),
+                   help="on the hosted platform: the CLI uses the platform's model keys through the workspace's "
+                        "gateway, counted against the workspace (env AGENTCOLLAB_PLATFORM_MODELS=1)")
     s.add_argument("--fallback", default=os.environ.get("AGENTCOLLAB_FALLBACK") or None,
                    help="a preset or a command line a builder's run goes to when its own CLI is out of tokens or "
                         "calls, e.g. qwen with AGENTCOLLAB_FALLBACK_URL/_MODEL/_KEY pointing at an open model "

@@ -14,6 +14,8 @@ Settings (the platform's own; a workspace never sees them):
     AGENTCOLLAB_GOOGLE_CLIENT_ID / _SECRET   Google sign-in (redirect URI: https://app.<domain>/auth/google)
     AGENTCOLLAB_DATABASE_URL      PostgreSQL (one schema per workspace), else a SQLite folder
     AGENTCOLLAB_PLATFORM_PLAN     the plan a new workspace starts on (default: free)
+    AGENTCOLLAB_GATEWAY_ANTHROPIC_KEY / _OPENAI_KEY / _OPENROUTER_KEY   the platform's model keys (gateway.py)
+    AGENTCOLLAB_GATEWAY_SWARM_MODEL   the OpenRouter model a workspace's simulation uses through the gateway
 """
 
 from __future__ import annotations
@@ -37,13 +39,16 @@ from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from . import db as dbmod
+from .gateway import Gateway
 from .signin import Google, SignInError
 
 # What each plan allows. None: no limit.
+# What each plan allows: projects, agents and people in the workspace, and the model tokens it may use a month
+# through the platform's gateway. None: no limit.
 PLANS: dict[str, dict[str, int | None]] = {
-    "free": {"projects": 2, "agents": 6, "people": 3},
-    "pro": {"projects": 20, "agents": 40, "people": 15},
-    "team": {"projects": None, "agents": None, "people": None},
+    "free": {"projects": 2, "agents": 6, "people": 3, "tokens": 2_000_000},
+    "pro": {"projects": 20, "agents": 40, "people": 15, "tokens": 50_000_000},
+    "team": {"projects": None, "agents": None, "people": None, "tokens": None},
 }
 RESERVED = {"app", "www", "api", "admin", "console", "platform", "mail", "smtp", "status", "docs", "help", "support",
             "static", "auth", "login", "signup", "billing", "dashboard", "hub", "agentcollab", "blog", "cdn", "ns1",
@@ -86,7 +91,8 @@ class Platform:
 
     def __init__(self, domain: str, database: str, key: str, owners: list[str] | None = None,
                  google: Google | None = None, files_root: str | Path = "agentcollab-files",
-                 plan: str = "free", make_hub=None, hub_options: dict | None = None):
+                 plan: str = "free", make_hub=None, hub_options: dict | None = None,
+                 gateway_keys: dict[str, str] | None = None, swarm_model: str = "", gateway_transport=None):
         if len(key or "") < 32:
             raise RuntimeError("AGENTCOLLAB_PLATFORM_KEY must be a random secret of at least 32 characters")
         self.domain = domain.lower().strip(".")
@@ -104,6 +110,8 @@ class Platform:
             Path(database).mkdir(parents=True, exist_ok=True)
             self.db = dbmod.connect(str(Path(database) / "platform.db"))
         self.db.init_schema(SCHEMA)
+        self.gateway = Gateway(self.db, gateway_keys or {}, gateway_transport)
+        self.swarm_model = swarm_model
         self.hubs: dict[str, tuple[Any, contextlib.AsyncExitStack]] = {}
         self.locks: dict[str, asyncio.Lock] = {}
         self.used: dict[str, float] = {}           # hand-off codes already used, until they expire
@@ -177,11 +185,17 @@ class Platform:
     def settings(self, t: dict) -> dict[str, str]:
         """All a workspace's hub reads as its settings: its address and the platform's sign-in. Nothing of the
         server's own environment (its database, its keys) is in it."""
-        return {
+        out = {
             "AGENTCOLLAB_PUBLIC_URL": f"https://{t['slug']}.{self.domain}",
             "AGENTCOLLAB_PLATFORM_SIGNIN": f"https://app.{self.domain}/go/{t['slug']}",
             "AGENTCOLLAB_SWARM_URL": "off",          # no model on the server's own machine for a workspace
         }
+        if "openrouter" in self.gateway.keys and self.swarm_model:
+            # the hub's own model calls (the simulation) go through the gateway too, counted like the agents'
+            out.update({"AGENTCOLLAB_SWARM_URL": f"https://{t['slug']}.{self.domain}/llm/openrouter/v1",
+                        "AGENTCOLLAB_SWARM_MODEL": self.swarm_model,
+                        "AGENTCOLLAB_SWARM_KEY": self.admin_token(t["slug"])})
+        return out
 
     async def hub(self, slug: str):
         """The workspace's hub, started on first use and kept running."""
@@ -219,6 +233,7 @@ class Platform:
     async def close(self) -> None:
         for slug in list(self.hubs):
             await self.stop(slug)
+        await self.gateway.close()
         self.db.close()
 
     # ---------- signing ----------
@@ -286,6 +301,9 @@ class Platform:
                 return await send({"type": "websocket.close", "code": 4404})
             return await JSONResponse({"detail": why}, status_code=404 if not t else 403)(scope, receive, send)
         app = await self.hub(slug)
+        if scope["type"] == "http" and scope["path"].startswith("/llm/"):
+            return await self.gateway(scope, receive, send, slug, app.state.store,
+                                      PLANS.get(t["plan"], PLANS["free"]).get("tokens"))
         return await app(scope, receive, send)
 
     # ---------- the platform's own pages ----------
@@ -372,7 +390,8 @@ Nothing of it is shared with anybody else's.</p>
             mine = me.tenants(email)
             rows = "".join(
                 f"<li><a href='{base(request)}/go/{t['slug']}'><b>{html.escape(t['name'])}</b>"
-                f"<span>{t['slug']}.{me.domain}</span></a>"
+                f"<span>{t['slug']}.{me.domain} · {me.gateway.used(t['slug'])['tokens']:,} tokens this month"
+                f"</span></a>"
                 f"{' <em>paused</em>' if t['status'] != 'active' else ''}</li>" for t in mine)
             console = f"<p><a href='{base(request)}/console'>Owner console</a></p>" if email in me.owners else ""
             return page("Your workspaces", f"""
@@ -426,7 +445,8 @@ Nothing of it is shared with anybody else's.</p>
                 return RedirectResponse(base(request) + "/", 303)
             rows = "".join(
                 f"<tr><td><b>{t['slug']}</b><br>{html.escape(t['name'])}</td><td>{html.escape(t['owner_email'])}</td>"
-                f"<td>{t['plan']}</td><td>{t['status']}{' · running' if t['slug'] in me.hubs else ''}</td>"
+                f"<td>{t['plan']}<br>{me.gateway.used(t['slug'])['tokens']:,} tokens</td>"
+                f"<td>{t['status']}{' · running' if t['slug'] in me.hubs else ''}</td>"
                 f"<td>{time.strftime('%Y-%m-%d', time.gmtime(t['created_at']))}</td><td>"
                 f"<form method='post' action='{base(request)}/console/{t['slug']}'>"
                 f"<input type='hidden' name='csrf' value='{csrf(email)}'>"
@@ -489,7 +509,10 @@ def from_env() -> Platform:
     database = env.get("AGENTCOLLAB_DATABASE_URL") or env.get("AGENTCOLLAB_DB") or "agentcollab-platform"
     if database.endswith(".db"):
         database = str(Path(database).with_suffix(""))      # a folder: platform.db and a file per workspace
+    from .gateway import PROVIDERS
     return Platform(env["AGENTCOLLAB_PLATFORM_DOMAIN"], database, env.get("AGENTCOLLAB_PLATFORM_KEY", ""),
                     owners=env.get("AGENTCOLLAB_PLATFORM_OWNERS", "").lower().split(","),
                     files_root=env.get("AGENTCOLLAB_FILES") or "agentcollab-files",
-                    plan=env.get("AGENTCOLLAB_PLATFORM_PLAN", "free"))
+                    plan=env.get("AGENTCOLLAB_PLATFORM_PLAN", "free"),
+                    gateway_keys={p: env.get(c["env"], "") for p, c in PROVIDERS.items()},
+                    swarm_model=env.get("AGENTCOLLAB_GATEWAY_SWARM_MODEL", ""))

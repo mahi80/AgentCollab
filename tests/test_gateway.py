@@ -1,0 +1,134 @@
+"""The platform's model gateway: a workspace's token in, the platform's key out, every call counted."""
+import json
+import uuid
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from agentcollab import platform as plat
+from agentcollab.gateway import scan
+from tests.conftest import PG_URL
+from tests.test_platform import DOMAIN, KEY, FakeGoogle, at
+
+KEYS = {"anthropic": "sk-ant-PLATFORM", "openai": "sk-PLATFORM", "openrouter": "sk-or-PLATFORM"}
+
+
+def upstream(seen):
+    def answer(request: httpx.Request):
+        seen.append(request)
+        body = json.loads(request.content or b"{}")
+        if request.url.host == "api.anthropic.com" and body.get("stream"):
+            events = [{"type": "message_start", "message": {"model": body["model"], "usage": {
+                "input_tokens": 120, "cache_read_input_tokens": 30, "output_tokens": 1}}},
+                {"type": "content_block_delta", "delta": {"text": "hi"}},
+                {"type": "message_delta", "usage": {"output_tokens": 45}}]
+            text = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
+            return httpx.Response(200, text=text, headers={"content-type": "text/event-stream"})
+        if request.url.host == "openrouter.ai" and body.get("stream"):
+            assert body["stream_options"]["include_usage"] is True
+            text = ('data: {"model":"qwen","choices":[{"delta":{"content":"x"}}]}\n\n'
+                    'data: {"model":"qwen","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5}}\n\n'
+                    "data: [DONE]\n\n")
+            return httpx.Response(200, text=text, headers={"content-type": "text/event-stream"})
+        return httpx.Response(200, json={"model": body.get("model"), "choices": [{"message": {"content": "ok"}}],
+                                         "usage": {"prompt_tokens": 7, "completion_tokens": 3}})
+    return httpx.MockTransport(answer)
+
+
+@pytest.fixture
+def gw(tmp_path):
+    seen = []
+    slug = f"gw-{uuid.uuid4().hex[:8]}"
+    p = plat.Platform(DOMAIN, PG_URL or str(tmp_path / "platform"), KEY, google=FakeGoogle(),
+                      files_root=tmp_path / "files", hub_options={"reap_interval": 3600}, gateway_keys=KEYS,
+                      swarm_model="qwen/qwen3", gateway_transport=upstream(seen))
+    t = p.create(slug, "Acme", "mahi@example.com")
+    with TestClient(p) as c:
+        admin = {"X-Agent-Token": p.admin_token(t["slug"])}
+        token = c.post(f"{at(slug)}/api/agents", headers=admin, json={"name": "claude-1"}).json()["token"]
+        yield p, c, token, seen, slug
+    if PG_URL:
+        import psycopg
+        with psycopg.connect(PG_URL, autocommit=True) as conn:
+            conn.execute(f'drop schema if exists "t_{slug.replace("-", "_")}" cascade')
+            conn.execute("delete from platform.tenants where slug=%s", (slug,))
+            conn.execute("delete from platform.usage where slug=%s", (slug,))
+
+
+def test_the_platforms_key_goes_out_and_the_workspaces_token_does_not(gw):
+    p, c, token, seen, slug = gw
+    r = c.post(f"{at(slug)}/llm/openai/v1/chat/completions", headers={"Authorization": f"Bearer {token}"},
+               json={"model": "gpt-5", "messages": []})
+    assert r.status_code == 200 and r.json()["choices"][0]["message"]["content"] == "ok"
+    out = seen[-1]
+    assert str(out.url) == "https://api.openai.com/v1/chat/completions"
+    assert out.headers["authorization"] == "Bearer sk-PLATFORM" and token not in str(out.headers)
+    assert "cookie" not in out.headers
+    used = p.gateway.used(slug)
+    assert (used["requests"], used["input_tokens"], used["output_tokens"]) == (1, 7, 3)
+    row = p.gateway.db.query("select * from usage where slug=?", (slug,))[0]
+    assert (row["agent"], row["model"], row["provider"]) == ("claude-1", "gpt-5", "openai")
+
+
+def test_streams_pass_through_and_are_counted(gw):
+    p, c, token, seen, slug = gw
+    r = c.post(f"{at(slug)}/llm/anthropic/v1/messages", headers={"x-api-key": token},
+               json={"model": "claude-sonnet", "stream": True, "messages": []})
+    assert r.status_code == 200 and "message_delta" in r.text
+    assert seen[-1].headers["x-api-key"] == "sk-ant-PLATFORM"
+    r = c.post(f"{at(slug)}/llm/openrouter/v1/chat/completions", headers={"Authorization": f"Bearer {token}"},
+               json={"model": "qwen", "stream": True, "messages": []})
+    assert r.status_code == 200 and "[DONE]" in r.text
+    assert str(seen[-1].url) == "https://openrouter.ai/api/v1/chat/completions"
+    models = {(m["provider"], m["model"]): m for m in p.gateway.used(slug)["models"]}
+    assert models[("anthropic", "claude-sonnet")]["input_tokens"] == 150
+    assert models[("anthropic", "claude-sonnet")]["output_tokens"] == 45
+    assert (models[("openrouter", "qwen")]["input_tokens"], models[("openrouter", "qwen")]["output_tokens"]) == (10, 5)
+
+
+def test_strangers_unknown_providers_missing_keys_and_the_budget(gw, monkeypatch):
+    p, c, token, seen, slug = gw
+    url = f"{at(slug)}/llm/openai/v1/chat/completions"
+    assert c.post(url, json={"model": "m"}).status_code == 401
+    assert c.post(url, headers={"Authorization": "Bearer sk-someone-elses"}, json={}).status_code == 401
+    assert c.post(f"{at(slug)}/llm/mistral/v1/x", headers={"x-api-key": token}).status_code == 404
+    p.gateway.keys.pop("openai")
+    assert c.post(url, headers={"x-api-key": token}, json={}).status_code == 503
+    p.gateway.keys["openai"] = KEYS["openai"]
+    monkeypatch.setitem(plat.PLANS["free"], "tokens", 15)
+    assert c.post(url, headers={"x-api-key": token}, json={"model": "m"}).status_code == 200     # 10 tokens
+    assert c.post(url, headers={"x-api-key": token}, json={"model": "m"}).status_code == 200     # 20: now over
+    r = c.post(url, headers={"x-api-key": token}, json={"model": "m"})
+    assert r.status_code == 402 and "used its 15 tokens" in r.text
+    assert len(seen) == 2
+    used = c.get(f"{at(slug)}/llm/usage", headers={"x-api-key": token}).json()
+    assert used["tokens"] == 20 and used["budget"] == 15 and used["providers"] == ["anthropic", "openai", "openrouter"]
+    assert c.get(f"{at(slug)}/llm/usage").status_code == 401
+
+
+def test_a_workspaces_simulation_uses_the_gateway_with_its_own_token(gw):
+    p, c, token, seen, slug = gw
+    env = p.hubs[slug][0].state.env
+    assert env["AGENTCOLLAB_SWARM_URL"] == f"https://{slug}.{DOMAIN}/llm/openrouter/v1"
+    assert env["AGENTCOLLAB_SWARM_KEY"] == p.admin_token(slug) and "sk-or" not in json.dumps(dict(env))
+
+
+def test_usage_is_found_wherever_a_provider_puts_it():
+    seen = {"in": 0, "out": 0, "model": ""}
+    scan({"type": "response.completed", "response": {"model": "o4", "usage": {"input_tokens": 9,
+                                                                               "output_tokens": 4}}}, seen)
+    assert seen == {"in": 9, "out": 4, "model": "o4"}
+
+
+def test_a_worker_can_use_the_platforms_models_with_its_own_token(agent, monkeypatch):
+    from agentcollab.worker import Worker
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-the-laptops-own")
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    a = agent("builder", "claude-code")
+    w = Worker(client=a, name="builder", command=["true"], platform_models=True)
+    env = w._env()
+    assert env["ANTHROPIC_BASE_URL"] == a.url.rstrip("/") + "/llm/anthropic"
+    assert env["ANTHROPIC_AUTH_TOKEN"] == a.token and env["ANTHROPIC_API_KEY"] == ""
+    assert env["OPENAI_BASE_URL"].endswith("/llm/openai/v1") and env["OPENAI_API_KEY"] == a.token
+    assert "ANTHROPIC_BASE_URL" not in Worker(client=a, name="builder", command=["true"])._env()

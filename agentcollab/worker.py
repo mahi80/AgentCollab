@@ -357,6 +357,7 @@ class Worker:
     stdin_prompt: bool | None = None  # a prompt too long for a command line goes to the CLI on stdin (None: when
     #                                   the CLI is one that is known to read it there)
     fallback: list[str] | None = None  # a CLI to run a builder's prompt on when its own is out of tokens or calls
+    platform_models: bool = False    # the CLI uses the hosted platform's model keys, through its workspace's gateway
     name: str = ""
     log: callable = print
 
@@ -517,7 +518,18 @@ class Worker:
                 "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "0", **envguard.for_agents(), "AGENTCOLLAB_URL": self.client.url,
                 "AGENTCOLLAB_TOKEN": self.client.token, "AGENTCOLLAB_AGENT": self.name,
                 "AGENTCOLLAB_HERE": os.path.abspath(cwd or self.cwd or os.getcwd()),
-                "AGENTCOLLAB_OWN": "1" if edits else "0", **self._task_env.get(cwd or "", {})}
+                "AGENTCOLLAB_OWN": "1" if edits else "0", **self.gateway_env(), **self._task_env.get(cwd or "", {})}
+
+    def gateway_env(self) -> dict:
+        """With platform_models: the agent's CLI calls the models through its workspace's gateway on the hosted
+        platform, with this agent's own token where a provider's key would go. The platform's keys are never
+        here; what it uses is counted against the workspace."""
+        if not self.platform_models:
+            return {}
+        llm, token = self.client.url.rstrip("/") + "/llm", self.client.token
+        return {"ANTHROPIC_BASE_URL": f"{llm}/anthropic", "ANTHROPIC_AUTH_TOKEN": token, "ANTHROPIC_API_KEY": "",
+                "OPENAI_BASE_URL": f"{llm}/openai/v1", "OPENAI_API_KEY": token,
+                "OPENROUTER_BASE_URL": f"{llm}/openrouter/v1", "OPENROUTER_API_KEY": token}
 
     def _run_cli(self, prompt: str, cwd: str | None = None, edits: bool = False,
                  on_stdin: bool = False, halt: threading.Event | None = None,
