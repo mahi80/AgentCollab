@@ -144,3 +144,21 @@ def drift(prices: dict[str, dict], rates: dict[str, float]) -> list[dict]:
         out.append({"key": key, "id": p["id"], "in": round(p["in"], 3), "out": round(p["out"], 3), "costs": costs,
                     "charged": charged, "off": round(off, 2), "flag": abs(off) > DRIFT and key != BASE})
     return out
+
+
+def forecast(days: list[dict], week_cap: int | None, month_so_far: int, now: float | None = None) -> dict:
+    """Where this pace leads: the average of the last seven days, carried over a week and to the month's end.
+    `days` is Gateway.daily (oldest first). Past the weekly allowance the rest is extra usage, so that is
+    what a paid plan would be billed for."""
+    import calendar  # pylint: disable=import-outside-toplevel
+    import time  # pylint: disable=import-outside-toplevel
+    now = now or time.time()
+    pace = sum(d["credits"] for d in days[-7:]) / 7
+    t = time.gmtime(now)
+    left = calendar.monthrange(t.tm_year, t.tm_mon)[1] - t.tm_mday
+    week = round(pace * 7)
+    over_week = max(0, week - week_cap) if week_cap is not None else 0
+    return {"pace": round(pace), "week": week, "week_cap": week_cap,
+            "share": (week / week_cap if week_cap else None),
+            "month": round(month_so_far + pace * left), "days_left": left,
+            "extra_month": round(over_week * (left + 1) / 7)}

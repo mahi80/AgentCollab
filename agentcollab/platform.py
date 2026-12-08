@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import calendar
 import contextlib
 import hashlib
 import hmac
@@ -613,7 +614,8 @@ cannot afford to lose; your code lives in your own repositories.</p>
                 f"<span>{t['slug']}.{me.domain} · {me.gateway.used(t['slug'])['tokens']:,} tokens this month"
                 f"</span></a>"
                 f"{' <em>paused</em>' if t['status'] != 'active' else ''}"
-                + f"<small><a href='{base(request)}/billing/{t['slug']}'>Billing</a></small>"
+                + f"<small><a href='{base(request)}/usage/{t['slug']}'>Usage</a> · "
+                f"<a href='{base(request)}/billing/{t['slug']}'>Billing</a></small>"
                 + (("<small>GitHub connected</small>" if t.get("github_installation") else
                     f"<small><a href='{base(request)}/github/connect/{t['slug']}'>Connect GitHub</a></small>")
                    if me.github_app else "") + "</li>" for t in mine)
@@ -787,7 +789,8 @@ cannot afford to lose; your code lives in your own repositories.</p>
 <h1>{html.escape(t['name'])}: billing</h1>
 <p class="lede">Plan <b>{t['plan'].title()}</b>{f' · {state}' if state else ''}. Credits used in the last five hours:
 {stand['five_hours']:,} of {allowance(stand['window'])}; in the last seven days: {stand['week']:,} of
-{allowance(stand['week_cap'])}.{frees} Model tokens this month: {used:,}{extra_said}.</p>
+{allowance(stand['week_cap'])}.{frees} Model tokens this month: {used:,}{extra_said}.
+<a href="{base(request)}/usage/{slug}">See usage by day, model and agent</a>.</p>
 {f'<p class="error">{html.escape(error)}</p>' if error else ''}
 {'' if bl.on else '<p class="note">Payments are not switched on for this platform yet.</p>'}
 <table><tr><th>Plan</th><th>Price</th><th>Includes</th><th></th></tr>{plans}</table>
@@ -815,6 +818,74 @@ in your UPI app; PhonePe tells you a day before each one.</p>
 {f'<table><tr><th>Month</th><th>Plan</th><th>Amount</th><th>State</th><th></th></tr>{rows}</table>' if rows
  else '<p class="note">None yet.</p>'}
 <p><a href="{base(request)}/spaces">Back to your workspaces</a></p>""")
+
+        @app.get("/usage/{slug}", response_class=HTMLResponse)
+        async def usage_page(request: Request, slug: str):
+            _, t = payer(request, slug)
+            if not t:
+                return RedirectResponse(base(request) + "/spaces", 303)
+            gw, bl = me.gateway, me.billing
+            now = time.time()
+            start = time.gmtime(now)
+            month_start = calendar.timegm((start.tm_year, start.tm_mon, 1, 0, 0, 0))
+            days = gw.daily(slug, 14, now)
+            models = gw.spend_by(slug, "model", month_start)
+            agents = gw.spend_by(slug, "agent", month_start)
+            so_far = sum(int(m["credits"] or 0) for m in models)
+            lim = me.limits(slug, t["plan"])
+            f = credits.forecast(days, lim.get("week"), so_far, now)
+            projects: dict[str, str] = {}
+            try:
+                hub = await me.hub(slug)
+                for a in hub.state.store.list_agents():
+                    ws = a.get("workspaces") or []
+                    projects[a["name"]] = ", ".join(ws) or "any project"
+            except Exception:  # noqa: BLE001 # a workspace that will not open still shows its spend
+                log.warning("usage: no agent list for %s", slug, exc_info=True)
+            top = max([d["credits"] for d in days] + [1])
+            bars = "".join(
+                f"<tr><td>{d['day'][5:]}</td><td class='bar'><span style='width:{100 * d['credits'] / top:.1f}%'>"
+                f"</span></td><td>{d['credits']:,}</td></tr>" for d in days)
+
+            def share(n: int) -> str:
+                return f"{100 * n / so_far:.0f}%" if so_far else ""
+            by_model = "".join(
+                f"<tr><td>{html.escape(m['name'] or '?')}</td><td>{int(m['credits']):,}</td>"
+                f"<td>{share(int(m['credits']))}</td><td>{m['calls']:,}</td></tr>" for m in models)
+            by_agent = "".join(
+                f"<tr><td>{html.escape(a['name'] or 'unnamed')}</td><td>{html.escape(projects.get(a['name'], ''))}</td>"
+                f"<td>{int(a['credits']):,}</td><td>{share(int(a['credits']))}</td></tr>" for a in agents)
+            cap = f["week_cap"]
+            if cap is None:
+                pace = f"At this pace a week uses about {f['week']:,} credits; this plan has no weekly limit."
+            else:
+                pace = (f"At this pace a week uses about {f['week']:,} credits, {100 * (f['share'] or 0):.0f}% of the "
+                        f"{cap:,} a week on {t['plan'].title()}.")
+            if f["extra_month"] and t["plan"] != "free":
+                cost = rupees(bl.overage(t["plan"], f["extra_month"])[1])
+                after = (f" That is about {f['extra_month']:,} credits of extra usage before the month ends, roughly "
+                         f"{cost} on the next payment. A lighter model, or the "
+                         f"{'Team' if t['plan'] == 'pro' else 'next'} plan, would bring it down.")
+            elif f["extra_month"]:
+                after = " The free plan stops at the limit and waits for it to free up; Pro carries on."
+            else:
+                after = " That stays within the plan."
+            return page("Usage", f"""
+<h1>{html.escape(t['name'])}: usage</h1>
+<p class="lede">{so_far:,} credits so far this month. The last seven days averaged {f['pace']:,} a day. {pace}{after}
+At this pace the month ends near {f['month']:,} credits.</p>
+<style>.bar{{width:60%}}.bar span{{display:block;height:.8em;background:var(--accent,#2b6);border-radius:2px}}</style>
+<h2>The last 14 days</h2>
+<table><tr><th>Day (UTC)</th><th></th><th>Credits</th></tr>{bars}</table>
+<h2>By model, this month</h2>
+{f'<table><tr><th>Model</th><th>Credits</th><th>Share</th><th>Calls</th></tr>{by_model}</table>' if by_model
+ else '<p class="note">No model calls yet this month.</p>'}
+<h2>By agent, this month</h2>
+{f'<table><tr><th>Agent</th><th>Projects</th><th>Credits</th><th>Share</th></tr>{by_agent}</table>' if by_agent
+ else '<p class="note">None yet.</p>'}
+<p class="note">Credits are tokens weighted by model (see Billing). Usage recorded before version 0.69 has no model or
+agent, so it shows as "?" and "unnamed".</p>
+<p><a href="{base(request)}/billing/{slug}">Billing</a> · <a href="{base(request)}/spaces">Your workspaces</a></p>""")
 
         @app.post("/billing/{slug}/upgrade")
         async def billing_upgrade(request: Request, slug: str, plan: str = Form(""), token: str = Form("",

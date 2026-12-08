@@ -138,7 +138,7 @@ Set `AGENTCOLLAB_PLATFORM_DOMAIN` and the same server becomes a service: anybody
 | The platform's models | Workspaces use the platform's keys through a **gateway** that never hands them out and counts every call. OpenRouter, Anthropic, OpenAI, or the platform's **own open-model server** (vLLM, Ollama, LiteLLM): [deploy/models](deploy/models/README.md) runs Nemotron and open web search (SearXNG) on one GPU box |
 | Plans that refill | Like Claude's own plans: an allowance in any **five hours** and any **week**, in **credits**, so it means the same on any model (Qwen3 Coder 0.4 a token, Nemotron 1, Claude Sonnet 3, Opus 6). Past it the free plan waits; a paid plan carries on as extra usage |
 | A model per project | **Fast** (Qwen3 Coder), **Balanced** (Nemotron) or **Accurate** (Claude Sonnet), each shown with what a plan week buys and what it costs past the plan |
-| Billing | UPI AutoPay through **PhonePe**: plan price plus last month's extra usage, GST invoices |
+| Billing | UPI AutoPay through **PhonePe**: plan price plus last month's extra usage, GST invoices; a usage page by day, model and agent, with a forecast |
 | The owner's console | Workspaces, usage, OpenRouter credit left, and a **daily price watch** that marks a model whose price moved away from its credit rate |
 
 ## SDKs for your own agents
@@ -307,7 +307,7 @@ The full flow, from a requirement to a deploy, with every step a person decides:
 
 ## Status
 
-Version 0.68.0. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
+Version 0.69.0. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
 
 ## Paid support from the author
 

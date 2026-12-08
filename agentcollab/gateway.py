@@ -60,7 +60,9 @@ create table if not exists spend (
     slug text not null,
     at real not null,
     tokens integer not null,
-    extra integer not null default 0
+    extra integer not null default 0,
+    model text not null default '',
+    agent text not null default ''
 );
 create index if not exists spend_slug_at on spend(slug, at);
 """
@@ -102,6 +104,10 @@ class Gateway:
                  bases: dict[str, str] | None = None):
         self.db = db
         self.db.init_schema(SCHEMA)
+        have = self.db.columns("spend")
+        for col in ("model", "agent"):               # a spend table from before 0.69 has neither
+            if col not in have:
+                self.db.add_column("spend", col, "text not null default ''")
         self.bases = {p: c["base"] for p, c in PROVIDERS.items()}
         self.bases.update({p: u.rstrip("/") for p, u in (bases or {}).items() if p in PROVIDERS and u})
         given = {p: k for p, k in keys.items() if p in PROVIDERS and k}
@@ -186,6 +192,24 @@ class Gateway:
         return {"five_hours": five, "week": week, "window": limits.get("window"), "week_cap": limits.get("week"),
                 "over": over, "frees_at": frees, "extra": bool(limits.get("extra"))}
 
+    def spend_by(self, slug: str, by: str, since: float) -> list[dict]:
+        """Credits since a time, by model or by agent, the largest first."""
+        col = {"model": "model", "agent": "agent"}[by]
+        return self.db.query(f"select {col} as name, sum(tokens) as credits, count(*) as calls from spend "  # noqa: S608 # nosec B608
+                             f"where slug=? and at>=? group by {col} order by credits desc", (slug, since))
+
+    def daily(self, slug: str, days: int = 14, now: float | None = None) -> list[dict]:
+        """Credits a day for the last `days` days (UTC), oldest first, days without use included."""
+        now = now or time.time()
+        today = int(now // 86400)
+        rows = self.db.query("select at, tokens from spend where slug=? and at>=?", (slug, (today - days + 1) * 86400))
+        per = {d: 0 for d in range(today - days + 1, today + 1)}
+        for r in rows:
+            d = int(r["at"] // 86400)
+            if d in per:
+                per[d] += int(r["tokens"])
+        return [{"day": time.strftime("%Y-%m-%d", time.gmtime(d * 86400)), "credits": n} for d, n in per.items()]
+
     def prune(self, now: float | None = None) -> None:
         """Spend older than five weeks is in `usage` already; the windows need only the last week, bills a month."""
         self.db.execute("delete from spend where at<?", ((now or time.time()) - 35 * 86400,))
@@ -193,8 +217,8 @@ class Gateway:
     def record(self, slug: str, provider: str, model: str, agent: str, seen: dict, extra: bool = False) -> None:
         # the windows and the bill count credits: tokens at the model's rate (credits.py); `usage` keeps the tokens
         used = credits.of(seen["in"] + seen["out"], model, provider, self.rates)
-        self.db.execute("insert into spend(slug, at, tokens, extra) values(?,?,?,?)",
-                        (slug, time.time(), used, 1 if extra else 0))
+        self.db.execute("insert into spend(slug, at, tokens, extra, model, agent) values(?,?,?,?,?,?)",
+                        (slug, time.time(), used, 1 if extra else 0, (model or "?")[:120], agent[:120]))
         self.db.execute(
             "insert into usage(slug, month, provider, model, agent, requests, input_tokens, output_tokens) "
             "values(?,?,?,?,?,1,?,?) on conflict(slug, month, provider, model, agent) do update set "

@@ -1331,6 +1331,8 @@ Then set `AGENTCOLLAB_GITHUB_APP_ID`, `AGENTCOLLAB_GITHUB_APP_SLUG` (its name in
 
 **Paid plans, through PhonePe.** A workspace's owner opens *Billing* in the workspace list, chooses Pro or Team, and approves a monthly UPI AutoPay mandate on PhonePe's page; that first payment is this month's, and the plan changes at once. On the 1st of each later month the platform asks PhonePe to debit the plan's price plus the previous month's tokens beyond the plan (overage); PhonePe tells the customer a day ahead, debits by itself and retries a failure. Still failed after 7 days: the mandate is cancelled and the workspace moves to Free. Cancelled by the owner (on the billing page) or revoked in their UPI app: the plan stays to the end of the month already paid. Nothing in a workspace is deleted. Each paid month has a tax invoice (prices include 18% GST).
 
+**Usage.** *Usage*, next to *Billing* in the workspace list, shows the credits used each day for the last 14 days, this month's credits by model and by agent (with the projects each agent works in), and a forecast: the last seven days' average carried over a week against the plan's weekly allowance and to the end of the month, with the extra usage a paid plan would be billed for and roughly what it costs. Use it to pick the mode for a project: if one model takes most of the credits, the Fast mode or a lighter model brings the forecast down.
+
 | Setting | What it is |
 |---|---|
 | `PHONEPE_CLIENT_ID`, `PHONEPE_CLIENT_SECRET`, `PHONEPE_CLIENT_VERSION` | From the PhonePe Business dashboard (Developer settings). AutoPay must be enabled on the account |
