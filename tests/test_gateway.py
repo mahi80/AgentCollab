@@ -132,3 +132,31 @@ def test_a_worker_can_use_the_platforms_models_with_its_own_token(agent, monkeyp
     assert env["ANTHROPIC_AUTH_TOKEN"] == a.token and env["ANTHROPIC_API_KEY"] == ""
     assert env["OPENAI_BASE_URL"].endswith("/llm/openai/v1") and env["OPENAI_API_KEY"] == a.token
     assert "ANTHROPIC_BASE_URL" not in Worker(client=a, name="builder", command=["true"])._env()
+
+
+def test_hermes_on_the_platform_gets_a_home_set_to_the_gateway(agent, monkeypatch, tmp_path):
+    """Hermes reads its model from its own config: the worker gives it one, the person's ~/.hermes untouched."""
+    import json
+    import tempfile
+
+    from agentcollab.worker import HERMES_MODEL, Worker
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    a = agent("writer", "hermes")
+    env = Worker(client=a, name="writer", command=["hermes"], platform_models=True)._env()
+    home = env["HERMES_HOME"]
+    assert home.startswith(str(tmp_path))
+    def model() -> dict:      # the file is YAML whose values are JSON strings
+        lines = open(home + "/config.yaml", encoding="utf-8").read().split("model:\n", 1)[1].splitlines()
+        return {k.strip(): (json.loads(v) if v.strip().startswith('"') else v.strip())
+                for k, v in (ln.split(":", 1) for ln in lines if ln.strip())}
+    cfg = model()
+    assert cfg == {"default": HERMES_MODEL, "provider": "custom",
+                   "base_url": a.url.rstrip("/") + "/llm/openrouter/v1", "api_key": a.token}
+    import os
+    import stat
+    assert stat.S_IMODE(os.stat(home + "/config.yaml").st_mode) == 0o600
+    monkeypatch.setenv("AGENTCOLLAB_HERMES_MODEL", "z-ai/glm-5.1")
+    Worker(client=a, name="writer", command=["hermes"], platform_models=True)._env()
+    assert model()["default"] == "z-ai/glm-5.1"
+    assert "HERMES_HOME" not in Worker(client=a, name="writer", command=["hermes"])._env()          # its own setup
+    assert "HERMES_HOME" not in Worker(client=a, name="w2", command=["claude"], platform_models=True)._env()

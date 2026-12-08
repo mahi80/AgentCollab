@@ -30,6 +30,8 @@ from . import sandbox as sandboxes
 from .sdk import Client, HubBlocked, HubError
 from .winproc import NO_WINDOW
 
+HERMES_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"   # Hermes's model on the platform's gateway, unless set
+
 PRESETS: dict[str, list[str]] = {
     # JSON = exact token usage and cost. `--setting-sources user`: a headless claude otherwise runs the hooks in
     # the repository's .claude/settings.json and starts the servers in its .mcp.json without asking, and in a
@@ -527,9 +529,31 @@ class Worker:
         if not self.platform_models:
             return {}
         llm, token = self.client.url.rstrip("/") + "/llm", self.client.token
-        return {"ANTHROPIC_BASE_URL": f"{llm}/anthropic", "ANTHROPIC_AUTH_TOKEN": token, "ANTHROPIC_API_KEY": "",
-                "OPENAI_BASE_URL": f"{llm}/openai/v1", "OPENAI_API_KEY": token,
-                "OPENROUTER_BASE_URL": f"{llm}/openrouter/v1", "OPENROUTER_API_KEY": token}
+        out = {"ANTHROPIC_BASE_URL": f"{llm}/anthropic", "ANTHROPIC_AUTH_TOKEN": token, "ANTHROPIC_API_KEY": "",
+               "OPENAI_BASE_URL": f"{llm}/openai/v1", "OPENAI_API_KEY": token,
+               "OPENROUTER_BASE_URL": f"{llm}/openrouter/v1", "OPENROUTER_API_KEY": token}
+        if self.command and Path(self.command[0]).name.split(".")[0] == "hermes":
+            out["HERMES_HOME"] = self.hermes_home(f"{llm}/openrouter/v1", token)
+        return out
+
+    def hermes_home(self, base_url: str, token: str) -> str:
+        """Hermes reads its model from its own config, not from the environment. On the platform it gets a home of
+        its own for this agent, set to the workspace's gateway (an OpenAI-compatible endpoint) with the agent's
+        token, and the model in AGENTCOLLAB_HERMES_MODEL: by default NVIDIA's open Nemotron 3 Ultra, made for
+        long agent runs and cheap. The person's own ~/.hermes is not touched."""
+        model = os.environ.get("AGENTCOLLAB_HERMES_MODEL") or HERMES_MODEL
+        home = Path(tempfile.gettempdir()) / "agentcollab-hermes" / hashlib.sha256(
+            f"{self.client.url}\0{self.name}".encode()).hexdigest()[:16]
+        home.mkdir(parents=True, exist_ok=True, mode=0o700)
+        cfg = home / "config.yaml"
+        text = ("# written by the AgentCollab worker: the workspace's gateway, with this agent's token\n"
+                f"model:\n  default: {json.dumps(model)}\n  provider: custom\n"
+                f"  base_url: {json.dumps(base_url)}\n  api_key: {json.dumps(token)}\n")
+        if not cfg.exists() or cfg.read_text(encoding="utf-8") != text:
+            fd = os.open(cfg, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+        return str(home)
 
     def _run_cli(self, prompt: str, cwd: str | None = None, edits: bool = False,
                  on_stdin: bool = False, halt: threading.Event | None = None,

@@ -572,6 +572,14 @@ permission for reaches the people on the hub, its steps show on the task, and it
 server for the session. It uses whatever model Hermes is set to (`hermes model`: Nous Portal, OpenRouter, OpenAI or
 your own endpoint), which makes it a cheap builder or fallback. A laptop's daemon starts it like the other CLIs.
 
+On the hosted platform (a hosted runner, or `--platform-models`) Hermes gets a home of its own for the agent,
+pointed at the workspace's gateway with the agent's token, so what it spends is counted like any other agent's. Its
+model is NVIDIA's open **Nemotron 3 Ultra** (`nvidia/nemotron-3-ultra-550b-a55b` on OpenRouter), made for long agent
+runs and much cheaper than the frontier models; set `AGENTCOLLAB_HERMES_MODEL` (or `hermes_model` in a runner's
+`[[workspace]]`) for another. It suits research, documents, posts and routine changes; keep Claude Code or Codex
+for hard code. Your own `~/.hermes` is not touched. Hermes can also install skills from public hubs: allow only
+skills a person has read, since a skill is instructions the agent follows inside the project.
+
 Re-print setup any time: `agentcollab --token <agent token> connect <runtime>`.
 
 | Tool | Surface | Where the config goes | Project scope |

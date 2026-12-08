@@ -183,6 +183,7 @@ def test_a_container_is_given_the_hub_and_its_gateway_and_nothing_else():
     assert env["OPENROUTER_BASE_URL"] == "https://acme.example.com/llm/openrouter/v1"
     assert {env[k] for k in ("AGENTCOLLAB_TOKEN", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY",
                              "OPENROUTER_API_KEY")} == {"ac_agent_tok"}
+    assert container_env("https://a.example.com", "t", "m", hermes_model="x/y")["AGENTCOLLAB_HERMES_MODEL"] == "x/y"
     proxied = container_env("https://acme.example.com", "t", "m", proxy="http://egress:3128")
     assert set(proxied) - BOX_ENV == {"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"}
 
