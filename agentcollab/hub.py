@@ -355,6 +355,11 @@ class DesignIn(In):
 class ConsultIn(In):
     question: str                         # what the person wants worked out
     simulate: bool = False                # rehearse it in a simulated market first
+    answers: dict = Field(default_factory=dict)   # the intake's questions, answered: {kind: {key: value}}
+
+
+class IntakeIn(In):
+    question: str = Field(max_length=8000)
 
 
 class SwarmIn(In):
@@ -682,6 +687,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     from collections import ChainMap
 
     from . import connections as conns
+    from . import intake
     base_env = os.environ if env is None else env
     conn_settings: dict[str, str] = {}             # what the hub's admin connected in the app, over base_env
     env = ChainMap(conn_settings, base_env)
@@ -3967,6 +3973,25 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                   sender=me["name"])
         return t
 
+    @app.post("/api/workspaces/{name}/consult/intake")
+    async def consult_intake(name: str, body: IntakeIn, me: dict = Depends(human)):
+        """What a request is (software, a researched deck, a social campaign, advice), what to settle before it
+        starts, the connections it uses and whether each is here, and the sandbox it would run in. Read from the
+        words, at once; nothing is made."""
+        store.require_workspace(name)
+        fence(me, name)
+        got = intake.read(body.question)
+        have = {k["kind"]: k["connected"] for k in connections_view()["kinds"]}
+        if gh.target.enabled:
+            have["github"] = True
+        for part in got["parts"]:
+            for n in part["needs"]:
+                n["connected"] = bool(have.get(n["kind"]))
+        got["missing"] = sorted({n["kind"] for p in got["parts"] for n in p["needs"]
+                                 if n["required"] and not n["connected"]})
+        got["can_connect"] = is_admin(me)
+        return got
+
     @app.post("/api/workspaces/{name}/consult")
     async def ask_consult(name: str, body: ConsultIn, me: dict = Depends(human)):
         """A lead or an admin asks a question that wants working out before or beside the building: which
@@ -3981,9 +4006,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if len(asked) < 12:
             raise StoreError("say what you want worked out, in a sentence or more")
         room = name if store.get_room(name) else "general"
+        scope = intake.answered(intake.read(asked), body.answers or {}, asked)
         t = store.create_task(room, "Consult: " + consult.title(asked),
                               f"What {me['name']} asks:\n{asked[:8000]}\n\n"
-                              + (consult.SIM_MARK + "\n\n" if body.simulate else "") + consult.ANSWER_IS,
+                              + (consult.SIM_MARK + "\n\n" if body.simulate else "")
+                              + intake.brief(scope) + "\n\n" + consult.ANSWER_IS,
                               me["name"], "any",
                               requires=["plan"], workspace=name, kind=consult.KIND)
         await task_changed(t)

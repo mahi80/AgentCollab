@@ -105,6 +105,11 @@ The document, in this order:
 ## Assumptions
 ## Sources
 
+When the task carries a scope settled at intake (software to build, a researched deck, a social campaign), keep to
+what the person chose there, and make the answer the plan for that work: for software the architecture and the
+stack within their choices, for a deck the storyline and the sources, for a campaign the themes, the posts per
+network and their dates. Say which connections it still needs.
+
 Write for a person who reads the opening paragraph and the scenario table and decides. Plain words, short
 sentences, no filler, no praise for the question. Reply with the document only."""
 

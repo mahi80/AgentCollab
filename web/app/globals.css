@@ -643,3 +643,18 @@ body:has(.home) { background-image: radial-gradient(rgba(19, 32, 28, .09) 1.2px,
 .conn-body { display: grid; gap: 8px; padding: 0 14px 14px; }
 .conn-body label { display: grid; gap: 4px; font-size: 13px; }
 @media (max-width: 560px) { .conn-head { grid-template-columns: 1fr auto; } .conn-head .quiet { display: none; } }
+
+/* consult intake: what the request reads as, and what to settle */
+.intake { display: grid; gap: 12px; margin: 10px 0; padding: 14px; border-radius: 14px; background: linear-gradient(180deg, #f6f4ff, #fff); border: 1px solid #e4e0ff; }
+.intake .heard { margin: 0; font-weight: 600; }
+.ipart h3 { margin: 4px 0 8px; font-size: 15px; }
+.iq { display: grid; grid-template-columns: minmax(140px, 220px) 1fr; gap: 8px; align-items: start; margin: 6px 0; }
+.iq .ask { font-size: 13px; padding-top: 4px; }
+.iq .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip.on { background: #6b5cff; color: #fff; border-color: #6b5cff; }
+.ineeds { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 4px; }
+.ineeds li { display: grid; grid-template-columns: 170px 1fr auto; gap: 8px; align-items: center; font-size: 13px; }
+.ineeds li.ok span:first-child { color: #17643a; }
+.ineeds li.miss span:first-child { color: #b3261e; font-weight: 600; }
+.iplan { margin: 6px 0 0; padding-left: 20px; font-size: 13px; color: #555; }
+@media (max-width: 640px) { .iq { grid-template-columns: 1fr; } .ineeds li { grid-template-columns: 1fr auto; } .ineeds li .quiet { display: none; } }

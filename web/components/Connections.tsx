@@ -6,9 +6,9 @@ import { ago, type Connection } from "@/lib/api";
 
 /** The tools this hub works with — GitHub, Jira, Slack… — set here by an admin. Secrets go in and never come back
  *  out: the page only says whether one is set. */
-export default function Connections() {
+export default function Connections({ only, onChange }: { only?: string[]; onChange?: () => void } = {}) {
   const [all, setAll] = useState<{ ready: boolean; why: string; kinds: Connection[] } | null>(null);
-  const [open, setOpen] = useState("");
+  const [open, setOpen] = useState(only?.length === 1 ? only[0] : "");
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [said, setSaid] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [busy, setBusy] = useState(false);
@@ -23,7 +23,7 @@ export default function Connections() {
       const got = await api.connectionDo(kind, what, what === "save" ? draft : undefined);
       const text = what === "test" ? got.said || "" : what === "save" ? "Saved. The hub uses it now." : "Removed.";
       setSaid((s) => ({ ...s, [kind]: { ok: what !== "test" || !!got.ok, text } }));
-      if (what !== "test") { setDraft({}); await load(); }
+      if (what !== "test") { setDraft({}); await load(); onChange?.(); }
     } catch (e) { setSaid((s) => ({ ...s, [kind]: { ok: false, text: (e as Error).message } })); } finally { setBusy(false); }
   }
 
@@ -33,7 +33,7 @@ export default function Connections() {
     <div className="conns">
       <p className="hint">What agents may reach for this hub’s projects. Secrets are kept encrypted and are never shown again; leave a field blank to keep what is set.</p>
       {!all.ready && <p className="trouble" role="alert">{all.why}</p>}
-      {all.kinds.map((c) => (
+      {all.kinds.filter((c) => !only || only.includes(c.kind)).map((c) => (
         <div key={c.kind} className={`conn ${c.connected ? "on" : ""}`}>
           <button className="conn-head" aria-expanded={open === c.kind} onClick={() => { setOpen(open === c.kind ? "" : c.kind); setDraft({}); }}>
             <b>{c.label}</b><span className="quiet">{c.for}</span>

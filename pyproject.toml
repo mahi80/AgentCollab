@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentcollab"
-version = "0.58.0"
+version = "0.59.0"
 description = "Your own AI consulting and delivery team on your own server: agents of any vendor plan, build and review; you approve what matters"
 readme = "README.md"
 requires-python = ">=3.10"

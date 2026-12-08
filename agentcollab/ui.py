@@ -24,7 +24,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Stre
 from jinja2 import Environment, FileSystemLoader, pass_context
 from markupsafe import Markup, escape
 
-from . import __version__, agentq, consult, flowmap, plainly
+from . import __version__, agentq, consult, flowmap, intake, plainly
 from .people import ACCESS, decides, is_admin, who_decides
 from .policy import merged_policy
 from .signin import CALLBACK, SSO_CALLBACK, NotListed, SignInError
@@ -1295,13 +1295,27 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             if t["kind"] == "consult":
                 doc = (t["plan"] or {}).get("doc") or {}
                 asked = t["detail"].split("\n\n" + consult.ANSWER_IS)[0].split("\n\n" + consult.SIM_MARK)[0]
-                asked = asked.split(":\n", 1)[-1]
+                asked = asked.split("\n\n" + intake.SCOPE_HEAD)[0].split(":\n", 1)[-1]
                 out.append({"id": t["id"], "question": asked[:4000], "by": t["created_by"], "at": t["created_at"],
                             "status": t["status"], "who": t["claimed_by"] or "", "doc": doc.get("artifact"),
                             "sim": doc.get("simulation"), "simulate": consult.SIM_MARK in t["detail"],
                             "led_to": doc.get("led_to"),
                             "says": (t["result"] or "")[:600] if t["status"] == "done" else ""})
         return {"can": bool(me.get("decides")), "asked": out[::-1]}
+
+    @app.post("/app/data/consult/intake", include_in_schema=False)
+    async def app_consult_intake(request: Request):
+        """What a request reads as, and what to settle before it starts (the hub's intake)."""
+        app_need(request)
+        body = await request.json()
+        ws = room_ws(str(body.get("room") or ""))
+        if not ws:
+            raise HTTPException(404, "no such project")
+        status, got = await api(request, "POST", f"/api/workspaces/{quote(ws, safe='')}/consult/intake",
+                                json={"question": str(body.get("question") or "")[:8000]})
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "no intake")
+        return got
 
     @app.post("/app/data/consult", include_in_schema=False)
     async def app_ask_consult(request: Request):
@@ -1313,7 +1327,9 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             raise HTTPException(404, "no such project")
         status, got = await api(request, "POST", f"/api/workspaces/{quote(ws, safe='')}/consult",
                                 json={"question": str(body.get("question") or ""),
-                                      "simulate": bool(body.get("simulate"))})
+                                      "simulate": bool(body.get("simulate")),
+                                      "answers": body.get("answers") if isinstance(body.get("answers"), dict)
+                                      else {}})
         if status >= 400:
             raise HTTPException(status if status in (403, 404, 409) else 422, err(status, got) or "not asked")
         return {"id": got["id"]}

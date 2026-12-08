@@ -275,5 +275,13 @@ export const watch = (room: string) => ask<Watch>(`/app/data/watch?room=${encode
 /* ---- consulting: a question worked out before or beside the building ---- */
 export type Consult = { can: boolean; asked: { id: number; question: string; by: string; at: number; status: string; who: string; doc: number | null; sim?: number | null; simulate?: boolean; led_to?: number | null; says: string }[] };
 export const consults = (room: string) => ask<Consult>(`/app/data/consult?room=${encodeURIComponent(room)}`);
-export const askConsult = (room: string, question: string, simulate = false) => change("/app/data/consult", { room, question, simulate }) as Promise<{ id: number }>;
+export type IntakeQ = { key: string; ask: string; options: string[]; picked: string | string[]; many: boolean; why: string };
+export type IntakePart = { kind: string; label: string; questions: IntakeQ[]; plan: string[];
+  needs: { kind: string; why: string; required: boolean; connected: boolean }[];
+  sandbox: { size: string; what: string; note: string } | null };
+export type Intake = { kinds: string[]; parts: IntakePart[]; heard: string; missing: string[]; can_connect: boolean };
+export type IntakeAnswers = Record<string, Record<string, string | string[]>>;
+export const intake = (room: string, question: string) => change("/app/data/consult/intake", { room, question }) as Promise<Intake>;
+export const askConsult = (room: string, question: string, simulate = false, answers: IntakeAnswers = {}) =>
+  change("/app/data/consult", { room, question, simulate, answers }) as Promise<{ id: number }>;
 export const buildConsult = (id: number) => change(`/app/data/consult/${id}/build`, {}) as Promise<{ plan: number }>;

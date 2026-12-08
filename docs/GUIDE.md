@@ -283,6 +283,21 @@ Ten developers can share one hub, each with their own Claude, Codex or Qoder log
 
 Run here end to end with three daemons as three people's laptops (a lead's and two developers'), each a real process with its own clone and its own laptop token: the hub put its forward deployed engineer on the lead's laptop and one backend on each developer's, within what each laptop takes; every change was read by another agent before it was pushed; a lead merged, and a developer could not. Not yet across real machines or with real agent CLIs.
 
+### Consult: say what you want done
+
+Type a request in a project's **Consult** tab. As you type, it reads as one or more kinds of work, and lays out
+what to settle before it starts, with an answer already picked from your words where they say it:
+
+| Kind | What it asks | What it needs |
+|---|---|---|
+| Build software | What it is, the stack, how many users, Jira or not | GitHub (Jira when chosen); a sandbox sized small, medium or large |
+| Research and a deck | Audience, depth of research, length, deck or PDF | nothing to connect |
+| A social media campaign | LinkedIn, Facebook Page, Instagram Business; goal; cadence | the networks chosen; a person approves every post |
+| A consulting answer | What it must help you decide | nothing to connect |
+
+A connection that is missing shows with **Connect** beside it (for admins), which opens just that one. **Start**
+sends the request with your choices to the forward deployed engineer, who keeps to them.
+
 ### Connections: GitHub, Jira and the rest, set in the app
 
 An admin opens their account (top right) → **Connections** and fills in what the hub's projects may reach:
