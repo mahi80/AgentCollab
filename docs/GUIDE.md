@@ -283,6 +283,21 @@ Ten developers can share one hub, each with their own Claude, Codex or Qoder log
 
 Run here end to end with three daemons as three people's laptops (a lead's and two developers'), each a real process with its own clone and its own laptop token: the hub put its forward deployed engineer on the lead's laptop and one backend on each developer's, within what each laptop takes; every change was read by another agent before it was pushed; a lead merged, and a developer could not. Not yet across real machines or with real agent CLIs.
 
+### Connections: GitHub, Jira and the rest, set in the app
+
+An admin opens their account (top right) → **Connections** and fills in what the hub's projects may reach:
+GitHub (a fine-grained token, or the GitHub App on the hosted platform), Jira, Confluence, Slack, Microsoft
+Teams, email (SMTP), HubSpot and webhooks. **Save** puts it to use at once, with no restart; **Try it** signs in
+or posts a test message and says what came back.
+
+- Secrets are kept encrypted in the hub's database (with `AGENTCOLLAB_SECRET_KEY`, or the admin token when it
+  is fixed), and never shown again: the page says only whether one is set. Leave a field blank to keep it.
+- A value saved here takes the place of the same setting in the server's environment (`GITHUB_TOKEN`,
+  `JIRA_URL`, …); remove it to fall back on the server's.
+- On the hosted platform each workspace keeps its own, sealed with a key of its own; the platform's address and
+  its GitHub App's events stay as the platform sets them.
+- Only admins see or change them (`GET/PUT/DELETE /api/connections/{kind}`, `POST …/test`).
+
 ## The web UI
 
 The hub serves one web app at `/app`, built with Next.js to static files: there is nothing else to host. `/` opens

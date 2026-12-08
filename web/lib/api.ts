@@ -219,6 +219,14 @@ export const account = () => ask<Account>("/app/data/account");
 export const accountDo = (what: string, body: Record<string, string | number>) =>
   change(`/app/data/account/${what}`, body) as Promise<{ ok: boolean; token: string | null; name: string; email: string | null; sent?: Record<string, string> }>;
 
+/* ---- connections: the tools this hub uses (admins) ---- */
+export type ConnField = { name: string; label: string; secret: boolean; set: boolean; value: string; from_server: boolean };
+export type Connection = { kind: string; label: string; for: string; connected: boolean; fields: ConnField[];
+  updated_by?: string | null; updated_at?: number | null };
+export const connections = () => ask<{ ready: boolean; why: string; kinds: Connection[] }>("/app/data/connections");
+export const connectionDo = (kind: string, what: "save" | "remove" | "test", values?: Record<string, string | null>) =>
+  change(`/app/data/connections/${encodeURIComponent(kind)}/${what}`, { values: values || {} }) as Promise<Connection & { ok?: boolean; said?: string }>;
+
 /* ---- adding agents to a project ---- */
 export type Library = { teams: { key: string; title: string; about: string; members: string[] }[];
   roles: { role: string; title: string; about: string; preset: string }[]; presets: string[]; laptops: string[] };

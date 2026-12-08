@@ -1167,6 +1167,32 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                           "open": not i.get("accepted_at") or i["email"].startswith("@")}
                          for i in invites.get("invites") or []]}}
 
+    @app.get("/app/data/connections", include_in_schema=False)
+    async def app_connections(request: Request):
+        """The tools this hub uses (admins): secrets only as 'set'."""
+        app_need(request)
+        status, got = await api(request, "GET", "/api/connections")
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "only an admin sets connections")
+        return got
+
+    @app.post("/app/data/connections/{kind}/{what}", include_in_schema=False)
+    async def app_connection_do(request: Request, kind: str, what: str):
+        """save (the fields given), remove, or test one connection; the hub's API checks the admin."""
+        app_need(request, mutate=True)
+        body = await request.json() if what == "save" else None
+        k = quote(kind, safe="")
+        calls = {"save": ("PUT", f"/api/connections/{k}"), "remove": ("DELETE", f"/api/connections/{k}"),
+                 "test": ("POST", f"/api/connections/{k}/test")}
+        if what not in calls:
+            raise HTTPException(404, "unknown change")
+        method, path = calls[what]
+        status, got = await (api(request, method, path, json={"values": (body or {}).get("values") or {}})
+                             if what == "save" else api(request, method, path))
+        if status >= 400:
+            raise HTTPException(status, err(status, got) or "that did not happen")
+        return got
+
     @app.post("/app/data/account/{what}", include_in_schema=False)
     async def app_account_do(request: Request, what: str):
         """One change to what is this person's or to who is here: token (a new one, shown this once),

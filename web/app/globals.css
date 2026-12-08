@@ -630,3 +630,16 @@ body:has(.home) { background-image: radial-gradient(rgba(19, 32, 28, .09) 1.2px,
 .teamcol textarea:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 .starters { margin: 8px 0; gap: 6px; } .starters .chip { cursor: pointer; white-space: normal; text-align: left; border-radius: 10px; font-size: 13px; color: var(--soft); }
 .starters .chip:hover { border-color: var(--ink); color: var(--ink); }
+
+/* connections (AccountSheet → Connections) */
+.conns { display: grid; gap: 10px; }
+.conn { border: 1px solid var(--line, #e3e3ea); border-radius: 12px; background: var(--card, #fff); }
+.conn.on { border-color: #b9e4c9; }
+.conn-head { all: unset; cursor: pointer; display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 12px 14px; width: 100%; box-sizing: border-box; }
+.conn-head:focus-visible { outline: 2px solid #6b5cff; outline-offset: 2px; border-radius: 12px; }
+.conn-head .quiet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conn .pill { font-size: 12px; padding: 2px 10px; border-radius: 99px; background: #f1f1f5; }
+.conn .pill.ok { background: #e3f7ea; color: #17643a; }
+.conn-body { display: grid; gap: 8px; padding: 0 14px 14px; }
+.conn-body label { display: grid; gap: 4px; font-size: 13px; }
+@media (max-width: 560px) { .conn-head { grid-template-columns: 1fr auto; } .conn-head .quiet { display: none; } }

@@ -221,6 +221,10 @@ class TokenIn(In):
     name: str = Field(default="", max_length=60)         # what its owner calls it ("laptop")
 
 
+class ConnectionIn(In):
+    values: dict = Field(default_factory=dict)      # field -> value; blank keeps what is set, null clears it
+
+
 class MachineNewIn(In):
     name: str
     hosted: bool = False                 # a runner of the platform's, not a person's laptop
@@ -646,6 +650,20 @@ class Kept:
         return found
 
 
+class Live:
+    """A client whose settings can change while the hub runs (a connection made in the app): everything is asked
+    of the client it holds now."""
+
+    def __init__(self, target):
+        object.__setattr__(self, "target", target)
+
+    def __getattr__(self, name):
+        return getattr(self.target, name)
+
+    def swap(self, target) -> None:
+        object.__setattr__(self, "target", target)
+
+
 def create_app(db_path: str | None = None, admin_token: str | None = None, human_name: str | None = None,
                github: GitHub | None = None, webhook_secret: str | None = None,
                lease_seconds: float | None = None, max_attempts: int | None = None,
@@ -655,23 +673,31 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                rate_limit: int | None = None, auth_failures: int | None = None, max_body_mb: int | None = None,
                metrics_token: str | None = None, google: Google | None = None, sso: OIDC | None = None,
                env: Mapping[str, str] | None = None, hosted: bool = False, limits: dict | None = None,
-               handoff=None) -> FastAPI:
+               handoff=None, secret_key: str | None = None) -> FastAPI:
     """One hub. `env` is where its own settings and keys come from (the process environment unless given): a
     hosted hub, one consultant's on the platform, gets only that consultant's, and runs nothing on the server.
     `limits`: how many projects, agents and people its plan allows ({"projects": 3, ...}; absent: no limit).
-    `handoff`: checks a sign-in the platform hands over (code -> {"email", "name"} or None)."""
-    env = os.environ if env is None else env
+    `handoff`: checks a sign-in the platform hands over (code -> {"email", "name"} or None).
+    `secret_key`: what the connections its admin enters are encrypted with (connections.py)."""
+    from collections import ChainMap
+
+    from . import connections as conns
+    base_env = os.environ if env is None else env
+    conn_settings: dict[str, str] = {}             # what the hub's admin connected in the app, over base_env
+    env = ChainMap(conn_settings, base_env)
     # a postgresql:// URL, or a SQLite file path (the zero-setup default)
     db_path = (db_path or os.environ.get("AGENTCOLLAB_DATABASE_URL")
                or os.environ.get("AGENTCOLLAB_DB", "agentcollab.db"))
     admin_token = admin_token or os.environ.get("AGENTCOLLAB_ADMIN_TOKEN")
     human_name = human_name or os.environ.get("AGENTCOLLAB_HUMAN", "human")
-    webhook_secret = webhook_secret if webhook_secret is not None else env.get("GITHUB_WEBHOOK_SECRET", "")
-    gh = github or GitHub(token=env.get("GITHUB_TOKEN", ""), api=env.get("GITHUB_API_URL") or None)
-    jira = jira or Jira(env=env)
-    confluence = confluence or Confluence(env=env)
-    if jira_webhook_secret is None:
-        jira_webhook_secret = env.get("JIRA_WEBHOOK_SECRET", "")
+    # what is given here is kept; what comes from settings follows the connections made in the app (Live)
+    pinned = {"github": github is not None, "jira": jira is not None, "confluence": confluence is not None,
+              "github_hook": webhook_secret is not None, "jira_hook": jira_webhook_secret is not None}
+    hooks = {"github": webhook_secret if webhook_secret is not None else env.get("GITHUB_WEBHOOK_SECRET", ""),
+             "jira": jira_webhook_secret if jira_webhook_secret is not None else env.get("JIRA_WEBHOOK_SECRET", "")}
+    gh = Live(github or GitHub(token=env.get("GITHUB_TOKEN", ""), api=env.get("GITHUB_API_URL") or None))
+    jira = Live(jira or Jira(env=env))
+    confluence = Live(confluence or Confluence(env=env))
     generated = False
     if not admin_token:
         admin_token = "ac_admin_" + secrets.token_urlsafe(18)
@@ -2050,7 +2076,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     @app.get("/healthz")
     async def health():
         store.db.ping()  # an unreachable database answers 503 through the handler above
-        return {"ok": True, "database": store.db.name, "github": gh.enabled, "webhook": bool(webhook_secret),
+        return {"ok": True, "database": store.db.name, "github": gh.enabled, "webhook": bool(hooks["github"]),
                 "jira": jira.enabled, "confluence": confluence.enabled}
 
     # ---------- agents ----------
@@ -3695,10 +3721,10 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     async def jira_webhook(request: Request):
         """A Jira webhook (with a secret) makes changes arrive at once instead of at the next poll. The payload is
         only a signal: the twin then asks Jira what changed, so a forged or replayed delivery cannot inject anything."""
-        if not jira_webhook_secret:
+        if not hooks["jira"]:
             raise HTTPException(503, "set JIRA_WEBHOOK_SECRET to enable the Jira webhook")
         raw = await request.body()
-        if not verify_signature(jira_webhook_secret, raw, request.headers.get("X-Hub-Signature")):
+        if not verify_signature(hooks["jira"], raw, request.headers.get("X-Hub-Signature")):
             raise HTTPException(401, "bad signature")
         twin.poke(pull=True)
         return {"ok": True}
@@ -4391,6 +4417,132 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await events.emit("agent", {"name": agent})
         return {"removed": agent}
 
+    # ---------- connections: the tools this hub uses, set by its admin in the app (connections.py) ----------
+    secret = secret_key or env.get("AGENTCOLLAB_SECRET_KEY") or ("" if generated else admin_token)
+    sealed = conns.Sealed(secret) if secret else None
+    app.state.http_transport = None            # tests put the services' stand-ins here
+
+    def connections_saved() -> tuple[dict, dict]:
+        """(kind -> its values, kind -> who saved it and when)."""
+        rows = store.connections() if sealed else []
+        return ({r["kind"]: sealed.open(r["data"]) for r in rows},
+                {r["kind"]: {"updated_by": r["updated_by"], "updated_at": r["updated_at"]} for r in rows})
+
+    def connections_apply() -> None:
+        """Lay the saved connections over the hub's settings, and use them at once."""
+        saved, _ = connections_saved()
+        conn_settings.clear()
+        given = conns.settings_of(saved)
+        # on the platform what it hands the hub (its address, the app's webhook secret) stays as it is
+        conn_settings.update({k: v for k, v in given.items() if not (hosted and k in base_env)})
+        if not pinned["github"]:
+            gh.swap(GitHub(token=env.get("GITHUB_TOKEN", ""), api=env.get("GITHUB_API_URL") or None))
+        if not pinned["jira"]:
+            jira.swap(Jira(env=env))
+        if not pinned["confluence"]:
+            confluence.swap(Confluence(env=env))
+        if not pinned["github_hook"]:
+            hooks["github"] = env.get("GITHUB_WEBHOOK_SECRET", "")
+        if not pinned["jira_hook"]:
+            hooks["jira"] = env.get("JIRA_WEBHOOK_SECRET", "")
+        app.state.alerter = alerts.Alerter.from_env(env)
+        app.state.connectors = connectors.Connectors.from_env(env)
+
+    def connections_view() -> dict:
+        saved, meta = connections_saved()
+        return {"ready": bool(sealed), "why": "" if sealed else
+                "connections need a secret to be kept with: set AGENTCOLLAB_SECRET_KEY (or AGENTCOLLAB_ADMIN_TOKEN)",
+                "kinds": [conns.view(k, saved.get(k, {}), base_env, meta.get(k)) for k in conns.KINDS]}
+
+    @app.get("/api/connections")
+    async def connections_list(_: dict = Depends(admin)):
+        """The tools this hub is connected to; secrets only as 'set'."""
+        return connections_view()
+
+    @app.put("/api/connections/{kind}")
+    async def connection_save(kind: str, body: ConnectionIn, me: dict = Depends(admin)):
+        if kind not in conns.KINDS:
+            raise HTTPException(404, f"no such connection: {kind}")
+        if not sealed:
+            raise HTTPException(409, connections_view()["why"])
+        saved, _ = connections_saved()
+        try:
+            values = conns.merged(saved.get(kind, {}), body.values, kind)
+        except ValueError as e:
+            raise StoreError(str(e)) from e
+        if values:
+            store.save_connection(kind, sealed.seal(values), me["name"])
+        else:
+            store.remove_connection(kind)
+        connections_apply()
+        await log(me["name"], "connection.save", kind, {"fields": sorted(values)})
+        return next(k for k in connections_view()["kinds"] if k["kind"] == kind)
+
+    @app.delete("/api/connections/{kind}")
+    async def connection_remove(kind: str, me: dict = Depends(admin)):
+        if not store.remove_connection(kind):
+            raise HTTPException(404, f"{kind} is not connected here")
+        connections_apply()
+        await log(me["name"], "connection.remove", kind)
+        return {"removed": kind}
+
+    @app.post("/api/connections/{kind}/test")
+    async def connection_test(kind: str, _: dict = Depends(admin)):
+        """Try a connection the way the hub will use it, and say what came back."""
+        def run() -> str:
+            t = app.state.http_transport
+            if kind == "github":
+                g = gh.target
+                if not g.enabled:
+                    raise ValueError("no GitHub access: give a token, or connect the GitHub App")
+                if hasattr(g, "installation"):
+                    n = g._req("GET", "/installation/repositories").json().get("total_count", 0)  # noqa: SLF001
+                    return f"the GitHub App reaches {n} repositories"
+                return f"signed in to GitHub as {g._req('GET', '/user').json().get('login')}"  # noqa: SLF001
+            if kind in ("jira", "confluence"):
+                c = jira.target if kind == "jira" else confluence.target
+                if not c.enabled:
+                    raise ValueError(f"{kind} needs its site and token")
+                if kind == "jira":
+                    me_ = c.call("GET", "/rest/api/3/myself" if c.cloud else "/rest/api/2/myself") or {}
+                    return f"signed in to Jira as {me_.get('displayName') or me_.get('name') or 'you'}"
+                c.call("GET", "/rest/api/space?limit=1")
+                return "Confluence answered"
+            if kind in ("slack", "teams"):
+                hook = env.get("AGENTCOLLAB_ALERT_SLACK" if kind == "slack" else "AGENTCOLLAB_ALERT_TEAMS") or \
+                    (env.get("AGENTCOLLAB_CONNECT_SLACK") if kind == "slack" else "")
+                if not hook:
+                    raise ValueError("give its incoming webhook")
+                with httpx.Client(timeout=15, transport=t) as c:
+                    r = c.post(hook, json={"text": "AgentCollab is connected here."})
+                if r.status_code >= 400:
+                    raise ValueError(f"the webhook answered {r.status_code}")
+                return "a test message was posted"
+            if kind == "hubspot":
+                with httpx.Client(timeout=15, transport=t) as c:
+                    r = c.get("https://api.hubapi.com/crm/v3/objects/contacts", params={"limit": 1},
+                              headers={"Authorization": f"Bearer {env.get('AGENTCOLLAB_HUBSPOT_TOKEN', '')}"})
+                if r.status_code >= 400:
+                    raise ValueError(f"HubSpot answered {r.status_code}")
+                return "HubSpot answered"
+            if kind == "email":
+                import smtplib
+                host, port = env.get("AGENTCOLLAB_SMTP_HOST", ""), int(env.get("AGENTCOLLAB_SMTP_PORT") or 587)
+                if not host:
+                    raise ValueError("give the SMTP server")
+                with smtplib.SMTP(host, port, timeout=15) as m:
+                    m.starttls()
+                    if env.get("AGENTCOLLAB_SMTP_USER"):
+                        m.login(env["AGENTCOLLAB_SMTP_USER"], env.get("AGENTCOLLAB_SMTP_PASSWORD", ""))
+                return f"signed in to {host}"
+            raise ValueError("this connection has nothing to try")
+        if kind not in conns.KINDS:
+            raise HTTPException(404, f"no such connection: {kind}")
+        try:
+            return {"ok": True, "said": await asyncio.to_thread(run)}
+        except Exception as e:  # noqa: BLE001  whatever a service says goes back to the admin as it is
+            return {"ok": False, "said": str(e)[:300] or type(e).__name__}
+
     # ---------- git over the hub, for workers that hold no GitHub credential (gitproxy.py) ----------
     app.state.git_transport = None             # tests put GitHub's stand-in here
 
@@ -5051,10 +5203,10 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     # ---------- GitHub webhook (CI, PR merged/closed, human reviews on GitHub) ----------
     @app.post("/api/github/webhook")
     async def webhook(request: Request):
-        if not webhook_secret:
+        if not hooks["github"]:
             raise HTTPException(503, "set GITHUB_WEBHOOK_SECRET to enable the webhook")
         raw = await request.body()
-        if not verify_signature(webhook_secret, raw, request.headers.get("X-Hub-Signature-256")):
+        if not verify_signature(hooks["github"], raw, request.headers.get("X-Hub-Signature-256")):
             raise HTTPException(401, "bad signature")
         event = request.headers.get("X-GitHub-Event", "")
         p = json.loads(raw or b"{}")
@@ -5460,9 +5612,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         return out
     app.state.permissions_again = permissions_again
     app.state.merge_wait, app.state.stalled = merge_wait, stalled
-    app.state.alerter, app.state.alert_once = alerts.Alerter.from_env(env), alert_once
+    app.state.alert_once = alert_once
     app.state.hook_post, app.state.tend_hooks = hook_post, tend_hooks
-    app.state.connectors = connectors.Connectors.from_env(env)
+    connections_apply()
     app.state.a2a_http, app.state.tend_a2a = a2a_http, tend_a2a
 
     @app.get("/api/permissions/replay")

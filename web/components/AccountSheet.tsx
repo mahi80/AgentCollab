@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import * as api from "@/lib/api";
 import { ago, type Account } from "@/lib/api";
 import Sheet from "@/components/Sheet";
+import Connections from "@/components/Connections";
 
 type Made = { kind: "token" | "laptop"; name: string; token: string };
 const MAY: Record<string, string> = {
@@ -15,7 +16,7 @@ const MAY: Record<string, string> = {
 /** Your tokens and laptops, and who is here. A new token is shown once, here, and nowhere after. */
 export default function AccountSheet({ onClose }: { onClose: () => void }) {
   const [a, setA] = useState<Account | null>(null);
-  const [part, setPart] = useState<"yours" | "people">("yours");
+  const [part, setPart] = useState<"yours" | "people" | "tools">("yours");
   const [note, setNote] = useState("");
   const [said, setSaid] = useState("");
   const [busy, setBusy] = useState(false);
@@ -53,8 +54,11 @@ export default function AccountSheet({ onClose }: { onClose: () => void }) {
         <div className="seg" role="tablist" aria-label="Yours or everyone's">
           <button role="tab" aria-selected={part === "yours"} className={part === "yours" ? "on" : ""} onClick={() => setPart("yours")}>Tokens and laptops</button>
           <button role="tab" aria-selected={part === "people"} className={part === "people" ? "on" : ""} onClick={() => setPart("people")}>People</button>
+          {a.me.admin && <button role="tab" aria-selected={part === "tools"} className={part === "tools" ? "on" : ""} onClick={() => setPart("tools")}>Connections</button>}
         </div>
         {said && <p className="said" role="status">{said}</p>}
+
+        {part === "tools" && <Connections />}
 
         {part === "yours" && (<>
           {made && (

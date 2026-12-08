@@ -44,7 +44,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from . import db as dbmod
 from .billing import MAX_DEBIT, Billing, PaymentError, PhonePe, buys, guide_rows, rupees
 from .gateway import Gateway
-from .github import GitHub, GitHubError, verify_signature
+from .github import GitHubError, verify_signature
 from .github_app import GitHubApp
 from .signin import Google, SignInError
 
@@ -243,10 +243,11 @@ class Platform:
     def _make(self, t: dict):
         slug = t["slug"]
         inst = t.get("github_installation")
-        gh = self.github_app.github(inst) if self.github_app and inst else GitHub(token="")
+        gh = self.github_app.github(inst) if self.github_app and inst else None    # None: it may connect its own
         app = self.make_hub(self.target(slug), self.admin_token(slug), t["owner_name"], github=gh,
                             files_dir=str(self.files_root / slug), env=self.settings(t), hosted=True,
                             limits=PLANS.get(t["plan"], PLANS["free"]),
+                            secret_key=hmac.new(self.key, b"connections:" + slug.encode(), hashlib.sha256).hexdigest(),
                             handoff=lambda code, s=slug: self.check_handoff(code, s), **self.hub_options)
         store = app.state.store
         if not store.identity("platform", t["owner_email"]):    # its owner signs in as its admin

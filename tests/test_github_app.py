@@ -77,7 +77,7 @@ def test_an_owner_installs_the_app_and_the_hub_acts_through_it(made):
                     follow_redirects=False)
     assert r.headers["location"].endswith("/spaces") and p.tenant("acme")["github_installation"] == 77
     assert "GitHub connected" in browser.get("/spaces").text
-    gh = browser.portal.call(p.hub, "acme").state.github
+    gh = browser.portal.call(p.hub, "acme").state.github.target
     assert isinstance(gh, InstallationGitHub) and gh.enabled
     assert gh.repo("acme-co/site")["auth"] == "Bearer ghs_inst77"
     gh.repo("acme-co/site")

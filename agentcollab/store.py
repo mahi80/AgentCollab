@@ -84,6 +84,14 @@ LOGIN_SECONDS = 7 * 86400           # how long a sign-in lasts
 SCHEMA_VERSION = 51
 
 SCHEMA = """
+-- the hub's connections (connections.py): what its admin entered in the app, encrypted with the hub's secret
+create table if not exists connections (
+    kind text primary key,
+    data text not null,
+    updated_by text not null default '',
+    updated_at real not null
+);
+
 -- which data changes have run on this database, once each, in order; and the newest schema that opened it
 create table if not exists schema_migrations (
     id text primary key,
@@ -577,6 +585,18 @@ class Store:
         return ran
 
     @_atomic
+    # ---------- connections (kept encrypted; connections.py reads them) ----------
+    def connections(self) -> list[dict]:
+        return self._q("select * from connections order by kind")
+
+    def save_connection(self, kind: str, data: str, by: str) -> None:
+        self._x("insert into connections(kind, data, updated_by, updated_at) values(?,?,?,?) on conflict(kind) do "
+                "update set data=excluded.data, updated_by=excluded.updated_by, updated_at=excluded.updated_at",
+                (kind, data, by, _now()))
+
+    def remove_connection(self, kind: str) -> int:
+        return self._x("delete from connections where kind=?", (kind,))
+
     def _hash_stored_tokens(self) -> int:
         """Before 0.8 the table held tokens as they were issued. Replace each by its hash, once; the tokens
         people and agents hold keep working."""
