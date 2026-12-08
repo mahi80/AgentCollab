@@ -73,3 +73,49 @@ def test_a_project_needs_a_repository_only_for_code(database, tmp_path):
         assert "How long? 5 slides" in task["detail"] and "Which industry" in task["detail"]
         it = c.post("/app/data/intake", headers=APP, json={"text": "", "kind": "advice"}).json()
         assert it["kinds"] == ["advice"]
+
+
+def pick(text, domain="", industry=""):
+    return {q["key"]: q["picked"] for q in intake.read(text, industry, "", domain)["parts"][0]["questions"]}
+
+
+def test_improvement_work_brings_what_a_specialist_in_that_area_asks():
+    fin = pick("Our month end close takes 12 days in SAP and Excel, we want it in 5 days")
+    assert fin["domain"] == "Finance" and fin["process"] == ["Record to report (close, consolidation)"]
+    assert "The close takes too long" in fin["pain"] and fin["measure"] == ["Days to close"]
+    assert set(fin["systems"]) == {"SAP", "Excel"}
+    gas = pick("Reduce unaccounted for gas and speed up new PNG connections for a city gas distribution company")
+    assert gas["domain"] == "Gas distribution (CGD)" and gas["industry"] == "Oil, gas and utilities"
+    assert "Unaccounted-for gas is high" in gas["pain"] and "Connections take too long" in gas["pain"]
+    assert "Unaccounted-for gas (UFG) %" in gas["measure"] and "Days to a new connection" in gas["measure"]
+    rules = {q["key"]: q for q in intake.read("city gas network leaks")["parts"][0]["questions"]}["rules"]["options"]
+    assert "PNGRB T4S (safety standards)" in rules and "PESO approvals" in rules
+    sc = pick("Stockouts at distributors and too much inventory; improve S&OP and OTIF")
+    assert sc["domain"] == "Supply chain" and {"Stockouts and lost sales", "Too much inventory"} <= set(sc["pain"])
+    assert "OTIF (on time in full)" in sc["measure"]
+    pro = pick("We have no view of spend and people buy outside contracts; tenders are on email")
+    assert pro["domain"] == "Procurement" and "Buying outside contracts" in pro["pain"]
+    assert "MSME 45-day payments (43B(h))" in {q["key"]: q for q in intake.read(
+        "supplier spend")["parts"][0]["questions"]}["rules"]["options"]
+    # the person's pick wins over the words, and "something else" drops the area's questions
+    assert pick("Improve our reports", domain="Procurement")["domain"] == "Procurement"
+    none = pick("Our month end close takes 12 days", domain=intake.NO_AREA)
+    assert none["domain"] == intake.NO_AREA and "pain" not in none
+
+
+def test_an_improvement_brief_is_drafted_as_a_specialist_would(database, tmp_path):
+    asked = []
+
+    def model(r: httpx.Request) -> httpx.Response:
+        asked.append(json.loads(r.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "## The problem today"}}]})
+
+    with TestClient(made(database, tmp_path, MODEL)) as c:
+        c.app.state.http_transport = httpx.MockTransport(model)
+        r = c.post("/api/intake/draft", headers=H, json={
+            "question": "Our city gas network loses too much gas", "domain": "Gas distribution (CGD)",
+            "numbers": "UFG: now 4%, target 2%"})
+        assert r.status_code == 200
+        said = asked[-1]["messages"][-1]["content"]
+        assert "Value at stake" in said and "gas distribution (cgd) improvement" in said
+        assert "UFG: now 4%, target 2%" in said and "Where does it hurt today?" in said

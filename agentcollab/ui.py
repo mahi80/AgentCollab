@@ -1418,7 +1418,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         app_need(request)
         body = await request.json()
         status, got = await api(request, "POST", "/api/intake", json={
-            "question": str(body.get("text") or "")[:8000], "kind": str(body.get("kind") or "")[:20]})
+            "question": str(body.get("text") or "")[:8000], "kind": str(body.get("kind") or "")[:20],
+            "domain": str(body.get("domain") or "")[:60]})
         if status >= 400:
             raise HTTPException(status, err(status, got) or "no intake")
         return got
@@ -1430,7 +1431,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         body = await request.json()
         status, got = await api(request, "POST", "/api/intake/draft", json={
             "question": str(body.get("text") or "")[:8000], "kind": str(body.get("kind") or "")[:20],
-            "client": str(body.get("client") or "")[:200],
+            "client": str(body.get("client") or "")[:200], "domain": str(body.get("domain") or "")[:60],
+            "numbers": str(body.get("numbers") or "")[:1000],
             "answers": body.get("answers") if isinstance(body.get("answers"), dict) else {}})
         if status >= 400:
             raise HTTPException(status, err(status, got) or "no draft")

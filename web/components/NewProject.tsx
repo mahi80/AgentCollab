@@ -21,6 +21,15 @@ const PLACEHOLDER: Record<Kind, string> = {
   campaign: "What is it for, and about what? e.g. A launch week for our clinic booking app on LinkedIn and Instagram.",
   advice: "What must be decided? e.g. Should our client build its own claims platform or buy one, and what would each cost over three years?",
 };
+// a start for someone who does not know how to put it: improvement work in the areas consultants are asked for most
+const STARTERS: { label: string; kind: Kind; text: string }[] = [
+  { label: "Faster month-end close", kind: "advice", text: "Our month-end close takes 12 days, mostly reconciliations in Excel next to SAP. We want it in 5 days with fewer manual journals." },
+  { label: "Lower UFG in a city gas network", kind: "advice", text: "Unaccounted-for gas in our city gas network is around 4%. Find where it is lost (metering, leaks, billing) and how to bring it under 2%." },
+  { label: "Faster PNG connections", kind: "software", text: "New domestic PNG connections take 45 days from application to gas-in. Build a tracker for applications, site surveys and installation so it takes 15." },
+  { label: "Fewer stockouts, less inventory", kind: "advice", text: "Our distributors run out of fast movers while slow ones pile up. Improve forecasting and replenishment: better OTIF with fewer inventory days." },
+  { label: "See and control spend", kind: "software", text: "We cannot see what we spend by supplier and category, and people buy outside contracts. Build a spend dashboard and show where to save." },
+  { label: "A board deck on a market", kind: "deck", text: "Deep research on the GLP-1 market in India: size, players, pricing and what it means for our client's launch, in a 10-slide deck for the board." },
+];
 const slug = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 
 /** A project from a brief: the kind of work, for whom, what it must do, the questions that kind of work and the
@@ -35,6 +44,8 @@ export default function NewProject({ onClose, onOpen }: { onClose: () => void; o
   const [text, setText] = useState("");
   const [success, setSuccess] = useState("");
   const [outScope, setOutScope] = useState("");
+  const [domain, setDomain] = useState("");        // the area of improvement the person picked, over what was read
+  const [numbers, setNumbers] = useState("");
   const [it, setIt] = useState<Intake & { can_draft?: boolean } | null>(null);
   const [answers, setAnswers] = useState<IntakeAnswers>({});
   const [draft, setDraft] = useState("");
@@ -60,10 +71,10 @@ export default function NewProject({ onClose, onOpen }: { onClose: () => void; o
     if (timer.current) clearTimeout(timer.current);
     if (text.trim().length < 12 && !kind) { setIt(null); return; }
     timer.current = setTimeout(() => {
-      api.newIntake(text.trim() || KINDS.find((k) => k.key === kind)?.label || "", kind).then(setIt).catch(() => setIt(null));
+      api.newIntake(text.trim() || KINDS.find((k) => k.key === kind)?.label || "", kind, domain).then(setIt).catch(() => setIt(null));
     }, 600);
     return () => { if (timer.current) clearTimeout(timer.current); };
-  }, [text, kind]);
+  }, [text, kind, domain]);
 
   const read = (it?.kinds[0] || "software") as Kind;
   const work: Kind = kind || read;
@@ -71,7 +82,11 @@ export default function NewProject({ onClose, onOpen }: { onClose: () => void; o
   const nameOk = /^[A-Za-z0-9_.-]+$/.test(name), repoOk = !repo || /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo);
 
   const now = (k: string, key: string, def: string | string[]) => answers[k]?.[key] ?? def;
+  // improvement work: the measures picked, for "where they are now, and where they should be"
+  const mq = it?.parts[0]?.questions.find((q) => q.key === "measure");
+  const measures: string[] = mq ? ([] as string[]).concat(now(it!.parts[0].kind, "measure", mq.picked)) : [];
   const choose = (k: string, key: string, o: string, many: boolean, def: string | string[]) => {
+    if (key === "domain") setDomain(o);
     setAnswers((a) => {
       const was = a[k]?.[key] ?? def;
       let next: string | string[] = o;
@@ -91,7 +106,8 @@ export default function NewProject({ onClose, onOpen }: { onClose: () => void; o
     if (client.trim()) out.push(`Client: ${client.trim()}`);
     if (success.trim()) out.push(`Success looks like: ${success.trim()}`);
     if (outScope.trim()) out.push(`Out of scope: ${outScope.trim()}`);
-    if (software && it) {
+    if (numbers.trim()) out.push(`The numbers, now and the target: ${numbers.trim()}`);
+    if (it && (software || measures.length)) {
       out.push("Settled at the start:");
       for (const p of it.parts) for (const q of p.questions) {
         const v = now(p.kind, q.key, q.picked);
@@ -104,7 +120,7 @@ export default function NewProject({ onClose, onOpen }: { onClose: () => void; o
 
   async function writeBrief() {
     setDrafting(true); setNote("");
-    try { setDraft((await api.draftBrief(text.trim(), kind, client.trim(), answers)).brief); }
+    try { setDraft((await api.draftBrief(text.trim(), kind, client.trim(), answers, domain, numbers.trim())).brief); }
     catch (e) { setNote((e as Error).message); } finally { setDrafting(false); }
   }
 
@@ -192,6 +208,12 @@ export default function NewProject({ onClose, onOpen }: { onClose: () => void; o
             <label>{software ? "What should it build?" : work === "deck" ? "What should the research answer?" : work === "campaign" ? "What is the campaign for?" : "What must be decided?"}
               <textarea rows={6} value={text} onChange={(e) => setText(e.target.value)} disabled={busy} placeholder={PLACEHOLDER[work]} />
             </label>
+            {!text.trim() && (
+              <div className="row starters" aria-label="Examples to start from">
+                <small className="quiet">Not sure how to put it? Start from one:</small>
+                {STARTERS.map((x) => <button key={x.label} type="button" className="chip" onClick={() => { setText(x.text); setKind(x.kind); }}>{x.label}</button>)}
+              </div>
+            )}
             <div className="two">
               <label>Success looks like <span className="opt">optional</span>
                 <input value={success} onChange={(e) => setSuccess(e.target.value)} disabled={busy}
@@ -223,6 +245,13 @@ export default function NewProject({ onClose, onOpen }: { onClose: () => void; o
                   </div>
                 ))}
               </fieldset>
+            )}
+            {measures.length > 0 && (
+              <label>Where are the numbers now, and where should they be? <span className="opt">rough is fine</span>
+                <textarea rows={3} value={numbers} onChange={(e) => setNumbers(e.target.value)} disabled={busy}
+                  placeholder={measures.map((m) => `${m}: now …, target …`).join("\n")} />
+                <small className="quiet">The team measures these before and after, and works out what the change is worth.</small>
+              </label>
             )}
             <fieldset>
               <legend>The brief <span className="opt">{it?.can_draft ? "a full one, drafted from the above for you to edit" : "optional: anything more the team should know"}</span></legend>

@@ -152,6 +152,9 @@ INDUSTRIES = [("Pharma and life sciences", ["pharma", "pharmaceutical", "life sc
               ("Healthcare", ["healthcare", "hospital", "clinic", "patient", "health", "abdm", "hipaa"]),
               ("Banking and finance", ["bank", "banking", "bfsi", "nbfc", "fintech", "insurance", "lending", "loan",
                                        "payments", "rbi", "sebi", "credit"]),
+              ("Oil, gas and utilities", ["gas utility", "city gas", "cgd", "png", "cng", "pipeline", "lng",
+                                          "utility", "utilities", "pngrb", "gail", "igl", "mngl", "power distribution",
+                                          "discom", "water utility"]),
               ("Manufacturing", ["manufacturing", "factory", "plant", "plm", "supply chain", "automotive"]),
               ("Retail and consumer", ["retail", "ecommerce", "e-commerce", "d2c", "fmcg", "consumer", "shop"]),
               ("Public sector", ["government", "public sector", "ministry", "municipal", "psu"]),
@@ -161,12 +164,147 @@ RULES = {"Pharma and life sciences": ["GxP and 21 CFR Part 11", "CDSCO", "UCPMP 
                                       "DPDP Act (personal data)"],
          "Healthcare": ["DPDP Act (personal data)", "ABDM", "HIPAA (US patients)", "Clinical safety sign-off"],
          "Banking and finance": ["RBI guidelines", "DPDP Act (personal data)", "PCI DSS (cards)", "SEBI"],
+         "Oil, gas and utilities": ["PNGRB T4S (safety standards)", "PNGRB ERDMP (emergency response)",
+                                    "PESO approvals", "CGD service obligations (PNGRB)", "DPDP Act (personal data)"],
          "Manufacturing": ["ISO 9001", "DPDP Act (personal data)", "Export controls"],
          "Retail and consumer": ["DPDP Act (personal data)", "Consumer Protection (e-commerce) Rules",
                                  "PCI DSS (cards)"],
          "Public sector": ["GIGW and accessibility", "Data stays in India", "DPDP Act (personal data)"],
          "": ["DPDP Act (personal data)", "GDPR (EU people)", "SOC 2", "Accessibility (WCAG)"]}
 NONE_KNOWN = "None that I know of"
+
+
+# Improvement work in a business function: what a consultant in that practice asks first. For each area: the
+# processes it covers, where it usually hurts, the measures it is judged by (now, and the target), the systems in
+# use, the rules that bind it in India, and what the client wants at the end. The person picks from these words, so
+# someone who is not a specialist still gives the team what a specialist would have asked for.
+DOMAINS: dict[str, dict] = {
+    "finance": {
+        "label": "Finance",
+        "part": "Which part of finance?",
+        "signs": ["finance", "close", "month end", "month-end", "fp&a", "budget", "forecast", "cash flow", "treasury",
+                  "accounts payable", "accounts receivable", "o2c", "order to cash", "p2p", "reconciliation",
+                  "consolidation", "audit", "dso", "dpo", "working capital", "cfo", "ind as", "gst"],
+        "process": ["Record to report (close, consolidation)", "Planning and forecasting (FP&A)",
+                    "Order to cash (billing, collections)", "Procure to pay (invoices, payments)",
+                    "Treasury and cash", "Tax and GST", "Management reporting"],
+        "pain": ["The close takes too long", "Too much in Excel", "Forecasts miss", "Cash is stuck in receivables",
+                 "Reconciliations by hand", "Audit findings", "Reports nobody trusts"],
+        "measure": ["Days to close", "Forecast accuracy", "DSO (days sales outstanding)", "DPO (days payable)",
+                    "Cost of finance as % of revenue", "Manual journal entries", "Audit observations"],
+        "systems": ["SAP", "Oracle", "Microsoft Dynamics", "Tally", "Zoho Books", "Excel", "A planning tool "
+                    "(Anaplan, Adaptive, Board)"],
+        "rules": ["Ind AS", "Companies Act and CARO", "Internal financial controls (ICFR)", "GST and e-invoicing",
+                  "SEBI LODR (listed)", "MSME 45-day payments (43B(h))"],
+    },
+    "gas": {
+        "label": "Gas distribution (CGD)",
+        "part": "Which part of the gas business?",
+        "signs": ["gas", "cgd", "png", "cng", "city gas", "pipeline", "meter", "metering", "ufg",
+                  "unaccounted", "leak", "odorisation", "regulator station", "drs", "cgs", "scada", "gis",
+                  "pngrb", "domestic connection", "lmc"],
+        "process": ["New connections (domestic, commercial, industrial)", "Metering, billing and collection",
+                    "Network operations (SCADA, pressure)", "Asset records and GIS", "Leak detection and emergency "
+                    "response", "CNG stations", "Projects and pipeline laying", "Customer service"],
+        "pain": ["Unaccounted-for gas is high", "Connections take too long", "Billing errors and estimated bills",
+                 "Meter readings by hand", "GIS does not match the ground", "Slow leak response",
+                 "Regulatory reports by hand"],
+        "measure": ["Unaccounted-for gas (UFG) %", "Days to a new connection", "Billing accuracy",
+                    "Collection efficiency", "Leak response time", "Pipeline laid vs target (inch-km)",
+                    "Customer complaints"],
+        "systems": ["SAP IS-U or a CIS", "SCADA", "GIS (ESRI or other)", "AMR or smart meters", "A mobile field app",
+                    "Excel"],
+        "rules": ["PNGRB T4S (safety standards)", "PNGRB ERDMP (emergency response)", "PESO approvals",
+                  "CGD service obligations (PNGRB)", "PNGRB integrity management", "DPDP Act (personal data)"],
+    },
+    "supply_chain": {
+        "label": "Supply chain",
+        "part": "Which part of the supply chain?",
+        "signs": ["supply chain", "inventory", "stock", "warehouse", "logistics", "transport", "freight",
+                  "s&op", "demand planning", "forecasting demand", "otif", "fill rate", "distribution",
+                  "replenishment", "lead time", "stockout", "dispatch"],
+        "process": ["Demand planning", "S&OP / integrated planning", "Inventory and replenishment",
+                    "Production planning", "Warehousing", "Transport and logistics", "Supplier delivery"],
+        "pain": ["Stockouts and lost sales", "Too much inventory", "Forecasts miss", "Late deliveries",
+                 "Freight costs rising", "No single view of stock", "Planning in Excel"],
+        "measure": ["OTIF (on time in full)", "Forecast accuracy", "Inventory days", "Fill rate",
+                    "Freight cost per unit", "Order lead time", "Obsolete stock"],
+        "systems": ["SAP", "Oracle", "A planning tool (Kinaxis, o9, SAP IBP)", "A WMS", "A TMS", "Tally", "Excel"],
+        "rules": ["GST and e-way bills", "Legal Metrology (packaged goods)", "Food safety (FSSAI)",
+                  "Drug storage and distribution (GDP)"],
+    },
+    "procurement": {
+        "label": "Procurement",
+        "part": "Which part of procurement?",
+        "signs": ["procurement", "purchasing", "sourcing", "supplier", "vendor", "spend", "category",
+                  "tender", "rfq", "rfp", "contract", "po ", "purchase order", "gem", "maverick", "savings"],
+        "process": ["Spend analysis", "Strategic sourcing and tenders", "Category management",
+                    "Supplier onboarding and risk", "Contracts", "Purchase to pay", "Supplier performance"],
+        "pain": ["No view of spend", "Buying outside contracts", "Savings not tracked", "Slow purchase approvals",
+                 "Supplier risk unknown", "Tenders by email and Excel", "Too many suppliers"],
+        "measure": ["Spend under management %", "Savings %", "PO compliance", "Purchase cycle time",
+                    "Suppliers per category", "Contract coverage", "Supplier on-time delivery"],
+        "systems": ["SAP Ariba", "Coupa", "SAP or Oracle purchasing", "GeM (government)", "Excel and email"],
+        "rules": ["MSME 45-day payments (43B(h))", "Anti-bribery and conflicts of interest",
+                  "GFR and CVC (public sector)", "GeM rules", "Supplier ESG (BRSR)"],
+    },
+}
+# words too common to say which option a request means
+QUIET = {"and", "the", "with", "takes", "too", "much", "nobody", "trust", "time", "days", "day", "cost", "rising",
+         "high", "long", "slow", "hand", "today", "rate", "per", "unit", "order", "data", "one", "a", "or", "of",
+         "is", "are", "by", "in", "on", "to", "for", "not", "does", "match", "other", "tool", "view", "single",
+         "new", "outside", "management", "team", "planning", "accuracy", "errors"}
+DELIVER = ["A diagnostic of where it stands", "A roadmap and business case", "A dashboard",
+           "An automation or a tool", "Run it with the team"]
+
+NO_AREA = "No, something else"
+
+
+def domain_key(given: str) -> str:
+    """An area named by its key or its label ("supply_chain", "Supply chain"); "" for none."""
+    if given in DOMAINS:
+        return given
+    return next((k for k, d in DOMAINS.items() if d["label"] == given), "")
+
+
+def domain_of(text: str, told: str = "") -> str:
+    """The business area of improvement work, from its words (strongest signs), else from the person's profile."""
+    for src in (text, told):
+        t = " ".join((src or "").lower().split())
+        hits = {k: sum(1 for w in d["signs"] if _has(t, w.strip())) for k, d in DOMAINS.items()}
+        best = max(hits, key=lambda k: hits[k])
+        if hits[best]:
+            return best
+    return ""
+
+
+def area(text: str, domain: str) -> list[dict]:
+    """What a consultant in that practice asks first, with answers picked from the words where they say them."""
+    d = DOMAINS[domain]
+    t = text.lower()
+
+    def said(options: list[str], fallback: list[str]) -> list[str]:
+        words = {w.rstrip("s") for w in re.findall(r"[a-z0-9&]+", t.replace("-", " "))}
+        def key(o: str) -> list[str]:
+            return [w for w in re.findall(r"[a-z0-9&]+", o.lower().replace("-", " "))
+                    if w not in QUIET and (len(w) > 3 or w.upper() in o)]
+        got = [o for o in options if any(w.rstrip("s") in words for w in key(o))]
+        return got[:3] or fallback
+    return [
+        _q("process", d["part"], d["process"], said(d["process"], d["process"][:1]),
+           many=True),
+        _q("pain", "Where does it hurt today?", d["pain"], said(d["pain"], d["pain"][:1]), many=True,
+           why="the work is judged by whether this goes away"),
+        _q("measure", "Which numbers should move?", d["measure"], said(d["measure"], d["measure"][:1]), many=True,
+           why="the team measures them before and after"),
+        _q("systems", "What do they use today?", d["systems"] + ["Not sure"], said(d["systems"], ["Not sure"]),
+           many=True),
+        _q("deliver", "What should they get at the end?", DELIVER,
+           _pick(text, [("A dashboard", ["dashboard", "report", "visibility"]),
+                        ("An automation or a tool", ["automate", "automation", "tool", "app", "bot"]),
+                        ("A roadmap and business case", ["roadmap", "business case", "strategy", "plan"])],
+                 "A diagnostic of where it stands")),
+    ]
 
 
 def industry_of(text: str, told: str = "") -> str:
@@ -178,17 +316,23 @@ def industry_of(text: str, told: str = "") -> str:
     return ""
 
 
-def context(kind: str, text: str, industry: str = "") -> list[dict]:
+def context(kind: str, text: str, industry: str = "", domain: str = "") -> list[dict]:
     """What a consultant asks of any piece of work, beyond its kind: the industry, so the rules that bind it come
     up; the date; and for software the data it touches and what it connects to, for a deck the market."""
     t = text.lower()
     ind = industry_of(text, industry)
-    rules = RULES.get(ind, RULES[""]) + [NONE_KNOWN]
+    dom = domain_key(domain) or ("" if domain == NO_AREA else domain_of(text))
+    rules = list(dict.fromkeys(RULES.get(ind, RULES[""]) + (DOMAINS[dom]["rules"] if dom else []))) + [NONE_KNOWN]
     said = [r for r in rules if any(_has(t, w.lower()) for w in r.replace("(", " ").replace(")", " ").split()
                                     if len(w) >= 3 and (w.isupper() or w == "GxP"))]     # by its acronym
-    usual = ({"software": "DPDP Act (personal data)", "campaign": "UCPMP (no promotional claims)"}.get(kind, "")
+    usual = (DOMAINS[dom]["rules"][0] if dom else
+             {"software": "DPDP Act (personal data)", "campaign": "UCPMP (no promotional claims)"}.get(kind, "")
              if ind else "")
     out = [
+        _q("domain", "Is it about improving one area?", [d["label"] for d in DOMAINS.values()] + [NO_AREA],
+           DOMAINS[dom]["label"] if dom else NO_AREA,
+           why="brings the questions a specialist in that area would ask"),
+        *(area(text, dom) if dom else []),
         _q("industry", "Which industry is the client in?", [n for n, _ in INDUSTRIES] + ["Other"], ind or "Other",
            why="it decides which rules, data and examples apply"),
         _q("rules", "Which rules must it follow?", rules, said or ([usual] if usual in rules else [NONE_KNOWN]),
@@ -286,15 +430,15 @@ PLANS = {
 }
 
 
-def read(text: str, industry: str = "", kind: str = "") -> dict:
+def read(text: str, industry: str = "", kind: str = "", domain: str = "") -> dict:
     """The whole intake of a request: its kinds (or the one the person chose), and for each its questions,
     connections, sandbox and plan. `industry`: what the person told the coach of their work, when the request
     does not say it."""
     found = [kind] if kind in KINDS else kinds_of(text)
     parts = []
     for i, k in enumerate(found):
-        qs = questions(k, text) + [q for q in context(k, text, industry) if i == 0 or q["key"] in ("data", "connects",
-                                                                                                   "market")]
+        qs = questions(k, text) + [q for q in context(k, text, industry, domain)
+                                   if i == 0 or q["key"] in ("data", "connects", "market")]
         picked = {q["key"]: q["picked"] for q in qs}
         parts.append({"kind": k, "label": LABEL[k], "questions": qs, "needs": needs(k, picked),
                       "sandbox": sandbox(k, text, picked), "plan": PLANS[k]})

@@ -394,6 +394,7 @@ class CoachIn(In):
 class IntakeIn(In):
     question: str = Field(max_length=8000)
     kind: str = Field("", max_length=20)
+    domain: str = Field("", max_length=60)        # the area of improvement work the person chose
 
 
 class DraftIn(In):
@@ -401,6 +402,8 @@ class DraftIn(In):
     kind: str = Field("", max_length=20)
     client: str = Field("", max_length=200)
     answers: dict = Field(default_factory=dict)
+    domain: str = Field("", max_length=60)
+    numbers: str = Field("", max_length=1000)     # where the measures are now and where they should be
 
 
 class SwarmIn(In):
@@ -4100,7 +4103,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         """What a new project's request is and what to settle, before the project exists: the questions follow
         the kind of work, the client's industry (from the words, else from what the person told the coach) and
         the rules that bind it. `can_draft`: the hub has a model to draft a fuller brief."""
-        got = intake.read(body.question, my_profile(me).get("industries", ""), body.kind)
+        got = intake.read(body.question, my_profile(me).get("industries", ""), body.kind, body.domain)
         got["can_draft"] = bool(await asyncio.to_thread(hub_swarm))
         got["kind_labels"] = intake.LABEL
         return got
@@ -4115,14 +4118,26 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         asked = body.question.strip()
         if len(asked) < 12:
             raise StoreError("say in a sentence or more what the work is, then I can draft the rest")
-        scope = intake.answered(intake.read(asked, my_profile(me).get("industries", ""), body.kind),
+        scope = intake.answered(intake.read(asked, my_profile(me).get("industries", ""), body.kind, body.domain),
                                 body.answers or {}, asked)
-        ask = (f"Client: {body.client.strip() or 'not named'}\nWhat they asked for:\n{asked}\n\n"
-               f"{intake.brief(scope)}\n\nWrite the brief a forward deployed engineer starts from, in Markdown, "
-               "under these headings: Goal; Who it is for; Must have; Nice to have; Out of scope; Acceptance "
-               "criteria (testable); Assumptions; Risks and rules to respect; Questions for the client. Keep it to "
-               "what the request and the answers support, plus what a careful consultant in this industry would "
-               "check; mark anything you assumed with (assumed). No more than 350 words.")
+        area = intake.domain_key(body.domain) or next(
+            (intake.domain_key(q["picked"]) for p in scope["parts"] for q in p["questions"] if q["key"] == "domain"),
+            "")
+        heads = ("Goal; Who it is for; Must have; Nice to have; Out of scope; Acceptance criteria (testable); "
+                 "Assumptions; Risks and rules to respect; Questions for the client")
+        if area:
+            heads = ("The problem today (as-is, with the numbers given); Where it should be (to-be, with targets); "
+                     "Value at stake (in rupees, with how it is worked out; mark estimates); Scope and out of scope; "
+                     "Data and access needed from the client; Quick wins in 30 days; 90-day plan; How success is "
+                     "measured; Risks and rules to respect; Questions for the client")
+        ask = (f"Client: {body.client.strip() or 'not named'}\nWhat they asked for:\n{asked}\n"
+               + (f"Their numbers: {body.numbers.strip()}\n" if body.numbers.strip() else "")
+               + f"\n{intake.brief(scope)}\n\nWrite the brief the team starts from, in Markdown, under these "
+               f"headings: {heads}. Write it as a senior consultant in "
+               f"{intake.DOMAINS[area]['label'].lower() + ' improvement' if area else 'this field'} would: use the "
+               "practice's own measures and the client's words; keep to what the request and the answers support, "
+               "plus what a careful consultant would check; mark anything assumed with (assumed); plain words a "
+               "client can read. No more than 450 words.")
         headers = {"Authorization": f"Bearer {cfg['key']}"} if cfg.get("key") else {}
         try:
             async with httpx.AsyncClient(timeout=90, headers=headers, transport=app.state.http_transport) as c:
@@ -4176,7 +4191,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         if len(asked) < 12:
             raise StoreError("say what you want worked out, in a sentence or more")
         room = name if store.get_room(name) else "general"
-        scope = intake.answered(intake.read(asked, my_profile(me).get("industries", ""), body.kind),
+        chosen = next((v.get("domain") for v in (body.answers or {}).values()
+                       if isinstance(v, dict) and isinstance(v.get("domain"), str)), "")
+        scope = intake.answered(intake.read(asked, my_profile(me).get("industries", ""), body.kind, chosen),
                                 body.answers or {}, asked)
         # a campaign is its own task beside the rest: its drafts are approved post by post, not read as advice
         groups = [[p for p in scope["parts"] if p["kind"] != "campaign"], [p for p in scope["parts"]

@@ -307,6 +307,25 @@ research and advice add the market.
 
 ### New project: from a brief
 
+**Improvement work, asked as a specialist would.** When a request is about improving finance, a gas distribution
+(CGD) business, a supply chain or procurement (read from its words, or picked under *Is it about improving one
+area?*), the form asks what a consultant in that practice asks first, each as choices with the likely ones picked:
+
+| Area | Which part | Where it hurts | Numbers that should move | Systems | Rules (India) |
+|---|---|---|---|---|---|
+| Finance | close, FP&A, order to cash, procure to pay, treasury, tax, reporting | slow close, Excel, missed forecasts, cash stuck in receivables, manual reconciliations, audit findings | days to close, forecast accuracy, DSO, DPO, cost of finance, manual journals | SAP, Oracle, Dynamics, Tally, Zoho, Excel, planning tools | Ind AS, Companies Act and CARO, ICFR, GST and e-invoicing, SEBI LODR, MSME 45-day payments |
+| Gas distribution (CGD) | new connections, metering and billing, network operations, GIS, leak response, CNG stations, projects, customer service | high UFG, slow connections, billing errors, manual meter reading, GIS off the ground, slow leak response, manual regulatory reports | UFG %, days to a connection, billing accuracy, collection efficiency, leak response time, inch-km laid, complaints | SAP IS-U or a CIS, SCADA, GIS, AMR or smart meters, field apps | PNGRB T4S, ERDMP, PESO, CGD service obligations, integrity management, DPDP Act |
+| Supply chain | demand planning, S&OP, inventory, production planning, warehousing, transport, supplier delivery | stockouts, excess stock, missed forecasts, late deliveries, freight cost, no single view of stock | OTIF, forecast accuracy, inventory days, fill rate, freight per unit, lead time, obsolete stock | SAP, Oracle, Kinaxis, o9, SAP IBP, WMS, TMS, Tally | GST and e-way bills, Legal Metrology, FSSAI, GDP for medicines |
+| Procurement | spend analysis, sourcing and tenders, category management, supplier onboarding and risk, contracts, purchase to pay | no view of spend, buying outside contracts, untracked savings, slow approvals, unknown supplier risk | spend under management, savings, PO compliance, cycle time, suppliers per category, contract coverage | SAP Ariba, Coupa, SAP or Oracle purchasing, GeM | MSME 45-day payments, anti-bribery, GFR and CVC, GeM, supplier ESG (BRSR) |
+
+It also asks what the client should get at the end (a diagnostic, a roadmap and business case, a dashboard, a
+tool, or running it with the team) and, for the numbers chosen, where they are now and where they should be. A
+drafted brief for such work is written as that practice would: the problem today with its numbers, the target, the
+value at stake in rupees (estimates marked), scope, the data to ask the client for, quick wins in 30 days, a 90-day
+plan, how success is measured, risks and rules, and questions for the client. Not sure how to put it? Six examples
+under the description start you off (a faster close, lower UFG, faster PNG connections, fewer stockouts, control of
+spend, a board deck).
+
 **New project** opens a wide form. Pick the kind of work (or let it read your words), name the client, say what is
 needed, and optionally what success looks like and what is out of scope. The same questions as Consult follow, for
 the kind and the industry. **Draft the brief** (with a model on the hub, as on the platform) writes a full brief

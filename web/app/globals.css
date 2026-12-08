@@ -719,3 +719,4 @@ label.button:focus-within { outline: 2px solid var(--accent, #2b6); outline-offs
 .newproj textarea { width: 100%; }
 @media (max-width: 900px) { .newproj { grid-template-columns: 1fr; } .np-side { position: static; } .np-kinds { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .iq .chip { text-transform: none; }
+.starters .chip { text-transform: none; }
