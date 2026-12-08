@@ -146,8 +146,12 @@ export default function Assistant({ room, tick, onPick, onNeeds }: {
     } catch (e) { setChat((c) => [...c, { from: "coach", text: (e as Error).message }]); } finally { setBusy(false); }
   }
   // a task number in an answer opens that task
-  const linked = (a: string) => a.split(/(#\d+)/).map((part, i) => (/^#\d+$/.test(part)
-    ? <button key={i} className="textlink" onClick={() => { setOpen(false); onPick(Number(part.slice(1)), room); }}>{part}</button> : part));
+  // the coach writes a little Markdown: **bold**, *emphasis*, list markers; a task number opens that task
+  const linked = (a: string) => a.replace(/^\s*[-*] /gm, "• ").replace(/^#{1,6} /gm, "")
+    .split(/(#\d+|\*\*[^*\n]+\*\*|\*[^*\n]+\*)/).map((part, i) => (/^#\d+$/.test(part)
+      ? <button key={i} className="textlink" onClick={() => { setOpen(false); onPick(Number(part.slice(1)), room); }}>{part}</button>
+      : /^\*\*[^*]+\*\*$/.test(part) ? <b key={i}>{part.slice(2, -2)}</b>
+        : /^\*[^*]+\*$/.test(part) ? <em key={i}>{part.slice(1, -1)}</em> : part));
   const mood = m?.mood || "resting";
   const coachKey = last?.coach || "maya";
   const who = coachKey === "arjun" ? "Arjun" : "Maya";
