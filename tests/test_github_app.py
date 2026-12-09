@@ -88,7 +88,9 @@ def made(tmp_path):
 
 
 def connect(browser, slug="acme"):
-    r = browser.get(f"/github/connect/{slug}", follow_redirects=False)
+    page = browser.get(f"/github/connect/{slug}").text
+    assert "All repositories" in page and f"/github/connect/{slug}?go=1" in page   # what to choose, first
+    r = browser.get(f"/github/connect/{slug}?go=1", follow_redirects=False)
     to = urlparse(r.headers["location"])
     assert to.netloc == "github.com" and to.path == "/login/oauth/authorize"      # sign in to GitHub first
     q = parse_qs(to.query)

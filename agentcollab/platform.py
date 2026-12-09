@@ -972,7 +972,8 @@ workspace's address and the date; for a refund, see <a href="/refunds">Refunds a
                 f"{' <em>paused</em>' if t['status'] != 'active' else ''}"
                 + f"<small><a href='{base(request)}/usage/{t['slug']}'>Usage</a> · "
                 f"<a href='{base(request)}/billing/{t['slug']}'>Billing</a></small>"
-                + (("<small>GitHub connected</small>" if t.get("github_installation") else
+                + ((f"<small>GitHub connected · <a href='https://github.com/settings/installations/"
+                     f"{t['github_installation']}'>which repositories</a></small>" if t.get("github_installation") else
                     f"<small><a href='{base(request)}/github/connect/{t['slug']}'>Connect GitHub</a></small>")
                    if me.github_app else "") + "</li>" for t in mine)
             console = f"<p><a href='{base(request)}/console'>Owner console</a></p>" if email in me.owners else ""
@@ -1034,12 +1035,34 @@ workspace's address and the date; for a refund, see <a href="/refunds">Refunds a
                                     f"{quote(me.handoff(slug, email))}", 303)
 
         @app.get("/github/connect/{slug}", include_in_schema=False)
-        async def github_connect(request: Request, slug: str):
-            """A workspace's owner installs the platform's GitHub App on the repositories it may use."""
+        async def github_connect(request: Request, slug: str, go: int = 0):
+            """A workspace's owner installs the platform's GitHub App on the repositories it may use: first what
+            that means and which choice to make, then (go=1) on to GitHub."""
             email = me.who(request)
             t = me.tenant(slug)
             if not email or not t or t["owner_email"] != email or not me.github_app:
                 return RedirectResponse(base(request) + "/spaces", 303)
+            if not go:
+                return page("Connect GitHub", f"""
+<h1>Connect GitHub to {html.escape(t['name'])}</h1>
+<p class="lede">Your agents work in your own GitHub: the repositories they make and change are yours, and you can
+take Vajra's access away at any time in GitHub's settings. Vajra never keeps your code.</p>
+<h2>Where the code lives</h2>
+<table>
+<tr><th>Your own account</th><td>Most consultants. On GitHub, install the app on your account.</td></tr>
+<tr><th>Your firm's organisation</th><td>When colleagues share the code. Pick the organisation on GitHub; one of
+its owners may have to approve.</td></tr>
+<tr><th>Your client's organisation</th><td>When the client must own the code from the first day. Their GitHub
+admin installs the app on their organisation.</td></tr>
+</table>
+<h2>Which repositories</h2>
+<p>On GitHub, choose <b>All repositories</b>. Then a repository the hub makes for a new project is reachable at
+once. With <i>Only select repositories</i>, every new repository has to be added to the app by hand on GitHub
+first.</p>
+<p class="note">A consulting answer, a deck or a campaign needs no repository: you can skip this until a
+project builds software.</p>
+<p><a class="button" href="{base(request)}/github/connect/{slug}?go=1">Continue to GitHub</a>
+&nbsp; <a href="{base(request)}/spaces">Not now</a></p>""")
             state = me.sign({"k": "github", "t": slug, "e": email, "exp": time.time() + 1800})
             # sign in first: an installation the person already has is then linked at once; with none, the way
             # back sends them on to install (and a new installation always comes back here)
