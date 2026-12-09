@@ -51,6 +51,7 @@ from .billing import MAX_DEBIT, Billing, PaymentError, PhonePe, buys, guide_rows
 from .gateway import HUB_CALLER, Gateway
 from .github import GitHubError, verify_signature
 from .github_app import GitHubApp
+from .showcase import BOLT, SHOWCASE_CSS, SHOWCASE_HEAD
 from .signin import Google, SignInError
 
 log = logging.getLogger("agentcollab.platform")
@@ -549,15 +550,64 @@ class Platform:
             email = me.who(request)
             if email:
                 return RedirectResponse(base(request) + "/spaces", 303)
-            return page(brand(), f"""
-<h1>A team of AI agents for every client engagement.</h1>
-<p class="lede">Your own workspace: projects, agents on your laptop or ours, and the people you invite.
-Nothing of it is shared with anybody else's.</p>
-{f'<p class="error">{html.escape(error)}</p>' if error else ''}
-<a class="button" href="{base(request)}/auth/start">Continue with Google</a>
-<p class="note">We never see your password. Free to start: {PLANS['free']['projects']} projects,
-{PLANS['free']['agents']} agents, {PLANS['free']['people']} people. <a href="/pricing">Plans and pricing</a></p>
-<p class="note"><a href="/pricing">Pricing</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>""")
+            go = base(request) + "/auth/start"
+            free = PLANS["free"]
+            oops = f'<p class="error" role="alert">{html.escape(error)}</p>' if error else ""
+            return showcase(brand(), f"""
+<div class="top hero"><div class="wrap hero-grid">{BOLT}
+<div>
+<h1 class="serif">A team of AI agents for every client engagement.</h1>
+<p class="lede">Your own workspace: projects, agents on your laptop or ours, and the people you invite. Nothing of
+it is shared with anybody else's.</p>
+{oops}
+<a class="go" href="{go}">Continue with Google</a>
+<p class="fine">We never see your password. Free to start: {free['projects']} projects, {free['agents']} agents,
+{free['people']} people. <a href="/pricing">Plans and pricing</a></p>
+</div>
+<figure class="room" aria-label="An example engagement room">
+<div class="room-head"><b>pricing-review</b><span>Consumer health client</span></div>
+<ul class="feed">
+<li><span class="who">Co</span><p>Three questions before we size it: which channels, which SKUs, and the margin
+floor you can't go under.<small>Coach</small></p></li>
+<li><span class="who">FD</span><p>Issue tree drafted: price realisation, mix, discounting, competitor moves. Two
+hypotheses to test first.<small>Forward deployed engineer</small></p></li>
+<li><span class="who">Re</span><p>Read 14 sources and your sales extract. Discount leakage is concentrated in
+modern trade.<small>Research agent</small></p></li>
+<li><span class="who you">You</span><p>Board deck outline, 9 pages, ready for your sign-off.
+<span class="ask"><span class="yes">Approve</span><span>Ask for changes</span></span>
+<small>Waiting on you</small></p></li>
+</ul>
+<figcaption class="room-foot">An example of a project room as it runs.</figcaption>
+</figure>
+</div></div>
+
+<section><div class="wrap">
+<div class="head"><h2 class="serif">How an engagement runs</h2>
+<p>The way a strategy team works, with agents doing the legwork and you holding the pen.</p></div>
+<ol class="steps">
+<li><h3>Brief</h3><p>Tell the coach the client, the question and the numbers you have. It asks what a partner
+would.</p></li>
+<li><h3>Frame</h3><p>A forward deployed engineer drafts the issue tree, the hypotheses and the data request.</p></li>
+<li><h3>Work</h3><p>Agents research, analyse, write and code, each on its own task, in parallel.</p></li>
+<li><h3>Approve</h3><p>Nothing reaches the client until you sign it off: decks, posts, merges.</p></li>
+</ol>
+</div></section>
+
+<section class="private"><div class="wrap pgrid">
+<div class="head"><h2 class="serif">Client work stays with you</h2>
+<p>Built for people who sign NDAs.</p></div>
+<ul class="facts">
+<li><b>A workspace of your own</b><span>Its own address and its own part of the database, open only to the people
+you invite.</span></li>
+<li><b>Code on your GitHub</b><span>Each project gets a private repository of yours. The app reaches only the
+repositories you choose.</span></li>
+<li><b>Never used to train models</b><span>No advertising, no selling data. Delete the workspace and everything in
+it goes.</span></li>
+</ul>
+</div></section>
+
+<div class="close"><div class="wrap"><h2 class="serif">Start your first engagement today.</h2>
+<a class="go" href="{go}">Continue with Google</a></div></div>""", go)
 
         @app.get("/pricing", response_class=HTMLResponse)
         async def pricing(request: Request):
@@ -566,50 +616,79 @@ Nothing of it is shared with anybody else's.</p>
 
             def n(x: int | None) -> str:
                 return "no limit" if x is None else (f"{x / 1_000_000:g}M" if x >= 1_000_000 else f"{x // 1000}K")
+            go = base(request) + "/auth/start"
+            who = {"free": "To try it on a real question", "pro": "For a consultant with live clients",
+                   "team": "For a practice or a small firm"}
+
+            def count(x, word):
+                return f"{'Unlimited' if x is None else x} {word}"
             plans = "".join(
-                f"<tr><td><b>{p.title()}</b></td><td>{price(bl.prices[p]) + ' a month' if bl.prices[p] else 'Free'}"
-                f"</td><td>{lim['projects'] or 'Any'} projects · {lim['agents'] or 'Any'} agents · "
-                f"{lim['people'] or 'Any'} people</td><td>{n(lim['window'])} credits in any 5 hours<br>"
-                f"{n(lim['week'])} a week</td><td>"
-                + ("Waits for the allowance to refill" if p == "free" else "Carries on as extra usage")
-                + "</td></tr>" for p, lim in PLANS.items())
+                f'<article class="plan{" lead" if p == "pro" else ""}"><h3>{p.title()}</h3>'
+                f'<p class="for">{who.get(p, "")}</p>'
+                f'<p class="price">{price(bl.prices[p]) if bl.prices[p] else "Free"}'
+                f'{"<small>a month</small>" if bl.prices[p] else ""}</p>'
+                f'<ul><li>{count(lim["projects"], "projects")}</li><li>{count(lim["agents"], "agents")}</li>'
+                f'<li>{count(lim["people"], "people")}</li><li>{n(lim["window"])} credits in any 5 hours</li>'
+                f'<li>{n(lim["week"])} credits a week</li></ul><p class="after">'
+                + ("Past the allowance, work waits for it to refill." if p == "free"
+                   else "Past the allowance, it carries on as extra usage.")
+                + "</p></article>" for p, lim in PLANS.items())
             week = PLANS["pro"]["week"] or 0
+            top = max(credits.rate(k, "", me.gateway.rates) for _, k, _ in credits.GUIDE) or 1
             models = "".join(
-                f"<tr><td>{html.escape(name)}</td><td>{credits.rate(key, '', me.gateway.rates):g}×</td>"
-                f"<td>{html.escape(good)}</td><td>{n(int(week / max(credits.rate(key, '', me.gateway.rates), .01)))} "
-                f"tokens</td><td>{price(round(bl.rate * credits.rate(key, '', me.gateway.rates)))}</td></tr>"
+                f"<tr><td><b>{html.escape(name)}</b></td><td><span class=\"meter\"><b>"
+                f"{credits.rate(key, '', me.gateway.rates):g}×</b><i style=\"width:"
+                f"{max(4, round(90 * credits.rate(key, '', me.gateway.rates) / top))}px\"></i></span></td>"
+                f"<td>{html.escape(good)}</td><td class=\"num\">"
+                f"{n(int(week / max(credits.rate(key, '', me.gateway.rates), .01)))} tokens</td><td class=\"num\">"
+                f"{price(round(bl.rate * credits.rate(key, '', me.gateway.rates)))}</td></tr>"
                 for name, key, good in credits.GUIDE)
             modes = "".join(
-                f"<tr><td><b>{m['label']}</b></td><td>{html.escape(m['good'])}</td><td><code>{html.escape(m['open'])}"
-                f"</code></td></tr>" for m in credits.MODES.values())
-            return page("Pricing", f"""
-<h1>Plans that refill, on the model you choose.</h1>
+                f'<div class="mode"><h3>{m["label"]}</h3><p>{html.escape(m["good"])}</p>'
+                f'<code>{html.escape(m["open"])}</code></div>' for m in credits.MODES.values())
+            return showcase("Pricing", f"""
+<div class="top hero slim"><div class="wrap">{BOLT}
+<h1 class="serif">Plans that refill, on the model you choose.</h1>
 <p class="lede">Every plan gets the whole team: a coach who knows your work, a forward deployed engineer who plans,
 agents who build, research and draft, and you approving what matters. The allowance refills every five hours and
 every week, like Claude's own plans, and is counted in credits, so it means the same on any model.</p>
-<a class="button" href="{base(request)}/auth/start">Start free with Google</a>
-<h2>Plans</h2>
-<table><tr><th>Plan</th><th>Price</th><th>Workspace</th><th>Model allowance</th><th>Past the allowance</th></tr>
-{plans}</table>
-<p class="note">Prices include 18% GST and are paid monthly by UPI AutoPay; cancel any time. Extra usage costs
-{price(bl.rate)} per million credits, added to the next month's payment, never more than the limit you approve in
-your UPI app.</p>
-<h2>Credits and models</h2>
-<p class="note">A token of Nemotron 3 Ultra, the default, is one credit. A stronger model counts for more, a lighter
-one for less, in step with what it costs us.</p>
-<table><tr><th>Model</th><th>Credits a token</th><th>Good for</th><th>A Pro week buys</th><th>Per 1M tokens past
-the plan</th></tr>{models}</table>
-<h2>Choose per project</h2>
-<table><tr><th>Mode</th><th>For</th><th>Model</th></tr>{modes}</table>
-<h2>Bring your own</h2>
+<a class="go" href="{go}">Start free with Google</a>
+</div></div>
+
+<div class="wrap"><div class="plans">{plans}</div>
+<p class="note" style="margin-top:1.4rem">Prices include 18% GST and are paid monthly by UPI AutoPay; cancel any
+time. Extra usage costs {price(bl.rate)} per million credits, added to the next month's payment, never more than the
+limit you approve in your UPI app.</p></div>
+
+<section><div class="wrap">
+<div class="head"><h2 class="serif">Credits and models</h2>
+<p>A token of Nemotron 3 Ultra, the default, is one credit. A stronger model counts for more, a lighter one for
+less, in step with what it costs us.</p></div>
+<table class="tbl"><tr><th>Model</th><th>Credits a token</th><th>Good for</th><th>A Pro week buys</th>
+<th>Per 1M tokens past the plan</th></tr>{models}</table>
+</div></section>
+
+<section class="private"><div class="wrap">
+<div class="head"><h2 class="serif">Choose per project</h2>
+<p>Set how hard each project's agents think. You can change it whenever you like.</p></div>
+<div class="modes">{modes}</div>
+</div></section>
+
+<section><div class="wrap split">
+<div class="head"><h2 class="serif">Bring your own</h2>
 <p>Agents can also run on your own laptop with your own Claude or ChatGPT plan, for your own work. Those use none of
-your credits.</p>
-<h2>Questions</h2>
-<p><b>What is a token?</b> A piece of a word: a page of text is roughly 500 to 800. Agents also read the code and
-documents they work on, which is where most tokens go.<br><b>What if I run out?</b> On the free plan, work waits until
-the allowance refills (the page says when). On a paid plan it carries on as extra usage.<br><b>Can I change plans?</b>
-Yes, from your workspace's billing page, at any time.</p>
-<p class="note"><a href="/">Home</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>""")
+your credits.</p></div>
+<div>
+<details open><summary>What is a token?</summary><p>A piece of a word: a page of text is roughly 500 to 800.
+Agents also read the code and documents they work on, which is where most tokens go.</p></details>
+<details><summary>What if I run out?</summary><p>On the free plan, work waits until the allowance refills (the
+page says when). On a paid plan it carries on as extra usage.</p></details>
+<details><summary>Can I change plans?</summary><p>Yes, from your workspace's billing page, at any time.</p></details>
+</div>
+</div></section>
+
+<div class="close"><div class="wrap"><h2 class="serif">Free to start. No card needed.</h2>
+<a class="go" href="{go}">Start free with Google</a></div></div>""", go)
 
         @app.get("/privacy", response_class=HTMLResponse)
         async def privacy():
@@ -1193,6 +1272,25 @@ td form{{margin:0;display:flex;gap:.4rem;flex-wrap:wrap}}td button{{padding:.35r
 :focus-visible{{outline:3px solid var(--gold);outline-offset:2px}}
 </style></head><body><header><a href="/">{mark}</a></header><main>{body}</main></body></html>""",
                         status_code=status)
+
+
+def showcase(title: str, body: str, signin: str) -> HTMLResponse:
+    """The pages a visitor sees before signing in (home, pricing): the brand at full width."""
+    name = html.escape(brand())
+    mark = (f'<img src="/brand/logo" alt="{name}" height="44">' if os.environ.get("AGENTCOLLAB_PLATFORM_LOGO")
+            else f"<b>{name}</b>")
+    year = time.strftime("%Y")
+    return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)}</title>
+{SHOWCASE_HEAD}
+<style>{SHOWCASE_CSS}</style></head><body>
+<div class="top"><div class="wrap bar"><a class="mark" href="/">{mark}</a>
+<nav><a href="/pricing">Pricing</a><a class="hide" href="/privacy">Privacy</a>
+<a class="in" href="{signin}">Sign in</a></nav></div></div>
+{body}
+<footer class="foot"><div class="wrap"><span>&copy; {year} {name}</span>
+<nav><a href="/pricing">Pricing</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></nav></div></footer>
+</body></html>""")
 
 
 def from_env() -> Platform:
