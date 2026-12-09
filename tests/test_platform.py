@@ -385,3 +385,25 @@ def test_the_coach_cuts_titles_at_a_word_and_counts_in_good_english():
              "projects": ["x"], "profile": {"goal": "y"}}
     says = [s["say"] for s in coach.next_steps(facts)]
     assert "1 post waits for your approval." in says and "1 thing waits for your answer." in says
+
+
+def test_the_refund_and_contact_pages_payment_reviewers_look_for(made, monkeypatch):
+    p, browser, sign_in, space, enter = made
+    monkeypatch.setenv("AGENTCOLLAB_BILLING_NAME", "Example Advisory LLP")
+    monkeypatch.setenv("AGENTCOLLAB_SUPPORT_PHONE", "+91 90000 00000")
+    refunds = browser.get("/refunds").text
+    assert "Within 7 days of your first payment" in refunds and "nothing is shipped" in refunds
+    contact = browser.get("/contact").text
+    assert "Example Advisory LLP" in contact and "+91 90000 00000" in contact and "Address" not in contact
+    assert 'href="/refunds"' in browser.get("/terms").text and 'href="/contact"' in browser.get("/").text
+
+
+def test_payments_can_be_switched_off(monkeypatch, tmp_path):
+    env = {"AGENTCOLLAB_PLATFORM_DOMAIN": "example.test", "AGENTCOLLAB_DB": str(tmp_path / "p"),
+           "AGENTCOLLAB_PLATFORM_KEY": "k" * 40, "PHONEPE_CLIENT_ID": "c", "PHONEPE_CLIENT_SECRET": "s",
+           "AGENTCOLLAB_FILES": str(tmp_path / "f")}
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    assert plat.from_env().billing.on
+    monkeypatch.setenv("AGENTCOLLAB_PAYMENTS", "off")
+    assert not plat.from_env().billing.on

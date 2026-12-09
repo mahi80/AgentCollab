@@ -852,6 +852,49 @@ cannot afford to lose; your code lives in your own repositories.</p>
 <p>You may stop using the service at any time and ask us to delete your workspace.</p>
 <p class="note">Last updated {time.strftime('%Y-%m-%d')}.</p>""")
 
+        @app.get("/refunds", response_class=HTMLResponse)
+        async def refunds():
+            return page("Refunds and cancellation", f"""
+<h1>Refunds and cancellation</h1>
+<p class="lede">How paying for a plan, cancelling and refunds work. Questions: {html.escape(me.contact)}.</p>
+<h2>What you pay for</h2>
+<p>The free plan costs nothing. Pro and Team are paid ahead, for 1, 3 or 12 months (a month is 30 days), through
+PhonePe by UPI, card or net banking. Prices include 18% GST, and every payment has a tax invoice on your
+workspace's Billing page. This is a digital service: nothing is shipped.</p>
+<h2>Cancelling</h2>
+<p>Nothing renews by itself, so there is nothing to cancel: when the time you paid for ends, the workspace moves to
+the free plan and keeps everything in it. You get an email 5 days before. If you pay monthly by UPI AutoPay, you
+can cancel on the Billing page or in your UPI app at any time; the plan stays until the end of the month already
+paid and no further payment is taken.</p>
+<h2>Refunds</h2>
+<ul>
+<li><b>Within 7 days of your first payment</b> for a workspace, if the service is not for you, write to us and we
+refund the whole payment.</li>
+<li><b>A payment taken twice, or taken when the plan did not start</b>, is refunded in full.</li>
+<li>Otherwise we do not refund the unused part of a period already paid for; the plan simply runs to its end.</li>
+</ul>
+<p>Write to {html.escape(me.contact)} from the address you sign in with, naming the workspace. We answer within
+2 working days. An approved refund goes back to the way you paid, through PhonePe, and usually reaches you within
+5 to 7 working days.</p>
+<p class="note">Last updated {time.strftime('%Y-%m-%d')}.</p>""")
+
+        @app.get("/contact", response_class=HTMLResponse)
+        async def contact():
+            env = os.environ
+            legal = env.get("AGENTCOLLAB_BILLING_NAME", "")
+            address = env.get("AGENTCOLLAB_BILLING_ADDRESS", "")
+            phone = env.get("AGENTCOLLAB_SUPPORT_PHONE", "")
+            rows = "".join(f"<tr><th>{k}</th><td>{v}</td></tr>" for k, v in (
+                ("Business", html.escape(legal)), ("Address", html.escape(address).replace(",", ",<br>", 2)),
+                ("Email", f"<a href='mailto:{html.escape(me.contact)}'>{html.escape(me.contact)}</a>"),
+                ("Phone", html.escape(phone)), ("GSTIN", html.escape(env.get("AGENTCOLLAB_GSTIN", "")))) if v)
+            return page("Contact", f"""
+<h1>Contact</h1>
+<p class="lede">For help with a workspace, billing, a refund, or anything else about {html.escape(brand())}.</p>
+<table>{rows}</table>
+<p>We answer within 2 working days (Monday to Friday, 10:00 to 18:00 India time). For a payment, give the
+workspace's address and the date; for a refund, see <a href="/refunds">Refunds and cancellation</a>.</p>""")
+
         @app.get("/auth/start", include_in_schema=False)
         async def auth_start(request: Request, then: str = ""):
             if not me.google.enabled:
@@ -1614,6 +1657,7 @@ border-radius:6px;padding:.7rem 1.2rem;font:inherit;font-weight:600;text-decorat
 .button:hover,button:hover{{filter:brightness(1.05)}}
 button.link{{background:none;color:var(--soft);padding:0;text-decoration:underline;font-weight:400}}
 .note{{color:var(--soft);font-size:.9rem}}.error{{color:#b42318}}
+footer.site{{max-width:44rem;margin:3rem auto 2rem;padding:0 1.5rem;color:var(--soft);font-size:.85rem}}
 .warn{{background:#fff7e0;border:1px solid #f0d58a;border-radius:8px;padding:.7rem 1rem;margin:0 0 1rem}}
 nav.tabs{{display:flex;gap:.3rem;flex-wrap:wrap;margin:0 0 1.5rem;border-bottom:1px solid var(--line)}}
 nav.tabs a{{padding:.5rem .9rem;text-decoration:none;color:var(--soft);border-bottom:3px solid transparent}}
@@ -1635,6 +1679,8 @@ td,th{{border-bottom:1px solid var(--line);padding:.5rem;text-align:left;vertica
 td form{{margin:0;display:flex;gap:.4rem;flex-wrap:wrap}}td button{{padding:.35rem .7rem}}
 :focus-visible{{outline:3px solid var(--gold);outline-offset:2px}}
 </style></head><body><header><a href="/">{mark}</a></header><main{' class="wide"' if wide else ''}>{body}</main>
+<footer class="site"><a href="/pricing">Pricing</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> ·
+<a href="/refunds">Refunds</a> · <a href="/contact">Contact</a></footer>
 </body></html>""",
                         status_code=status)
 
@@ -1654,7 +1700,8 @@ def showcase(title: str, body: str, signin: str) -> HTMLResponse:
 <a class="in" href="{signin}">Sign in</a></nav></div></div>
 {body}
 <footer class="foot"><div class="wrap"><span>&copy; {year} {name}</span>
-<nav><a href="/pricing">Pricing</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></nav></div></footer>
+<nav><a href="/pricing">Pricing</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a>
+<a href="/refunds">Refunds</a><a href="/contact">Contact</a></nav></div></footer>
 </body></html>""")
 
 
@@ -1665,12 +1712,14 @@ def from_env() -> Platform:
     if database.endswith(".db"):
         database = str(Path(database).with_suffix(""))      # a folder: platform.db and a file per workspace
     from .gateway import PROVIDERS
+    # AGENTCOLLAB_PAYMENTS=off: paid plans are shown but not sold (the owner sets plans in the console)
+    phonepe = None if env.get("AGENTCOLLAB_PAYMENTS", "").lower() == "off" else PhonePe.from_env(env)
     return Platform(env["AGENTCOLLAB_PLATFORM_DOMAIN"], database, env.get("AGENTCOLLAB_PLATFORM_KEY", ""),
                     owners=env.get("AGENTCOLLAB_PLATFORM_OWNERS", "").lower().split(","),
                     files_root=env.get("AGENTCOLLAB_FILES") or "agentcollab-files",
                     plan=env.get("AGENTCOLLAB_PLATFORM_PLAN", "free"),
                     gateway_keys={p: env.get(c["env"], "") for p, c in PROVIDERS.items()},
-                    github_app=GitHubApp.from_env(env), phonepe=PhonePe.from_env(env), billing_env=env,
+                    github_app=GitHubApp.from_env(env), phonepe=phonepe, billing_env=env,
                     swarm_model=env.get("AGENTCOLLAB_GATEWAY_SWARM_MODEL", ""),
                     research_model=env.get("AGENTCOLLAB_GATEWAY_RESEARCH_MODEL", ""),
                     gateway_bases={p: env.get(c["url_env"], "") for p, c in PROVIDERS.items() if c.get("url_env")},
