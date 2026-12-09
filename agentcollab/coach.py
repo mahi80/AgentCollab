@@ -106,10 +106,10 @@ def next_steps(p: dict) -> list[dict]:
     if p.get("allowance"):
         out.append({"say": p["allowance"], "do": "usage", "label": "See usage"})
     if p["drafts"]:
-        out.append({"say": f"{p['drafts']} post{'s' if p['drafts'] > 1 else ''} wait for your approval.",
+        out.append({"say": f"{p['drafts']} post{'s wait' if p['drafts'] > 1 else ' waits'} for your approval.",
                     "do": "posts", "label": "Review the posts"})
     if p["waiting"]:
-        out.append({"say": f"{p['waiting']} thing{'s' if p['waiting'] > 1 else ''} wait for your answer.",
+        out.append({"say": f"{p['waiting']} thing{'s wait' if p['waiting'] > 1 else ' waits'} for your answer.",
                     "do": "needs", "label": "See what waits"})
     for kind, why in p["needs"].items():
         if kind not in p["connected"]:
@@ -152,6 +152,16 @@ def name_in(text: str) -> str:
                                         "here", "back", "new", "working", "looking", "trying", "going", "sure"}:
         return ""
     return " ".join(w[:1].upper() + w[1:] for w in m.groups() if w)
+
+
+def cut(text: str, n: int) -> str:
+    """At most n characters, ended at a word with "…" when shortened: never half a word."""
+    text = " ".join((text or "").split())
+    if len(text) <= n:
+        return text
+    head = text[:n - 1]
+    head = head[:head.rfind(" ")] if " " in head[n // 2:] else head
+    return head.rstrip(" ,;:-–—") + "…"
 
 
 def greeting(name: str, p: dict, hour: int) -> str:

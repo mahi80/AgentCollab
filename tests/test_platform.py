@@ -374,3 +374,14 @@ def test_the_coach_leads_with_a_low_allowance():
     facts = {"drafts": 0, "waiting": 0, "needs": {}, "connected": set(), "stale": [], "decks": [], "projects": ["x"],
              "profile": {"goal": "y"}, "allowance": "85% of the weekly model allowance is used."}
     assert coach.next_steps(facts)[0] == {"say": facts["allowance"], "do": "usage", "label": "See usage"}
+
+
+def test_the_coach_cuts_titles_at_a_word_and_counts_in_good_english():
+    from agentcollab import coach
+    assert coach.cut("Make a board deck on bringing UFG under 2%: the answer, where the gas goes, the", 60) == \
+        "Make a board deck on bringing UFG under 2%: the answer…"
+    assert coach.cut("short", 60) == "short"
+    facts = {"drafts": 1, "waiting": 1, "needs": {}, "connected": set(), "stale": [], "decks": [],
+             "projects": ["x"], "profile": {"goal": "y"}}
+    says = [s["say"] for s in coach.next_steps(facts)]
+    assert "1 post waits for your approval." in says and "1 thing waits for your answer." in says

@@ -5226,7 +5226,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         seen = set(projects)
         tasks = [t for t in store.list_tasks() if t["kind"] == consult.KIND and t.get("workspace") in seen]
         own = [t for t in tasks if t["created_by"] == me["name"]] or tasks
-        recent = [{"title": t["title"].split(": ", 1)[-1][:90], "done": t["status"] == "done", "id": t["id"]}
+        recent = [{"title": coach.cut(t["title"].split(": ", 1)[-1], 90), "done": t["status"] == "done", "id": t["id"]}
                   for t in sorted(own, key=lambda t: -(t.get("updated_at") or 0))[:5]]
         view = {k["kind"]: k for k in connections_view()["kinds"]}
         connected = {k for k, v in view.items() if v["connected"]} | ({"github"} if gh.target.enabled else set())
@@ -5244,11 +5244,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         for t in tasks:
             doc = (t.get("plan") or {}).get("doc") or {}
             if doc.get("deck") and not any(x["task_id"] and x["workspace"] == t["workspace"] for x in posts):
-                decks.append({"name": t["title"].split(": ", 1)[-1][:80], "workspace": t["workspace"]})
+                decks.append({"name": coach.cut(t["title"].split(": ", 1)[-1], 80), "workspace": t["workspace"]})
         stale = [k for k in ("linkedin",) if k in connected and view[k].get("updated_at")
                  and time.time() - view[k]["updated_at"] > 50 * 86400]
         waiting_ = [a for a in store.list_approvals("pending") if not a.get("workspace") or a["workspace"] in seen]
-        improving = [{"id": t["id"], "workspace": t["workspace"], "title": t["title"].split(": ", 1)[-1][:80],
+        improving = [{"id": t["id"], "workspace": t["workspace"], "title": coach.cut(t["title"].split(": ", 1)[-1], 80),
                       "area": playbooks.area_in(t.get("detail") or "")}
                      for t in sorted(own, key=lambda t: -(t.get("updated_at") or 0))
                      if t["status"] == "done" and playbooks.area_in(t.get("detail") or "")
