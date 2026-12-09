@@ -283,3 +283,19 @@ def test_only_model_calls_go_out_with_the_platforms_key(gw):
     assert len(seen) == before + 4
     big = c.post(f"{at(slug)}/llm/openai/v1/chat/completions", headers=auth, content=b"x" * (33 * 1024 * 1024))
     assert big.status_code == 413
+
+
+def test_claude_goes_through_openrouter_when_the_platform_has_no_anthropic_key(gw):
+    p, c, token, seen, slug = gw
+    p.gateway.keys.pop("anthropic")
+    r = c.post(f"{at(slug)}/llm/anthropic/v1/messages", headers={"x-api-key": token},
+               json={"model": "claude-sonnet-5-5", "max_tokens": 10, "messages": []})
+    assert r.status_code == 200
+    out = seen[-1]
+    assert str(out.url) == "https://openrouter.ai/api/v1/messages"
+    assert out.headers["authorization"] == f"Bearer {KEYS['openrouter']}" and "x-api-key" not in out.headers
+    assert json.loads(out.content)["model"] == "anthropic/claude-sonnet-5.5"
+    models = {r["model"] for r in p.gateway.db.query("select model from usage where slug=?", (slug,))}
+    assert "claude-sonnet-5-5" in models                  # counted at Claude's own rate
+    used = c.get(f"{at(slug)}/llm/usage", headers={"x-api-key": token}).json()
+    assert "anthropic" in used["providers"]

@@ -42,6 +42,16 @@ PROVIDERS: dict[str, dict[str, Any]] = {
              "auth": lambda k: {"authorization": f"Bearer {k}"}},
 }
 OPENAI_LIKE = ("openai", "openrouter", "open")
+
+
+def openrouter_claude(model: str) -> str:
+    """Claude Code's name for a model as OpenRouter knows it: claude-sonnet-5-5 (or -20250929) →
+    anthropic/claude-sonnet-5.5. A name that already has a provider stays."""
+    if not model or "/" in model or not model.startswith("claude"):
+        return model
+    name = re.sub(r"-\d{8}$", "", model)
+    name = re.sub(r"-(\d+)-(\d+)$", r"-\1.\2", name)
+    return f"anthropic/{name}"
 # what a workspace may ask of a provider with the platform's key: the calls that use a model (and are counted), and
 # the model list the CLIs read. Nothing else goes out: not the account's projects, files, keys or fine-tuning,
 # which a workspace's agent could otherwise list, spend or delete on the platform's account.
@@ -269,13 +279,18 @@ class Gateway:
             if not who:
                 return await answer(401, "a token of this workspace is needed")
             body = json.dumps({**self.used(slug), "limits": self.limits_now(slug, limits),
-                               "providers": sorted(self.keys)}).encode()
+                               "providers": sorted(set(self.keys) | ({"anthropic"} if "openrouter" in self.keys
+                                                                     else set()))}).encode()
             await send({"type": "http.response.start", "status": 200,
                         "headers": [(b"content-type", b"application/json")]})
             return await send({"type": "http.response.body", "body": body})
         if provider not in PROVIDERS:
             return await answer(404, f"no such provider: use one of {', '.join(PROVIDERS)}")
-        if provider not in self.keys:
+        # Claude through OpenRouter when the platform has no Anthropic key: its Anthropic-compatible endpoint takes
+        # Claude Code's own messages as they are
+        via = "openrouter" if provider == "anthropic" and provider not in self.keys and "openrouter" in self.keys \
+            else provider
+        if via not in self.keys:
             return await answer(503, f"the platform has no {provider} key")
         if (ok := allowed(provider, scope["method"], rest)) != 200:      # before the body, before anything goes out
             return await answer(ok, "the gateway passes on model calls only (messages, chat/completions, "
@@ -307,13 +322,18 @@ class Gateway:
                 asked = None
             if isinstance(asked, dict):
                 seen["model"] = str(asked.get("model") or "")
+                if via != provider and seen["model"]:
+                    asked["model"] = openrouter_claude(seen["model"])
+                    body = json.dumps(asked).encode()
                 # an OpenAI-style stream says what it used only when asked to
                 if asked.get("stream") and provider in OPENAI_LIKE and rest.endswith("chat/completions"):
                     asked["stream_options"] = {**(asked.get("stream_options") or {}), "include_usage": True}
                     body = json.dumps(asked).encode()
         out_headers = {k: v for k, v in headers.items() if k not in DROP}
-        out_headers.update(PROVIDERS[provider]["auth"](self.keys[provider]))
-        url = f"{self.bases[provider]}/{rest}" + (f"?{scope['query_string'].decode()}"
+        if via != provider:
+            out_headers.pop("x-api-key", None)
+        out_headers.update(PROVIDERS[via]["auth"](self.keys[via]))
+        url = f"{self.bases[via]}/{rest}" + (f"?{scope['query_string'].decode()}"
                                                          if scope.get("query_string") else "")
         req = self.client.build_request(scope["method"], url, headers=out_headers, content=body)
         try:
