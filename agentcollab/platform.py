@@ -49,7 +49,7 @@ from . import credits
 from . import db as dbmod
 from .accounts import RETAIN_DAYS, Accounts, short_agent
 from .alerts import Alerter
-from .billing import MAX_DEBIT, Billing, PaymentError, PhonePe, buys, guide_rows, rupees
+from .billing import MAX_DEBIT, TERMS, Billing, PaymentError, PhonePe, buys, day_of, guide_rows, rupees
 from .gateway import HUB_CALLER, Gateway
 from .github import GitHubError, verify_signature
 from .github_app import GitHubApp
@@ -391,6 +391,7 @@ class Platform:
             await self.apply_billing(slug)
         await self.check_funds()
         await asyncio.to_thread(self.notify_low)
+        await asyncio.to_thread(self.remind_renewal, now)
         await asyncio.to_thread(self.daily, now)
 
     async def check_prices(self, force: bool = False) -> list[dict]:
@@ -465,6 +466,23 @@ class Platform:
             log.info("low allowance for %s at %s%%: email %s", t["slug"], a["pct"], got)
             sent.append(t["slug"])
         return sent
+
+    def remind_renewal(self, now: float | None = None) -> list[str]:
+        """Tell each prepaid workspace's owner once, a few days before its paid time runs out."""
+        told = []
+        for b in self.billing.ending(now):
+            t = self.tenant(b["slug"])
+            key = f"renew:{b['slug']}:{int(b['paid_until'])}"
+            if not t or self.accounts.get(key):
+                continue
+            self.accounts.put(key, "1")
+            self.mailer.email([t["owner_email"]], f"{t['name']}: the {b['plan'].title()} plan ends on "
+                              f"{day_of(b['paid_until'])}",
+                              f"The {b['plan'].title()} plan you paid for ends on {day_of(b['paid_until'])}. After "
+                              "that the workspace moves to the free plan; nothing in it is deleted.\n\nTo keep it, pay "
+                              f"for more time: https://app.{self.domain}/billing/{b['slug']}\n")
+            told.append(b["slug"])
+        return told
 
     def daily(self, now: float | None = None) -> bool:
         """Once a day: forget old sign-ins, and send the owners a summary of who waits and who is flagged."""
@@ -720,6 +738,7 @@ it goes.</span></li>
 
             def count(x, word):
                 return f"{'Unlimited' if x is None else x} {word}"
+
             plans = "".join(
                 f'<article class="plan{" lead" if p == "pro" else ""}"><h3>{p.title()}</h3>'
                 f'<p class="for">{who.get(p, "")}</p>'
@@ -1066,20 +1085,38 @@ cannot afford to lose; your code lives in your own repositories.</p>
                      f" Over the {'weekly' if 'week' in stand['over'] else 'five-hour'} limit"
                      + (": carrying on as extra usage." if stand["extra"] else
                         f": it frees up at {time.strftime('%H:%M UTC', time.gmtime(stand['frees_at']))}."))
-            state = {"active": "paid monthly by UPI AutoPay", "past_due": "the last payment failed; PhonePe retries",
+            prepaid = b is not None and b["kind"] == "prepaid"
+            paid = (f"paid until {day_of(b['paid_until'])}; it does not renew by itself" if prepaid and b["paid_until"]
+                    else "paid monthly by UPI AutoPay")
+            state = {"active": paid, "past_due": "the last payment failed; PhonePe retries",
                      "cancelling": f"cancelled: stays {t['plan']} to the end of {b['ends_at'] if b else ''}",
                      "pending": "waiting for the payment to finish", "failed": "the payment did not go through",
                      "ended": "ended"}.get(b["state"], "") if b else ""
+
+            def choose(p: str) -> str:
+                if p == "free" or not bl.on:
+                    return ""
+                same = p == t["plan"] and prepaid and b["state"] == "active"
+                if bl.autopay:
+                    return "" if p == t["plan"] else (
+                        f"<form method='post' action='{base(request)}/billing/{slug}/upgrade'>"
+                        f"<input type='hidden' name='csrf' value='{csrf(email)}'><button name='plan' value='{p}'>"
+                        f"Choose {p.title()}</button></form>")
+                if p == t["plan"] and not same:
+                    return ""
+                terms = "".join(f"<option value='{m}'>{m} month{'s' * (m > 1)} · {price(bl.prices[p] * m)}</option>"
+                                for m in TERMS)
+                return (f"<form method='post' action='{base(request)}/billing/{slug}/upgrade'>"
+                        f"<input type='hidden' name='csrf' value='{csrf(email)}'><input type='hidden' name='plan' "
+                        f"value='{p}'><select name='months' aria-label='How long'>{terms}</select> "
+                        f"<button>{'Add time' if same else 'Pay for ' + p.title()}</button></form>")
             plans = "".join(
                 f"<tr><td><b>{p.title()}</b></td><td>{price(bl.prices[p]) + ' a month' if bl.prices[p] else 'free'}"
                 f"</td><td>{lim['projects'] or 'any'} projects, {lim['agents'] or 'any'} agents, "
                 f"{lim['people'] or 'any'} people<br>{allowance(lim['window'])} credits in any five hours, "
                 f"{allowance(lim['week'])} a week<br><span class='note'>a month of steady use: roughly "
                 f"{buys(lim['tokens'])}</span></td><td>"
-                + ("current" if p == t["plan"] else (
-                    f"<form method='post' action='{base(request)}/billing/{slug}/upgrade'>"
-                    f"<input type='hidden' name='csrf' value='{csrf(email)}'><button name='plan' value='{p}'>"
-                    f"Choose {p.title()}</button></form>" if p != "free" and bl.on else ""))
+                + ("current " if p == t["plan"] else "") + choose(p)
                 + "</td></tr>" for p, lim in PLANS.items())
             rows = "".join(
                 f"<tr><td>{c['month']}</td><td>{c['plan']}</td><td>{rupees(c['amount'])}"
@@ -1093,9 +1130,18 @@ cannot afford to lose; your code lives in your own repositories.</p>
                 f"<tr><td>{html.escape(name)}</td><td>{credits.rate(key, '', me.gateway.rates):g}</td>"
                 f"<td>{html.escape(good)}</td><td>{int(week / max(credits.rate(key, '', me.gateway.rates), 0.01)):,}"
                 f" tokens</td></tr>" for name, key, good in credits.GUIDE)
+            terms_note = (
+                "On the free plan, past a limit you wait for it to free up. A paid plan carries on as extra usage at "
+                f"{rupees(bl.rate)} per million credits, added to the next month's payment; one payment is at most "
+                f"{rupees(MAX_DEBIT)}. You approve the monthly payment once in your UPI app; PhonePe tells you a day "
+                "before each one." if bl.autopay else
+                "Paid plans are paid ahead, for 1, 3 or 12 months (a month is 30 days), by UPI, card or net banking "
+                "through PhonePe. Nothing renews by itself: you get an email 5 days before the time runs out, and "
+                "paying again adds the new months on. When the paid time ends the workspace moves to the free plan; "
+                "nothing in it is deleted. Past a plan's limits you wait for them to free up.")
             cancel = (f"<form method='post' action='{base(request)}/billing/{slug}/cancel'>"
                       f"<input type='hidden' name='csrf' value='{csrf(email)}'><button class='link'>Cancel the paid "
-                      f"plan</button></form>" if b and b["state"] in ("active", "pending") else "")
+                      f"plan</button></form>" if b and b["state"] in ("active", "pending") and not prepaid else "")
             return page("Billing", f"""
 <h1>{html.escape(t['name'])}: billing</h1>
 <p class="lede">Plan <b>{t['plan'].title()}</b>{f' · {state}' if state else ''}. Credits used in the last five hours:
@@ -1120,10 +1166,7 @@ none of these.</p>
 {guide}
 </table>
 <p class="note">Prices include 18% GST. Like Claude's own plans, each plan's allowance refills as it goes: what you used
-more than five hours ago (or seven days, for the weekly limit) no longer counts. On the free plan, past a limit you
-wait for it to free up. A paid plan carries on as extra usage at {rupees(bl.rate)} per million credits, added to the
-next month's payment; one payment is at most {rupees(MAX_DEBIT)}. You approve the monthly payment once
-in your UPI app; PhonePe tells you a day before each one.</p>
+more than five hours ago (or seven days, for the weekly limit) no longer counts. {terms_note}</p>
 {cancel}
 <h2>Payments</h2>
 {f'<table><tr><th>Month</th><th>Plan</th><th>Amount</th><th>State</th><th></th></tr>{rows}</table>' if rows
@@ -1200,13 +1243,14 @@ agent, so it shows as "?" and "unnamed".</p>
 <p><a href="{base(request)}/billing/{slug}">Billing</a> · <a href="{base(request)}/spaces">Your workspaces</a></p>""")
 
         @app.post("/billing/{slug}/upgrade")
-        async def billing_upgrade(request: Request, slug: str, plan: str = Form(""), token: str = Form("",
-                                  alias="csrf")):
+        async def billing_upgrade(request: Request, slug: str, plan: str = Form(""), months: int = Form(1),
+                                  token: str = Form("", alias="csrf")):
             email, t = payer(request, slug)
             if not t or not hmac.compare_digest(token, csrf(email)):
                 return RedirectResponse(base(request) + "/spaces", 303)
             try:
-                url = await asyncio.to_thread(me.billing.start, slug, plan, base(request) + f"/billing/{slug}/back")
+                url = await asyncio.to_thread(me.billing.start, slug, plan, base(request) + f"/billing/{slug}/back",
+                                              months)
             except PaymentError as e:
                 return RedirectResponse(base(request) + f"/billing/{slug}?error=" + quote(str(e)), 303)
             return RedirectResponse(url, 303)
@@ -1221,7 +1265,7 @@ agent, so it shows as "?" and "unnamed".</p>
             except PaymentError as e:
                 return RedirectResponse(base(request) + f"/billing/{slug}?error=" + quote(str(e)), 303)
             await me.apply_billing(slug)
-            note = {"failed": "The payment did not go through: nothing was charged. Try again.",
+            note = {"failed": "The payment did not go through, and nothing was charged. Try again.",
                     "pending": "The payment is still being processed: this page updates when PhonePe confirms it."}
             return RedirectResponse(base(request) + f"/billing/{slug}" + (
                 "?error=" + quote(note[state]) if state in note else ""), 303)
@@ -1256,7 +1300,8 @@ agent, so it shows as "?" and "unnamed".</p>
 <tr><td>Taxable value</td><td>{rupees(inv['taxable'])}</td></tr>
 <tr><td>GST 18%</td><td>{rupees(inv['gst'])}</td></tr>
 <tr><th>Total paid</th><th>{rupees(inv['total'])}</th></tr></table>
-<p class="note">SAC 998315. Paid by UPI AutoPay through PhonePe.</p>""")
+<p class="note">SAC 998315. Paid {'ahead' if c['order_id'].startswith('vp-') else 'by UPI AutoPay'} through
+PhonePe.</p>""")
 
         @app.post("/billing/phonepe/webhook", include_in_schema=False)
         async def phonepe_webhook(request: Request):

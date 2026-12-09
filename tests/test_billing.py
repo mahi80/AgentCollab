@@ -12,7 +12,7 @@ from agentcollab import billing as bil
 from agentcollab import platform as plat
 from tests.test_platform import DOMAIN, KEY, FakeGoogle
 
-HOOK = {"PHONEPE_WEBHOOK_USER": "vajra", "PHONEPE_WEBHOOK_PASSWORD": "hook-secret"}
+HOOK = {"PHONEPE_WEBHOOK_USER": "vajra", "PHONEPE_WEBHOOK_PASSWORD": "hook-secret", "PHONEPE_AUTOPAY": "on"}
 AUTH = hashlib.sha256(b"vajra:hook-secret").hexdigest()
 
 
@@ -199,3 +199,76 @@ def test_the_pricing_page_shows_plans_models_and_modes(made):
     assert "Plans that refill" in page and "credits in any 5 hours" in page and "Qwen3 Coder" in page
     assert "Accurate" in page and "anthropic/claude-sonnet-5.5" in page and "Bring your own" in page
     assert "₹2,499" in page or "2,499" in page
+
+
+# ---------- prepaid: when PhonePe has not enabled AutoPay for the merchant ----------
+
+@pytest.fixture
+def prepaid(tmp_path):
+    fake = FakePhonePe()
+    pp = bil.PhonePe("cid", "csecret", "1", "sandbox", httpx.MockTransport(fake))
+    google = FakeGoogle()
+    p = plat.Platform(DOMAIN, str(tmp_path / "platform"), KEY, google=google, owners=["owner@example.com"],
+                      files_root=tmp_path / "files", hub_options={"reap_interval": 3600}, phonepe=pp,
+                      billing_env={k: v for k, v in HOOK.items() if k != "PHONEPE_AUTOPAY"})
+    with TestClient(p, base_url=f"http://app.{DOMAIN}") as browser:
+        google.next = "mahi@example.com"
+        browser.get("/auth/start", follow_redirects=False)
+        browser.get("/auth/google", params={"code": "c", "state": "s"})
+        token = re.search(r'name="csrf" value="(\w+)"', browser.get("/spaces").text).group(1)
+        browser.post("/spaces", data={"name": "Acme", "slug": "acme", "csrf": token}, follow_redirects=False)
+        yield p, browser, fake
+
+
+def pay(browser, fake, months, plan="pro", finish="COMPLETED"):
+    r = browser.post("/billing/acme/upgrade", data={"plan": plan, "months": months, "csrf": csrf(browser)},
+                     follow_redirects=False)
+    assert r.headers["location"] == "https://mercury.phonepe.test/mandate/OMO1"
+    body = fake.bodies("/checkout/v2/pay")[-1]
+    fake.orders[body["merchantOrderId"]] = finish
+    return browser.get("/billing/acme/back", params={"order": body["merchantOrderId"]}), body
+
+
+def test_prepaid_months_are_a_one_time_payment_that_runs_out_to_free(prepaid):
+    p, browser, fake = prepaid
+    page = browser.get("/billing/acme").text
+    assert "3 months · ₹7,497" in page and "AutoPay" not in page.split("<h2>Credits")[0]
+    _, body = pay(browser, fake, 3)
+    assert body["amount"] == 249_900 * 3 and body["paymentFlow"]["type"] == "PG_CHECKOUT"
+    assert "subscriptionDetails" not in body["paymentFlow"]
+    b = p.billing.get("acme")
+    assert (b["kind"], b["state"], p.tenant("acme")["plan"]) == ("prepaid", "active", "pro")
+    assert abs(b["paid_until"] - (time.time() + 90 * 86400)) < 60
+    assert p.billing.limits("acme", "pro")["extra"] is False        # no extra usage on a prepaid plan
+    page = browser.get("/billing/acme").text
+    assert "paid until" in page and "Add time" in page and "Cancel the paid plan" not in page
+    paid = p.billing.charges("acme")[0]
+    assert paid["state"] == "paid" and " to " in paid["month"]
+    assert "Paid ahead" in browser.get(f"/billing/acme/invoice/{paid['order_id']}").text
+    # more time is added on to what is left, and a failed payment changes nothing
+    until = b["paid_until"]
+    pay(browser, fake, 1)
+    assert abs(p.billing.get("acme")["paid_until"] - (until + 30 * 86400)) < 5
+    pay(browser, fake, 12, finish="FAILED")
+    assert p.billing.get("acme")["state"] == "active"
+    # told five days before it ends, once, and it ends on time
+    sent = []
+    p.mailer.smtp["host"], p.mailer.mail = "smtp.test", sent.append
+    end = p.billing.get("acme")["paid_until"]
+    assert p.remind_renewal(end - 3 * 86400) == ["acme"] and p.remind_renewal(end - 2 * 86400) == []
+    assert "ends on" in sent[0]["Subject"]
+    assert p.billing.tick(end + 1) == [("acme", "free")]
+
+
+def test_a_refused_payment_says_what_to_do_not_phonepe_s_words(prepaid):
+    p, browser, fake = prepaid
+    real = fake.__call__
+
+    def refuse(request):
+        if request.url.path.endswith("/checkout/v2/pay"):
+            return httpx.Response(401, json={"message": "Subscription not enabled for merchant: M1"})
+        return real(request)
+    p.billing.phonepe.transport = httpx.MockTransport(refuse)
+    r = browser.post("/billing/acme/upgrade", data={"plan": "pro", "months": 1, "csrf": csrf(browser)})
+    assert "nothing was charged" in r.text and "Subscription not enabled" not in r.text
+    assert p.billing.get("acme") is None

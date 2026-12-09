@@ -117,7 +117,7 @@ class Accounts:
         for e in {x.strip().lower() for x in emails if x}:
             if not self.account(e):
                 self.db.execute("insert into accounts(email, status, created_at, last_seen, decided_by) "
-                                "values(?,?,?,?,?)", (e, "active", now, now, "existing"))
+                                "values(?,?,?,?,?)", (e, "active", now, 0, "existing"))
                 n += 1
         return n
 

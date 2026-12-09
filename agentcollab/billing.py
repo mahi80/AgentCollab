@@ -1,4 +1,10 @@
-"""Paid plans on the hosted platform, through PhonePe Payment Gateway's UPI AutoPay.
+"""Paid plans on the hosted platform, through PhonePe Payment Gateway: prepaid, or by UPI AutoPay.
+
+Prepaid (the default; needs nothing more than PhonePe's standard checkout): the owner pays once for 1, 3 or 12
+months. The plan runs to the end of what was paid, then the workspace moves to the free plan; its owner is told
+RENEW_DAYS ahead, and paying again adds the new months on. Past a plan's limits a prepaid workspace waits, as on free.
+
+UPI AutoPay (PHONEPE_AUTOPAY=on, once PhonePe has enabled Subscriptions for the merchant):
 
 A workspace's owner picks a plan; PhonePe's checkout sets up a monthly mandate (the first month is paid there and
 then). On the 1st of each later month the platform asks PhonePe to debit the plan's price plus the model tokens used
@@ -11,6 +17,7 @@ Settings (the platform's own):
     PHONEPE_CLIENT_ID, PHONEPE_CLIENT_SECRET, PHONEPE_CLIENT_VERSION   from PhonePe's Business dashboard
     PHONEPE_ENV                    sandbox (default) or production
     PHONEPE_WEBHOOK_USER, PHONEPE_WEBHOOK_PASSWORD   what PhonePe's webhook is set up with
+    PHONEPE_AUTOPAY                on: monthly UPI AutoPay mandates; otherwise prepaid months
     AGENTCOLLAB_PRICE_PRO, AGENTCOLLAB_PRICE_TEAM    a month's price in paise (default 249900, 999900)
     AGENTCOLLAB_OVERAGE_PER_MTOK   paise per million tokens beyond a plan's (default 62500)
     AGENTCOLLAB_BILLING_NAME, AGENTCOLLAB_BILLING_ADDRESS, AGENTCOLLAB_GSTIN   on invoices
@@ -20,13 +27,20 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
+import secrets
 import time
 from typing import Any
 
 import httpx
 
+log = logging.getLogger(__name__)
+
 MAX_DEBIT = 1_500_000       # paise: the most a UPI AutoPay mandate may debit in one cycle (₹15,000)
 GRACE_DAYS = 7
+RENEW_DAYS = 5              # a prepaid plan's owner is told this many days before it ends
+TERMS = (1, 3, 12)          # months a prepaid plan may be bought for
+MONTH = 30 * 86400
 GST_RATE = 0.18             # prices include it
 BASES = {"sandbox": ("https://api-preprod.phonepe.com/apis/pg-sandbox",
                      "https://api-preprod.phonepe.com/apis/pg-sandbox"),
@@ -43,6 +57,9 @@ create table if not exists billing (
     paid_through text not null default '',
     failed_since real,
     ends_at text not null default '',
+    kind text not null default 'autopay',       -- autopay or prepaid
+    months integer not null default 1,           -- prepaid: what the pending payment buys
+    paid_until real,                             -- prepaid: when the paid time runs out
     updated_at real not null
 );
 create table if not exists charges (
@@ -111,6 +128,10 @@ class PaymentError(RuntimeError):
 
 def month_of(at: float | None = None) -> str:
     return time.strftime("%Y-%m", time.gmtime(at or time.time()))
+
+
+def day_of(at: float) -> str:
+    return time.strftime("%d %b %Y", time.gmtime(at))
 
 
 def previous_month(month: str) -> str:
@@ -185,6 +206,19 @@ class PhonePe:
             raise PaymentError("PhonePe gave no page to set up the payment on")
         return got["redirectUrl"]
 
+    def pay(self, order_id: str, amount: int, redirect: str) -> str:
+        """A one-time payment of `amount`; returns PhonePe's page for the customer."""
+        got = self._call("POST", "/checkout/v2/pay", {
+            "merchantOrderId": order_id, "amount": amount, "expireAfter": 1200,
+            "paymentFlow": {"type": "PG_CHECKOUT", "message": "Vajra plan",
+                            "merchantUrls": {"redirectUrl": redirect}}})
+        if not got.get("redirectUrl"):
+            raise PaymentError("PhonePe gave no page to pay on")
+        return got["redirectUrl"]
+
+    def paid(self, order_id: str) -> dict:
+        return self._call("GET", f"/checkout/v2/order/{order_id}/status?details=false")
+
     def order(self, order_id: str) -> dict:
         return self._call("GET", f"/subscriptions/v2/order/{order_id}/status?details=true")
 
@@ -205,6 +239,13 @@ class Billing:
     def __init__(self, db, phonepe: PhonePe | None, plans: dict, env, used):
         self.db, self.phonepe, self.plans = db, phonepe, plans
         self.db.init_schema(SCHEMA)
+        have = self.db.columns("billing")
+        for name, definition in (("kind", "text not null default 'autopay'"), ("months", "integer not null default 1"),
+                                 ("paid_until", "real")):
+            if name not in have:
+                self.db.add_column("billing", name, definition)
+        self.autopay = str(env.get("PHONEPE_AUTOPAY", "")).lower() in ("on", "1", "true", "yes")
+        self.contact = env.get("AGENTCOLLAB_CONTACT", "") or "the platform's owner"
         self.used = used                                     # (slug, month) -> tokens used through the gateway
         self.prices = {"free": 0, "pro": int(env.get("AGENTCOLLAB_PRICE_PRO") or 249_900),
                        "team": int(env.get("AGENTCOLLAB_PRICE_TEAM") or 999_900)}
@@ -270,33 +311,61 @@ class Billing:
         self.db.execute("update charges set state=?, updated_at=? where order_id=?", (state, time.time(), order_id))
 
     # ---------- the customer's side ----------
-    def start(self, slug: str, plan: str, back: str) -> str:
-        """Begin a paid plan: a mandate whose setup pays this month. Returns PhonePe's page."""
+    def start(self, slug: str, plan: str, back: str, months: int = 1) -> str:
+        """Begin a paid plan: prepaid months, or a mandate whose setup pays this month. Returns PhonePe's page."""
         if not self.on:
             raise PaymentError("payments are not set up on this platform yet")
         price = self.prices.get(plan)
         if plan == "free" or not price:
             raise PaymentError("choose pro or team")
         b = self.get(slug)
+        stamp = f"{int(time.time())}{secrets.token_hex(2)}"
+        if not self.autopay:
+            if months not in TERMS:
+                raise PaymentError("choose 1, 3 or 12 months")
+            if b and b["kind"] == "autopay" and b["state"] in ("active", "past_due"):
+                raise PaymentError("this workspace pays by AutoPay: cancel that first")
+            order_id = f"vp-{slug}-{stamp}"[:63]
+            amount = price * months
+            url = self._phonepe(lambda: self.phonepe.pay(order_id, amount, f"{back}?order={order_id}"))
+            keep = b["state"] in ("active", "cancelling") and b["kind"] == "prepaid" if b else False
+            self._save(slug, **({} if keep else {"plan": plan, "state": "pending"}), kind="prepaid", months=months,
+                       subscription_id="", setup_order_id=order_id, max_amount=0, failed_since=None, ends_at="",
+                       **({} if b and b["paid_until"] else {"paid_until": None}))
+            self._record(order_id, slug, f"{months} month{'s' * (months > 1)}", plan, amount, 0, 0, "pending")
+            return url
         if b and b["state"] in ("active", "cancelling") and b["plan"] == plan:
             raise PaymentError(f"this workspace is already on {plan}")
-        stamp = f"{int(time.time())}{hashlib.sha256(slug.encode()).hexdigest()[:4]}"
         order_id, sub_id = f"vs-{slug}-{stamp}"[:63], f"vsub-{slug}-{stamp}"[:63]
-        url = self.phonepe.setup(order_id, sub_id, price, MAX_DEBIT, f"{back}?order={order_id}")
-        self._save(slug, plan=plan, state="pending", subscription_id=sub_id, setup_order_id=order_id,
+        url = self._phonepe(lambda: self.phonepe.setup(order_id, sub_id, price, MAX_DEBIT, f"{back}?order={order_id}"))
+        self._save(slug, plan=plan, state="pending", kind="autopay", subscription_id=sub_id, setup_order_id=order_id,
                    max_amount=MAX_DEBIT, failed_since=None, ends_at="")
         self._record(order_id, slug, month_of(), plan, price, 0, 0, "pending")
         return url
 
+    def _phonepe(self, call):
+        """A call to PhonePe that starts a payment; what it refuses, said so the customer can act on it."""
+        try:
+            return call()
+        except (PaymentError, httpx.HTTPError) as e:
+            log.warning("PhonePe would not start a payment: %s", e)
+            raise PaymentError("PhonePe could not start the payment, and nothing was charged. Try again in a few "
+                               f"minutes; if it keeps happening, write to {self.contact}.") from e
+
     def settle_setup(self, slug: str) -> str:
         """Ask PhonePe how the setup went (the customer is back, or a webhook was missed). Returns its state."""
         b = self.get(slug)
-        if not b or b["state"] != "pending":
+        waiting = b is not None and (b["state"] == "pending" or (
+            b["kind"] == "prepaid" and (self.charge(b["setup_order_id"]) or {}).get("state") == "pending"))
+        if not waiting:
             return b["state"] if b else "none"
-        state = (self.phonepe.order(b["setup_order_id"]).get("state") or "").upper()
+        ask = self.phonepe.paid if b["kind"] == "prepaid" else self.phonepe.order
+        state = (ask(b["setup_order_id"]).get("state") or "").upper()
         return self._setup_finished(b, state)
 
     def _setup_finished(self, b: dict, state: str) -> str:
+        if b["kind"] == "prepaid":
+            return self._prepaid_finished(b, state)
         if state == "COMPLETED":
             self._charge_state(b["setup_order_id"], "paid")
             self._save(b["slug"], state="active", paid_through=month_of(), failed_since=None)
@@ -307,11 +376,41 @@ class Billing:
             return "failed"
         return "pending"
 
+    def _prepaid_finished(self, b: dict, state: str) -> str:
+        c = self.charge(b["setup_order_id"])
+        if state == "COMPLETED" and c and c["state"] == "pending":
+            now = time.time()
+            same = b["state"] in ("active", "cancelling") and b["plan"] == c["plan"]
+            start = max(now, b["paid_until"] or 0) if same else now
+            months = max(1, c["plan_amount"] // max(self.prices.get(c["plan"]) or 1, 1))
+            until = start + months * MONTH
+            self._charge_state(c["order_id"], "paid")
+            self.db.execute("update charges set month=? where order_id=?",
+                            (f"{day_of(start)} to {day_of(until)}", c["order_id"]))
+            self._save(b["slug"], plan=c["plan"], state="active", paid_until=until, paid_through=month_of(until),
+                       failed_since=None)
+            return "active"
+        if state == "FAILED" and c and c["state"] == "pending":
+            self._charge_state(c["order_id"], "failed")
+            if b["state"] == "pending":
+                self._save(b["slug"], state="failed")
+            return "failed"
+        return "pending" if b["state"] == "pending" or (c and c["state"] == "pending") else b["state"]
+
+    def ending(self, now: float | None = None) -> list[dict]:
+        """Prepaid plans that run out within RENEW_DAYS, for their owners to be told."""
+        now = now or time.time()
+        return self.db.query("select * from billing where kind='prepaid' and state in ('active', 'cancelling') and "
+                             "paid_until is not null and paid_until>? and paid_until<?",
+                             (now, now + RENEW_DAYS * 86400))
+
     def cancel(self, slug: str) -> None:
         """Stop the mandate; the plan stays until the end of the month already paid."""
         b = self.get(slug)
         if not b or b["state"] not in ("active", "pending"):
             raise PaymentError("there is no paid plan to cancel")
+        if b["kind"] == "prepaid":
+            raise PaymentError("a prepaid plan does not renew by itself: it simply ends when the paid time runs out")
         if self.on:
             try:
                 self.phonepe.cancel(b["subscription_id"])
@@ -336,7 +435,7 @@ class Billing:
                      or "")
         if kind.startswith("checkout.order."):
             rows = self.db.query("select * from billing where setup_order_id=?", (order_id,))
-            if rows and rows[0]["state"] == "pending":
+            if rows and (rows[0]["state"] == "pending" or rows[0]["kind"] == "prepaid"):
                 self._setup_finished(rows[0], "COMPLETED" if kind.endswith("completed") else "FAILED")
             return rows[0]["slug"] if rows else None
         if kind.startswith("subscription.redemption.order."):
@@ -369,6 +468,11 @@ class Billing:
         changed = []
         for b in self.db.query("select * from billing"):
             slug, plan = b["slug"], b["plan"]
+            if b["kind"] == "prepaid":
+                if b["state"] in ("active", "cancelling") and b["paid_until"] and b["paid_until"] <= now:
+                    self._save(slug, state="ended")
+                    changed.append((slug, "free"))
+                continue
             if b["state"] == "cancelling" and b["ends_at"] and b["ends_at"] < this:
                 self._save(slug, state="ended")
                 changed.append((slug, "free"))
