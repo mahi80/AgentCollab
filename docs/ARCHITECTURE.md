@@ -1,5 +1,61 @@
 # AgentCollab architecture
 
+## What runs where, and who decides what
+
+```mermaid
+flowchart LR
+  subgraph LAPTOPS["Your laptops (Windows, WSL, macOS, Linux)"]
+    DMN["agentcollab daemon<br/>started at sign-in by <code>service install</code>"]
+    WK["one worker per agent<br/>own git worktree and sandbox"]
+    CLI["agent CLIs<br/>claude · qodercli · codex · qwen · gemini · hermes"]
+    DMN -->|"starts, restarts, falls back<br/>to a signed-in CLI"| WK --> CLI
+  end
+  SKS["skills.sh, and your own skills"] -->|"ac skill add; a person approves"| MCP
+  subgraph HUB["AgentCollab hub"]
+    MCP["MCP server<br/>tools, and skills as skill://name/SKILL.md"]
+    Q["tasks and leases"]
+    WATCH["watchdog<br/>agent stopped: its task goes to another<br/>laptop asleep or CLI signed out: retried"]
+    PERM{"permission request<br/>what does it do?"}
+    MRG["review, CI, merge"]
+    TWIN["twin"]
+    Q <--> WATCH
+    Q --- TWIN
+  end
+  CLI <-->|"MCP: claim, heartbeat, publish,<br/>permission_prompt, read skills"| MCP
+  MCP --> Q
+  MCP --> PERM
+  PERM -->|"safe: reads, project checks"| AUTO["hub allows it"]
+  PERM -->|"routine: changes inside the worktree,<br/>reads outside it, git fetch, gh reads"| ARCH["🏛️ forward deployed engineer agent<br/>(people after 5 min unanswered,<br/>and at once for its own requests)"]
+  PERM -->|"critical: push, network, secrets,<br/>gh writes, writes outside the worktree"| YOU["👤 you"]
+  Q --> MRG
+  MRG <-->|"pull requests, CI runs;<br/>red CI comes back as a fix task"| GH["GitHub"]
+  REV["🔍 reviewer agent, another vendor<br/>(the forward deployed engineer if none);<br/>a new push is reviewed again"] --> MRG
+  MRG -->|"approved + CI green: hub merges"| GH
+  MRG -->|"protected path or policy finding"| YOU
+  SPEC["🧩 specialists: A2A agents, web addresses<br/>(credit check, lead scoring...)"] <-->|"only the tasks that need their skill"| Q
+  MRG -.->|"what waits for a person"| ALERT["Slack · Teams · email"]
+  TWIN <-->|"tasks ↔ issues"| JIRA["Jira"]
+  TWIN <-->|"approved documents ↔ pages;<br/>edits there come back as proposals"| CONF["Confluence"]
+```
+
+| Who | What they do now |
+|---|---|
+| **Each laptop** | Answers its agents' safe requests (reading, the project's own checks, what an agent changes in its own task folder) by the hub's rules, at once, and reports them to the hub's audit log. Whenever it cannot be sure it asks the hub, which answers them as before |
+| **Each laptop, if you say so** | Keeps itself on the hub's version (`service install … --self-update`): when the hub runs a newer one and none of its agents is working, it installs that version from where its own AgentCollab was installed from, checks that its daemon starts on it, and starts again. A version that does not work there is put back, and the room is told either way. The hub's part is a version number |
+| **Hub** | Merges a pull request an agent approved once CI is green; deletes the branch; hands a stopped agent's task to another that fits; retries tasks blocked by a sleeping laptop or a signed-out CLI (3 times, every 30 min); sends CI failures back as fix tasks with the failing lines; says who owes the next move when work waits for an agent whose laptop is away |
+| **🏛️ Forward deployed engineer agent** | Writes the documents and the plan; answers routine permission requests; reviews pull requests when the project has no reviewer agent |
+| **🔍 Reviewer agent** | Reviews every pull request, preferably from another vendor's CLI than the author's (CardFlow: Qoder reviews Claude's work). A push after its approval drops the approval and is reviewed again |
+| **Twin** | Keeps Jira and Confluence in step with the hub: a task is a Jira issue, an approved document is a Confluence page. A status someone sets in Jira is not pushed back; an edit made in Confluence comes back as a proposed version that waits for approval |
+| **Skills** | A skill from [skills.sh](https://skills.sh), or your own, is added with `ac skill add`; once a person approves it, every agent reads it over MCP as `skill://<name>/SKILL.md`, next to `skill://teamwork/SKILL.md` on how to work on the hub |
+| **Live check** | When a laptop's CLI or AgentCollab changes, and once a day, one worker there has the real CLI run one harmless command through the hub, and says in the project's room whether it could. A laptop too old to run commands is given no agents until it is upgraded |
+| **Role agents** | Build, test and fix the tasks of their role, each on its own branch |
+| **🧩 Specialists** | Agents that do one job (an A2A agent by its Agent Card, a web address such as an n8n flow, or a `Teammate(skills=...)`): they take only the tasks that require their skill, and builders call them mid-work |
+| **👤 You** | Approve the plan and each stage gate; answer critical permission requests; approve merges that touch protected paths (the CI workflow) or that the policy check stops; sign a CLI in when the hub says it is signed out |
+
+On a running project most days need you only for the 🔔 Needs you list: critical requests, protected-path merges and gates. A project can keep every merge for a person (🔀 Pull requests on the 👑 Overview).
+
+The full flow, from a requirement to a deploy, with every step a person decides: [the complete flow](GUIDE.md#architecture-the-complete-flow).
+
 ## 1. System architecture
 
 ```mermaid
