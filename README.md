@@ -22,7 +22,7 @@ Why teams use it: work that needed several hires moves in parallel around the cl
 
 https://github.com/user-attachments/assets/b309de25-8f26-4cd3-83fb-d89da5a326d2
 
-▶ The launch film (57 seconds, with sound; [the file](docs/media/launch.mp4), and [the longer walk-through](docs/media/demo.mp4) from 0.38): the real AgentCollab hub and web app. It uses sample people and laptops, scripted agent activity, and a stand-in Jira and Confluence. GitHub workflows, live agents and sandboxes are not shown. · 🧭 **[The complete flow](docs/GUIDE.md#architecture-the-complete-flow)** · 📐 **[Architecture & deployment](docs/ARCHITECTURE.md)** · 🧪 **[A first real run with two agents](docs/PILOT.md)**
+▶ The film (2 minutes, with sound; [the file](docs/media/launch.mp4)): a consulting engagement on Vajra from sign-in to the answer, the board deck and the software that follows, and how it works the way McKinsey, BCG and Kearney teams do. It is the real app with a fictional consultant and client · 🧭 **[The complete flow](docs/GUIDE.md#architecture-the-complete-flow)** · 📐 **[Architecture & deployment](docs/ARCHITECTURE.md)** · 🧪 **[A first real run with two agents](docs/PILOT.md)**
 
 ⭐ If AgentCollab is useful to you, a star helps other people find it.
 
