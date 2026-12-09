@@ -20,7 +20,7 @@ AgentCollab gives a business a working team made of AI agents, running on its ow
 
 Why teams use it: work that needed several hires moves in parallel around the clock; every decision and change is on record; your data, keys and code stay in your own cloud and your own GitHub; and when one AI provider runs out, the work moves to an open-source model instead of stopping.
 
-https://github.com/user-attachments/assets/4bb6d79f-a96d-4abf-b726-0acad497719b
+https://github.com/user-attachments/assets/e8b68815-26ca-4e86-89a1-c1bb7539259d
 
 ▶ The film (2 minutes, with sound; [the file](docs/media/launch.mp4)): a consulting engagement on Vajra from sign-in to the answer, the board deck and the software that follows, and how it works the way McKinsey, BCG and Kearney teams do. It is the real app with a fictional consultant and client · 🧭 **[The complete flow](docs/GUIDE.md#architecture-the-complete-flow)** · 📐 **[Architecture & deployment](docs/ARCHITECTURE.md)** · 🧪 **[A first real run with two agents](docs/PILOT.md)**
 
