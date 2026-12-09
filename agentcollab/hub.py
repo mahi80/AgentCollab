@@ -48,7 +48,7 @@ from .people import decides, is_admin, is_person, may_decide, may_run, owns, tru
 from .signin import OIDC, Google
 from .staffing import MAX_RUNNING, Staffing, check_team, team_for
 from .staffing import words as team_words
-from .store import IN_PROGRESS, MAX_BUDGET, SETTLED, Store, StoreError, check_name
+from .store import ALLOWANCE_UNTIL, IN_PROGRESS, MAX_BUDGET, SETTLED, Store, StoreError, check_name
 from .twin import Twin, check_config
 
 STATIC = Path(__file__).parent / "static"
@@ -58,6 +58,9 @@ AGENT_HOPS = 6        # agents answer each other this many times with no person 
 SIGNED_OUT = re.compile(r"not logged in|please run /login|not signed in|please sign in|login required|"
                         r"run `?\w+ login`?|invalid api key|authentication_error|oauth token has expired|"
                         r"failed to authenticate|oauth session expired|token has been revoked", re.I)
+# A model request the hub's host (its CDN or firewall) turned away: "403 Blocked", a Cloudflare page. The CLI then
+# says it "failed to authenticate", but no sign-in is wrong and none would help: the same request may pass next time
+HOST_REFUSED = re.compile(r"\b403\b\W{0,3}(?:blocked|forbidden)|cloudflare|cf-ray|attention required", re.I)
 # The oldest AgentCollab a laptop may run without missing a fix to what runs there (daemon, worker, MCP server).
 # Raised only when such a fix ships: a release that changes only the hub asks nobody to upgrade a laptop.
 LAPTOP_MIN = "0.28.0"
@@ -872,6 +875,19 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         paused = {a["task_id"] for a in store.list_approvals("pending") if a["kind"] == "policy"}
         out = []
         for t in store.list_tasks():
+            waits = ALLOWANCE_UNTIL.search(t["result"] or "") if t["status"] == "blocked" else None
+            if waits and t["id"] not in paused:     # the model allowance frees up at a known time: go again then
+                if now < int(waits.group(1)):
+                    continue
+                u = store.update_task(t["id"], status="open", claimed_by=None, claimed_instance=None,
+                                      lease_expires=None, result=ALLOWANCE_UNTIL.sub("[allowance freed up]",
+                                                                                     t["result"]))
+                store.note(t["id"], "hub: the model allowance has freed up, so the task is open again")
+                await task_changed(u)
+                await say(t["room"], f"🔁 Task #{t['id']} {t['title']}: the model allowance has freed up, so it is "
+                                     f"open again.")
+                out.append(u)
+                continue
             if (t["status"] != "blocked" or t["id"] in paused or (t.get("env_retries") or 0) >= ENV_RETRIES
                     or now - (t.get("updated_at") or now) < ENV_RETRY_AFTER
                     or not ENV_BLOCK.search((t["result"] or "")[-3000:])):
@@ -2104,7 +2120,14 @@ jobs:
         f = store.get_fleet(me["name"]) if me["kind"] == "agent" else None
         if not f or not f["machine"]:
             return
-        if SIGNED_OUT.search(result[-3000:]):
+        tail = result[-3000:]
+        if HOST_REFUSED.search(tail) and not re.search(r"not logged in|please run /login|invalid api key", tail, re.I):
+            await log(HUB, "cli.host_refused", f"machine:{f['machine']}", {"cli": f["preset"], "agent": me["name"]})
+            for room in {t["room"] for t in store.list_tasks() if t["claimed_by"] == me["name"]} or {"general"}:
+                await say(room, f"🌐 A model request from {f['preset']} on {f['machine']} ({me['name']}) was turned "
+                                f"away by the hub's host (HTTP 403 \"Blocked\") before it reached the model. This is "
+                                f"not a sign-in problem; the task is tried again.")
+        elif SIGNED_OUT.search(tail):
             if store.cli_signed_out(f["machine"], f["preset"]):
                 login = {"claude": "claude, then /login", "qoder": "qodercli, then /login",
                          "codex": "codex login", "gemini": "gemini, then /auth",

@@ -28,6 +28,7 @@ from pathlib import Path
 from . import MCP_ARGS, __version__, credits, design, envguard, gitutil, skills, winproc
 from . import sandbox as sandboxes
 from .sdk import Client, HubBlocked, HubError
+from .store import ALLOWANCE
 from .winproc import NO_WINDOW
 
 HERMES_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"   # Hermes's model on the platform's gateway, unless set
@@ -489,7 +490,9 @@ class Worker:
                                                     run_id=f"ac-t{task_id}-{int(time.time())}" if task_id else "")
             else:
                 code, raw = self._run_cli(prompt, cwd, edits, on_stdin, halt if task_id is not None else None)
-                if code not in (0, PAUSED) and LIMITED.search(raw[-4000:]) and self.may_fall_back(purpose):
+                # the workspace's model allowance is the platform's, the fallback's too: waiting is what helps
+                if code not in (0, PAUSED) and LIMITED.search(raw[-4000:]) and self.may_fall_back(purpose) \
+                        and not ALLOWANCE.search(raw[-4000:]):
                     self.log(f"[{self.name}] its CLI is out of tokens or calls: the run goes to the fallback")
                     if task_id is not None:
                         try:
@@ -556,7 +559,11 @@ class Worker:
         if self.command and Path(self.command[0]).name.split(".")[0] == "hermes":
             via = "open" if os.environ.get("AGENTCOLLAB_HERMES_VIA") == "open" else "openrouter"
             out["HERMES_HOME"] = self.hermes_home(f"{llm}/{via}/v1", token)
-        return out
+        # each CLI is given only its own provider's address and key (as envguard keeps only its own key): Claude
+        # Code sees ANTHROPIC_*, not an OPENAI_API_KEY it has no use for
+        own = envguard.CLI_KEYS.get(cli)
+        return {k: v for k, v in out.items()
+                if own is None or not k.startswith(("ANTHROPIC_", "OPENAI_", "OPENROUTER_")) or k.startswith(own)}
 
     def model_mode(self) -> str:
         """The project's model mode (fast, balanced, accurate), as its lead set it; looked up once a minute."""

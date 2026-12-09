@@ -214,7 +214,8 @@ class _Talk:
 
     # ----- the conversation -----
     def work(self, prompt: str, cwd: str, deadline: float, mcp: bool) -> tuple[int, str]:
-        soon = min(deadline, time.monotonic() + 120)
+        # a first start can set itself up before it answers (Hermes fetches ~450 MB into a new HERMES_HOME)
+        soon = min(deadline, time.monotonic() + float(os.environ.get("AGENTCOLLAB_ACP_START", "600")))
         self.request("initialize", {
             "protocolVersion": 1, "clientInfo": {"name": "agentcollab", "version": __version__},
             "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}}, soon)

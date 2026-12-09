@@ -589,3 +589,19 @@ def test_a_failed_or_dropped_task_does_not_keep_a_project_unfinished(admin, hub_
     store.update_task(b["id"], status="dropped")
     store.update_task(c["id"], status="done")
     assert store.unfinished("calm") == 0
+
+
+def test_a_hosts_403_is_not_taken_for_a_sign_out(machine, admin, hub_app):
+    """0.82.3 re-test: Claude Code on the platform's models printed "Failed to authenticate. API Error: 403
+    Blocked" (the hub's host turned the request away), and the hub told the tester to run /login."""
+    admin.set_staffing("shop", max_agents=2)
+    admin.propose_team("shop", [{"role": "backend"}])
+    t = admin.create_task("shop", "Orders API", requires=["role:backend"])
+    machine.step()
+    be = machine.as_agent("shop-backend")
+    be.claim(task_id=t["id"])
+    be.complete(t["id"], "Failed to authenticate. API Error: 403 Blocked", "open")
+    said = [m["text"] for m in admin.messages("shop", limit=50)]
+    assert not [s for s in said if "is not signed in" in s]
+    assert [s for s in said if "turned away by the hub's host" in s and "not a sign-in problem" in s]
+    assert hub_app.state.store.get_machine("laptop")["signed_out"] == {}

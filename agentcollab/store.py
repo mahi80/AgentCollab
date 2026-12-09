@@ -60,6 +60,24 @@ ACCOUNT_PROBLEMS = (
 )
 
 
+# The platform gateway's answer when the workspace has used its model allowance; it says when it frees up. Trying
+# again before then fails the same way, so the task waits until then and is tried again by itself
+ALLOWANCE = re.compile(r"model allowance; it frees up in about (\d+) h (\d+) min", re.I)
+ALLOWANCE_UNTIL = re.compile(r"\[waits for the model allowance until (\d+)\]")
+
+
+def allowance_wait(text: str, now: float | None = None) -> str | None:
+    """What a task says while it waits for its workspace's model allowance, or None when that is not the trouble."""
+    m = ALLOWANCE.search(text or "")
+    if not m:
+        return None
+    until = int((now or time.time()) + (int(m.group(1)) * 60 + int(m.group(2)) + 2) * 60)
+    at = time.strftime("%H:%M UTC", time.gmtime(until))
+    return (f"⏳ This workspace has used its model allowance for now. The task waits and is tried again by itself "
+            f"at about {at}, when it frees up (a paid plan carries on as extra usage instead). "
+            f"[waits for the model allowance until {until}]")
+
+
 def account_problem(text: str) -> str | None:
     """A plain reason when what a CLI printed means its account cannot work, else None."""
     low = (text or "").lower()
@@ -1590,6 +1608,11 @@ class Store:
         t = self.require_task(tid)
         if t["claimed_by"] != agent and not is_human:
             raise StoreError(f"task {tid} is claimed by {t['claimed_by']}, not {agent}", 403)
+        wait = allowance_wait(result) if status in ("open", "failed") else None
+        if wait:    # not the task's fault, and no attempt of it: it waits for the allowance, then goes again
+            return self.update_task(tid, status="blocked", result=f"{wait}\n{result[-1500:]}".strip(),
+                                    claimed_by=t["claimed_by"], claimed_instance=None, lease_expires=None,
+                                    attempts=max(0, t["attempts"] - 1))
         why = account_problem(result) if status == "open" else None
         if why:     # another try cannot help: a person fixes the account, then resumes the task
             status, result = "blocked", f"{why}\n{result}".strip()

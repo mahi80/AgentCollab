@@ -137,11 +137,118 @@ PROJECT_RULE = ("This work is for the client of this project. The project's own 
                 "about another country unless the question asks for a comparison abroad.")
 
 
+# Countries a web source may be about, with what names them on a page: their people, and the companies a search
+# for a sector's terms most often brings up from them (UFG, the gas-loss term, is Pakistan's regulators' word)
+COUNTRIES = {
+    "India": ("india", "indian", "₹", "crore", "lakh", "pngrb", "gail", "igl", "mgl"),
+    "Pakistan": ("pakistan", "pakistani", "pkr", "karachi", "lahore", "islamabad", "sngpl", "ssgc", "ogra",
+                 "pakistantoday"),
+    "Bangladesh": ("bangladesh", "dhaka", "titas", "bdt", "taka"),
+    "Sri Lanka": ("sri lanka", "colombo"), "Nepal": ("nepal", "kathmandu"),
+    "Nigeria": ("nigeria", "naira", "lagos"), "Kenya": ("kenya", "nairobi"),
+    "Egypt": ("egypt", "cairo"), "Iran": ("iran", "tehran"), "Turkey": ("turkey", "türkiye", "istanbul"),
+    "China": ("china", "chinese", "beijing", "renminbi", "yuan"), "Indonesia": ("indonesia", "jakarta", "rupiah"),
+    "Malaysia": ("malaysia", "ringgit"), "Philippines": ("philippines", "manila"),
+    "United Kingdom": ("united kingdom", "ofgem", "£"), "United States": ("united states", "u.s.", "ferc"),
+    "Australia": ("australia", "aemo"), "South Africa": ("south africa", "johannesburg"),
+}
+CCTLD = {"in": "India", "pk": "Pakistan", "bd": "Bangladesh", "lk": "Sri Lanka", "np": "Nepal", "ng": "Nigeria",
+         "ke": "Kenya", "eg": "Egypt", "ir": "Iran", "tr": "Turkey", "cn": "China", "id": "Indonesia",
+         "my": "Malaysia", "ph": "Philippines", "uk": "United Kingdom", "au": "Australia", "za": "South Africa"}
+
+
+_WORDS = {c: re.compile("|".join(re.escape(w) if not re.match(r"\w", w) else rf"(?<!\w){re.escape(w)}(?!\w)"
+                                 for w in ws), re.I) for c, ws in COUNTRIES.items()}
+
+
+def _hits(text: str, country: str) -> int:
+    return len(_WORDS[country].findall(text))
+
+
+def client_country(question: str, project: list[tuple[str, str]]) -> str:
+    """The client's country, from what the question and the project's documents name most; India, where the
+    platform runs, when they name none."""
+    text = question + " " + " ".join(b[:20000] for _, b in project)
+    best = max(COUNTRIES, key=lambda c: _hits(text, c))
+    return best if _hits(text, best) else "India"
+
+
+def foreign(source: dict, home: str) -> str:
+    """The other country a web source is about, or "": by its address (a country's own domain) or by what it
+    names more than the client's own country."""
+    host = re.sub(r"^https?://", "", source.get("url", "")).split("/")[0].lower()
+    if (tld := host.rsplit(".", 1)[-1]) in CCTLD and CCTLD[tld] != home:
+        return CCTLD[tld]
+    text = " ".join((source.get("url", ""), source.get("title", ""), source.get("content", "")))
+    mine = _hits(text, home)
+    for c in COUNTRIES:
+        if c != home and _hits(text, c) >= max(1, mine + 1):
+            return c
+    return ""
+
+
+def abroad(question: str) -> bool:
+    """Does the question itself ask about other countries (a comparison abroad, global practice)?"""
+    return bool(re.search(r"\b(abroad|international|global|other countries|worldwide|benchmark against)\b", question,
+                          re.I))
+
+
+def _foreign_lines(text: str, home: str) -> list[str]:
+    """Lines of a draft that write about another country's companies or places."""
+    out = []
+    for line in text.splitlines():
+        for c in COUNTRIES:
+            if c != home and _hits(line, c) and not _hits(line, home):
+                out.append(line.strip())
+                break
+    return out
+
+
+_VOL = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(MMSCMD?|million\s+SCM|M\s?SCM|mn\s+SCM|lakh\s+SCM|crore\s+SCM)\b", re.I)
+_RS = re.compile(r"(?:₹|Rs\.?|INR)\s*(\d[\d,]*(?:\.\d+)?)\s*(crore|cr\b|lakh|million|mn\b|billion|bn\b)", re.I)
+_PRICE = re.compile(r"(?:₹|Rs\.?|INR)\s*(\d+(?:\.\d+)?)\s*(?:/|per\s+)\s*(?:SCM|scm)\b", re.I)
+SCALE = {"mmscm": 1e6, "mmscmd": 1e6, "million scm": 1e6, "m scm": 1e6, "mscm": 1e6, "mn scm": 1e6,
+         "lakh scm": 1e5, "crore scm": 1e7, "crore": 1e7, "cr": 1e7, "lakh": 1e5, "million": 1e6, "mn": 1e6,
+         "billion": 1e9, "bn": 1e9}
+
+
+def _n(x: str) -> float:
+    return float(x.replace(",", ""))
+
+
+def money_problems(text: str, more: str = "") -> list[str]:
+    """Rupee values that do not follow from the volume and the price on the same line: a volume in million SCM
+    times a price per SCM, put in crore, is where a model slips a factor of ten. Checked by arithmetic."""
+    prices = {_n(p) for p in _PRICE.findall(text + "\n" + more[:200000])}
+    if not prices:
+        return []
+    out = []
+    for line in text.splitlines():
+        vols, values = _VOL.findall(line), _RS.findall(line)
+        if not vols or not values:
+            continue
+        scms = [(v, vu, _n(v) * SCALE[" ".join(vu.lower().split())]) for v, vu in vols]
+        for r, ru in values:
+            said = _n(r) * SCALE[ru.lower().rstrip(".")]
+            if not said or any(0.85 <= said / (scm * p) <= 1.15 for *_, scm in scms for p in prices if scm * p):
+                continue
+            off = [(v, vu, scm, p) for v, vu, scm in scms for p in prices for k in (0.1, 10, 0.01, 100)
+                   if scm * p and 0.85 <= said / (scm * p * k) <= 1.15]
+            if off:
+                v, vu, scm, p = off[0]
+                out.append(f"{v} {vu} × ₹{p:g} per SCM = ₹{scm * p / 1e7:,.2f} crore, but the line says ₹{r} {ru}: "
+                           f"\"{line.strip()[:160]}\"")
+    return out
+
+
 def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
            project: list[tuple[str, str]] | None = None) -> str:
     """Research on the web and write the deck, on the hub's model, from the project's own documents first.
     Raises when nothing could be found."""
-    project = [(n, t) for n, t in (project or []) if t.strip()]
+    from . import extract
+    project = [(n, extract.table_summary(t) + t) for n, t in (project or []) if t.strip()]
+    home = client_country(question, project)
+    keep_abroad = abroad(question)
     headers = {"Authorization": f"Bearer {cfg['key']}"} if cfg.get("key") else {}
     sources: dict[str, dict] = {}
     findings: list[str] = []
@@ -149,7 +256,8 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
         if cfg.get("searxng"):
             _searxng(cfg["searxng"], question, scope, sources, findings, transport, alive)
         else:
-            for k, q in enumerate(angles(question, scope["sources"])):
+            for k, q in enumerate(angles(question if keep_abroad or home.lower() in question.lower()
+                                         else f"{question} ({home})", scope["sources"])):
                 if alive:
                     alive(f"researching: search {k + 1}")
                 msg = _ask(client, cfg, [{"role": "user", "content":
@@ -158,6 +266,11 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                 findings.append(msg.get("content") or "")
                 for s_ in _found(msg):
                     sources.setdefault(s_["url"], s_)
+        if not keep_abroad:      # the client's own country only: another country's page is not about this client
+            away = {u for u, s_ in sources.items() if foreign(s_, home)}
+            sources = {u: s_ for u, s_ in sources.items() if u not in away}
+            findings = ["\n".join(ln for ln in f.splitlines() if not any(u in ln for u in away)
+                                   and not _foreign_lines(ln, home)) for f in findings]
         if not sources and not project:
             raise ValueError("the web search found no sources")
         listed = list(sources.values())[:max(scope["sources"], 10)]
@@ -180,7 +293,29 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
             {"role": "user", "content": f"The subject:\n{question[:4000]}\n\n{mine}What the searches found:\n"
              + "\n\n".join(findings)[:30000] + f"\n\nThe sources, numbered; cite only these, as [n]:\n{numbered}"}],
             max_tokens=8000)
-    text = (msg.get("content") or "").strip()
+        text = (msg.get("content") or "").strip()
+        own_text = "\n".join(b for _, b in project)
+        wrong = money_problems(text, own_text) + ([f"About {home}'s client, this line writes about another country: "
+                                                   f"\"{ln[:160]}\"" for ln in _foreign_lines(text, home)]
+                                                  if not keep_abroad else [])
+        if wrong:       # one more go with what is wrong named; arithmetic and the country are checked, not trusted
+            if alive:
+                alive(f"correcting {len(wrong)} figure(s) or line(s) the checks found")
+            fixed = _ask(client, cfg, [
+                {"role": "system", "content": "You correct a consulting document. Return the whole document in "
+                 "Markdown, with only what is listed below changed: each wrong figure put right, and every figure "
+                 "worked out from it recomputed (1 MMSCM = 10^6 SCM; 1 crore = 10^7 rupees, so MMSCM × ₹ per SCM "
+                 "÷ 10 = ₹ crore); each line about another country removed, and nothing put in its place that is "
+                 "not in the project's documents. Keep its citations."},
+                {"role": "user", "content": "What is wrong:\n- " + "\n- ".join(wrong) + "\n\nThe document:\n\n"
+                 + text}], max_tokens=8000)
+            text = (fixed.get("content") or "").strip() or text
+    if not keep_abroad:
+        text = "\n".join(ln for ln in text.splitlines() if not _foreign_lines(ln, home))
+    still = money_problems(text, own_text)
+    if still:
+        text += ("\n\n> **Figures to check.** The arithmetic of these did not hold when checked: "
+                 + "; ".join(still) + "\n")
     start = text.find("# ")
     text = text[start:] if 0 <= start < 600 else text
     text = re.split(r"^## Sources\s*$", text, flags=re.M)[0].rstrip()

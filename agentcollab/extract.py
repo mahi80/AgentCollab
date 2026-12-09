@@ -116,6 +116,87 @@ def _xlsx(data: bytes) -> str:
         return "\n\n".join(out)
 
 
+_SHEET = re.compile(r"^--- Sheet (.+?) \((\d+) rows\) ---$", re.M)
+_UNIT = re.compile(r"\(([^)]+)\)\s*$")
+
+
+def _num(v: str) -> float | None:
+    try:
+        return float(v.replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _fmt(x: float) -> str:
+    return f"{x:,.0f}" if abs(x) >= 100 else f"{x:,.2f}"
+
+
+def table_summary(text: str) -> str:
+    """Totals computed from every row of each sheet in an extracted workbook (the text `_xlsx` makes): column
+    totals, the difference of two columns in the same unit, and those by each grouping column. A model given only
+    the first rows of a long sheet invents its sums; these are the sums. Empty when the text holds no sheets."""
+    out = []
+    marks = list(_SHEET.finditer(text or ""))
+    for k, m in enumerate(marks):
+        body = text[m.end():marks[k + 1].start() if k + 1 < len(marks) else len(text)].strip().splitlines()
+        rows = [r.split(" | ") for r in body if r and not r.startswith("(")]
+        if len(rows) < 6:
+            continue
+        head, data = rows[0], rows[1:]
+        width = len(head)
+        cols = [[r[i] if i < len(r) else "" for r in data] for i in range(width)]
+        nums = [i for i in range(width) if sum(_num(v) is not None for v in cols[i] if v) >= 0.9 * max(
+            1, sum(1 for v in cols[i] if v)) and any(cols[i])]
+        sums = [i for i in nums if "%" not in head[i]]
+        if not sums:
+            continue
+        units: dict[str, list[int]] = {}
+        for i in sums:
+            if (u := _UNIT.search(head[i])):
+                units.setdefault(u.group(1), []).append(i)
+        pair = next((v[:2] for v in units.values() if len(v) == 2), None)
+
+        def values(r: list[str], sums=sums, pair=pair) -> list[float]:
+            def cell(i: int) -> float:
+                return (_num(r[i]) or 0.0) if i < len(r) else 0.0
+            got = [cell(i) for i in sums]
+            if pair:
+                got.append(cell(pair[0]) - cell(pair[1]))
+            return got
+        names = [head[i] for i in sums] + (["difference"] if pair else [])
+        total = [sum(x) for x in zip(*(values(r) for r in data), strict=True)]
+        lines = [f"Sheet {m.group(1)}, computed from all {len(data):,} data rows. Totals: "
+                 + "; ".join(f"{n} {_fmt(t)}" for n, t in zip(names, total, strict=True))
+                 + (f" (difference = {head[pair[0]]} − {head[pair[1]]}, "
+                    f"{100 * total[-1] / total[sums.index(pair[0])]:.2f}% of {head[pair[0]]})"
+                    if pair and total[sums.index(pair[0])] else "")]
+        for g in range(width):
+            if g in nums:
+                continue
+            kinds = {v for v in cols[g] if v}
+            if not 2 <= len(kinds) <= 1000 or len(kinds) > len(data) / 2:
+                continue
+            by: dict[str, list[float]] = {}
+            many: dict[str, int] = {}
+            for r in data:
+                key = r[g] if g < len(r) else ""
+                if key:
+                    by[key] = [a + b for a, b in zip(by.get(key, [0.0] * len(names)), values(r), strict=True)]
+                    many[key] = many.get(key, 0) + 1
+            rank = len(names) - 1         # by the difference when there is one, else the first total
+            order = sorted(by.items(), key=lambda kv: -kv[1][rank])
+            top = order if len(order) <= 30 else order[:10]
+            lines.append(f"By {head[g]}" + (f" (the {len(top)} largest of {len(order)} by {names[rank]})"
+                                            if len(top) < len(order) else f", largest {names[rank]} first")
+                         + ": " + "; ".join(f"{key}: rows {many[key]}, " + ", ".join(
+                             f"{n} {_fmt(v)}" + (f" ({100 * v / x[sums.index(pair[0])]:.2f}%)"
+                                                 if pair and n == names[-1] and x[sums.index(pair[0])] else "")
+                             for n, v in zip(names, x, strict=True)) for key, x in top))
+        out.append("\n".join(lines))
+    return ("--- Sums computed from every row (use these, not sums of the rows shown) ---\n"
+            + "\n\n".join(out) + "\n\n") if out else ""
+
+
 def _eml(data: bytes) -> str:
     msg = email.message_from_bytes(data, policy=email.policy.default)
     head = "\n".join(f"{h}: {msg[h]}" for h in ("From", "To", "Cc", "Date", "Subject") if msg[h])

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import os
 import re
 import shutil
 import subprocess  # nosec B404
@@ -147,7 +148,7 @@ def commit_all(wt: str, message: str = "work in progress") -> None:
     """Commit everything in the worktree locally. Nothing is pushed."""
     git("add", "-A", cwd=wt, check=False)
     if git("status", "--porcelain", cwd=wt, check=False):
-        git("commit", "-m", message, cwd=wt, check=False)
+        git(*identity(wt), "commit", "-m", message, cwd=wt, check=False)
 
 
 def branch_patch(wt: str, base: str) -> bytes:
@@ -246,8 +247,9 @@ def decode_patch(text: str) -> bytes:
 def cherry_pick(wt: str, sha: str) -> tuple[bool, str]:
     """Apply a commit (-x records its origin). Returns (clean, output); on conflict the pick is left in progress."""
     git("fetch", "origin", cwd=wt, check=False)
-    p = subprocess.run(["git", "cherry-pick", "-x", "--mainline", "1", sha] if _is_merge(wt, sha)  # noqa: S603, S607 # nosec B603 B607
-                       else ["git", "cherry-pick", "-x", sha], cwd=wt, capture_output=True, encoding="utf-8",
+    who = identity(wt)
+    p = subprocess.run(["git", *who, "cherry-pick", "-x", "--mainline", "1", sha] if _is_merge(wt, sha)  # noqa: S603, S607 # nosec B603 B607
+                       else ["git", *who, "cherry-pick", "-x", sha], cwd=wt, capture_output=True, encoding="utf-8",
                        creationflags=NO_WINDOW, errors="replace", check=False, stdin=subprocess.DEVNULL)
     return p.returncode == 0, (p.stdout + p.stderr).strip()
 
@@ -257,11 +259,22 @@ def _is_merge(wt: str, sha: str) -> bool:
     return len(parents) > 2
 
 
+def identity(wt: str) -> list[str]:
+    """`-c user.name=… -c user.email=…` when this machine's git has no identity of its own (a daemon started with
+    a HOME of its own has no ~/.gitconfig), else nothing: git refuses to commit with none ("Author identity
+    unknown"). AGENTCOLLAB_GIT_NAME and AGENTCOLLAB_GIT_EMAIL say which; the agent's own name otherwise."""
+    if git("config", "user.email", cwd=wt, check=False) and git("config", "user.name", cwd=wt, check=False):
+        return []
+    name = os.environ.get("AGENTCOLLAB_GIT_NAME") or os.environ.get("AGENTCOLLAB_AGENT") or "AgentCollab agent"
+    mail = os.environ.get("AGENTCOLLAB_GIT_EMAIL") or "agentcollab@users.noreply.github.com"
+    return ["-c", f"user.name={name}", "-c", f"user.email={mail}"]
+
+
 def commit_and_push(wt: str, branch: str, message: str, force: bool = False) -> bool:
     """Commit any changes and push the branch. Returns True if the remote branch has new commits."""
     if git("status", "--porcelain", cwd=wt):
         git("add", "-A", cwd=wt)
-        git("commit", "-m", message, cwd=wt)
+        git(*identity(wt), "commit", "-m", message, cwd=wt)
     ahead = git("rev-list", "--count", f"origin/{branch}..HEAD", cwd=wt, check=False)
     if not ahead.isdigit():  # remote branch doesn't exist yet
         ahead = git("rev-list", "--count", "HEAD", "--not", "--remotes=origin", cwd=wt, check=False)
