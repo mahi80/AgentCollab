@@ -276,8 +276,19 @@ class Platform:
         return signed["access_token"]
 
     def by_installation(self, installation: int) -> dict | None:
-        rows = self.db.query("select * from tenants where github_installation=?", (int(installation),))
+        rows = self.all_by_installation(installation)
         return rows[0] if rows else None
+
+    def all_by_installation(self, installation: int) -> list[dict]:
+        """Every workspace that uses this installation: one person's workspaces may share their GitHub."""
+        return self.db.query("select * from tenants where github_installation=? order by slug", (int(installation),))
+
+    def may_share(self, installation: int, slug: str) -> bool:
+        """Whether a workspace may use an installation others use too. It is asked only for installations the
+        person proved theirs by signing in to GitHub (GitHub lists only those): anyone who reaches that GitHub
+        account may connect their workspaces to it, and each workspace reaches only the repositories it is set to."""
+        del installation
+        return bool(self.tenant(slug))
 
     def admin_token(self, slug: str) -> str:
         """A workspace's admin token: derived from the platform's key, so it is kept nowhere."""
@@ -1052,7 +1063,7 @@ workspace's address and the date; for a refund, see <a href="/refunds">Refunds a
             except GitHubError as e:
                 return RedirectResponse(base(request) + "/spaces?error=" + quote(str(e)), 303)
             if code and not installation_id:      # signed in, not installing: an installation they already have
-                free = sorted(i for i in seen if not (o := me.by_installation(i)) or o["slug"] == slug)
+                free = sorted(i for i in seen if me.may_share(i, slug))
                 if not free:
                     return RedirectResponse(me.github_app.install_url(quote(state)), 303)
                 if len(free) > 1:
@@ -1063,8 +1074,9 @@ workspace's address and the date; for a refund, see <a href="/refunds">Refunds a
             if not installation_id or installation_id not in seen:
                 return RedirectResponse(base(request) + "/spaces?error=" + quote(
                     "GitHub did not confirm that installation is yours: install the app again"), 303)
-            other = me.by_installation(installation_id)
-            if other and other["slug"] != slug:
+            other = next((o for o in me.all_by_installation(installation_id) if not me.may_share(installation_id, slug)
+                          and o["slug"] != slug), None)
+            if other:
                 return RedirectResponse(base(request) + "/spaces?error=" + quote(
                     f"that installation is already used by {other['slug']}"), 303)
             me.set_installation(slug, installation_id)
@@ -1085,25 +1097,34 @@ workspace's address and the date; for a refund, see <a href="/refunds">Refunds a
             except ValueError:
                 return JSONResponse({"detail": "not JSON"}, 400)
             installation = int((event.get("installation") or {}).get("id") or 0)
-            t = me.by_installation(installation) if installation else None
+            every = me.all_by_installation(installation) if installation else []
             kind = request.headers.get("x-github-event", "")
-            if not t:
+            if not every:
                 return {"ok": True, "to": None}
             if kind == "installation" and event.get("action") == "deleted":
-                me.set_installation(t["slug"], None)
-                await me.stop(t["slug"])
-                return {"ok": True, "to": t["slug"], "uninstalled": True}
-            if t["status"] != "active":
-                return {"ok": True, "to": None}
+                for t in every:
+                    me.set_installation(t["slug"], None)
+                    await me.stop(t["slug"])
+                return {"ok": True, "to": every[0]["slug"], "uninstalled": True}
+            sent, status = [], 200
+            for t in every:                          # each workspace sharing it hears it; each takes its own repos
+                if t["status"] != "active":
+                    continue
+                r = await to_hub(t, body, kind, request.headers.get("x-github-delivery", ""))
+                sent.append(t["slug"])
+                status = max(status, r.status_code)
+            return JSONResponse({"ok": status < 400, "to": sent[0] if sent else None, "all": sent},
+                                status if sent else 200)
+
+        async def to_hub(t: dict, body: bytes, kind: str, delivery: str):
             hub = await me.hub(t["slug"])
             mac = "sha256=" + hmac.new(me.webhook_secret(t["slug"]).encode(), body, hashlib.sha256).hexdigest()
             import httpx
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=hub),
                                          base_url=f"https://{t['slug']}.{me.domain}") as c:
-                r = await c.post("/api/github/webhook", content=body, headers={
+                return await c.post("/api/github/webhook", content=body, headers={
                     "content-type": "application/json", "x-github-event": kind, "x-hub-signature-256": mac,
-                    "x-github-delivery": request.headers.get("x-github-delivery", "")})
-            return JSONResponse({"ok": r.status_code < 400, "to": t["slug"]}, r.status_code)
+                    "x-github-delivery": delivery})
 
         def payer(request: Request, slug: str):
             """The signed-in person, when they may pay for this workspace (its owner, or a platform owner)."""

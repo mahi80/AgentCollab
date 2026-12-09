@@ -132,7 +132,7 @@ What runs on the laptops, the hub and GitHub, and who decides what: [architectur
 
 ## Status
 
-Version 0.81.2. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
+Version 0.82.0. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
 
 ## Roadmap
 

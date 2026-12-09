@@ -638,7 +638,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         plans = [t for t in tasks if t["kind"] == "plan"]
         designs = [t for t in tasks if t["kind"] == "design"]
         nodes = {n["id"]: n["state"] for n in flow["nodes"]}
-        work = [t for t in tasks if t["id"] in nodes and t["kind"] not in ("plan", "design")]
+        # code only: a document written and approved (an ADR, a threat model) is design work, not a build or a merge
+        work = [t for t in tasks if t["id"] in nodes and t["kind"] == "work"]
 
         def of(*states: str) -> list[dict]:
             return [t for t in work if nodes[t["id"]] in states]
@@ -1741,6 +1742,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         if made_repo:
             done.insert(0, f"Private repository {repo} " + ("made on GitHub" if made_repo["created_now"]
                                                             else "was already on GitHub: the project uses it"))
+            if made_repo.get("needs_access"):
+                notes.append(made_repo["needs_access"])
         if team:
             status, got = await api(request, "POST", "/api/library/team", json={
                 "team": team, "workspace": name, "prefix": f"{name}-"})

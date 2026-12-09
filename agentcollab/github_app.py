@@ -194,6 +194,13 @@ class InstallationGitHub(GitHub):
                                       f"(Administration) on GitHub, under Settings, Applications ({e})") from e
                 raise
             made, now = self._as(token, "GET", f"/repos/{owner}/{name}").json(), False
+        needs = ""
         if not org and where.get("repository_selection") == "selected":    # let the app in on it
-            self._as(token, "PUT", f"/user/installations/{self.installation}/repositories/{made['id']}")
-        return {**made, "created_now": now}
+            try:
+                self._as(token, "PUT", f"/user/installations/{self.installation}/repositories/{made['id']}")
+            except GitHubError:
+                # GitHub lets only the person do this on their own account: the repository stays, and they add it
+                needs = (f"{made.get('full_name', name)} is made, but the app reaches only the repositories you "
+                         f"picked. Add it on GitHub: https://github.com/settings/installations/{self.installation} "
+                         "(or choose All repositories there), then come back.")
+        return {**made, "created_now": now, "needs_access": needs}

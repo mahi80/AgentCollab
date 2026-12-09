@@ -131,6 +131,16 @@ class GitHub:
             return text
         return text[:max_chars] + f"\n… diff truncated ({len(text)} chars)"
 
+    def has_workflows(self, repo: str, ref: str) -> bool:
+        """Whether the repository has any GitHub Actions workflow at ref."""
+        try:
+            got = self._req("GET", f"/repos/{repo}/contents/.github/workflows", params={"ref": ref}).json()
+        except GitHubError as e:
+            if "404" in str(e):
+                return False
+            raise
+        return any(str(f.get("name", "")).endswith((".yml", ".yaml")) for f in got if isinstance(f, dict))
+
     def compare_files(self, repo: str, base: str, head: str) -> dict[str, str] | None:
         """Each file a branch changes against its base, with the blob it has now ("deleted" if removed).
         None when GitHub lists only part of them (it stops at 300 files)."""

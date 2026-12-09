@@ -149,7 +149,7 @@ def test_a_report_the_host_turns_away_still_ends_the_task(admin, agent, tmp_path
     tried = _firewalled(dev, "complete")
     assert w.step(wait=0) is True
     now = admin.task(t["id"])
-    assert now["status"] == "done" and len(tried) == 2                  # the outcome went through: once, as a note
+    assert now["status"] == "done" and len(tried) == 3   # the outcome went through: as itself, as base64, as a note
     assert now["result"].startswith(f"(The report of task #{t['id']} could not be delivered: the hub's host turned "
                                     "it away before the hub saw it, HTTP 403, cf-ray a64109e89de43ef1. Its "
                                     f"{len(said)} characters are in the worker's log on ")

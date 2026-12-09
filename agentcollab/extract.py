@@ -51,11 +51,69 @@ def _pptx(data: bytes) -> str:
         return "\n".join(out)
 
 
+_CELL = re.compile(r"<c\b([^>]*?)(?:/>|>(.*?)</c>)", re.S)
+_ROW = re.compile(r"<row\b[^>]*>(.*?)</row>", re.S)
+MAX_ROWS = 5000                     # a sheet's rows read; past it, the rest is counted, not listed
+
+
+def _col(ref: str) -> int:
+    n = 0
+    for ch in re.match(r"[A-Z]*", ref).group():
+        n = n * 26 + ord(ch) - 64
+    return n - 1
+
+
 def _xlsx(data: bytes) -> str:
+    """Every sheet, as rows of cells separated by " | ": text, numbers and dates as stored (a date is Excel's
+    day number unless the cell holds text). The workbook's own names for the sheets head each one."""
     with _zip(data) as zf:
-        if "xl/sharedStrings.xml" not in zf.namelist():
-            return ""
-        return _xml_runs(zf.read("xl/sharedStrings.xml").decode("utf8", "replace"), "t").replace("\n", " | ")
+        names = zf.namelist()
+        shared = []
+        if "xl/sharedStrings.xml" in names:
+            for si in re.findall(r"<si>(.*?)</si>", zf.read("xl/sharedStrings.xml").decode("utf8", "replace"), re.S):
+                shared.append(html.unescape("".join(re.findall(r"<t(?:\s[^>]*)?>(.*?)</t>", si, re.S))))
+        book = zf.read("xl/workbook.xml").decode("utf8", "replace") if "xl/workbook.xml" in names else ""
+        rels = zf.read("xl/_rels/workbook.xml.rels").decode("utf8", "replace") \
+            if "xl/_rels/workbook.xml.rels" in names else ""
+        targets = dict(re.findall(r'<Relationship\b[^>]*?Id="([^"]+)"[^>]*?Target="([^"]+)"', rels)) | dict(
+            (i, t) for t, i in re.findall(r'<Relationship\b[^>]*?Target="([^"]+)"[^>]*?Id="([^"]+)"', rels))
+        sheets = []
+        for tag in re.findall(r"<sheet\b[^>]*/?>", book):
+            name = html.unescape((re.search(r'name="([^"]*)"', tag) or [None, "?"])[1])
+            rid = (re.search(r'r:id="([^"]*)"', tag) or [None, ""])[1]
+            target = targets.get(rid, "")
+            path = target.lstrip("/") if target.startswith("/") else "xl/" + target
+            if path in names:
+                sheets.append((name, path))
+        if not sheets:
+            sheets = [(n.rsplit("/", 1)[-1][:-4], n) for n in sorted(names)
+                      if re.match(r"xl/worksheets/sheet\d+\.xml$", n)]
+        out = []
+        for name, path in sheets:
+            xml = zf.read(path).decode("utf8", "replace")
+            rows = _ROW.findall(xml)
+            lines = []
+            for body in rows[:MAX_ROWS]:
+                cells: dict[int, str] = {}
+                for attrs, inner in _CELL.findall(body):
+                    ref = (re.search(r'r="([A-Z]+)\d+"', attrs) or [None, "A"])[1]
+                    kind = (re.search(r't="([^"]+)"', attrs) or [None, ""])[1]
+                    inner = inner or ""
+                    v = re.search(r"<v>(.*?)</v>", inner, re.S)
+                    if kind == "s" and v:
+                        i = int(v.group(1))
+                        val = shared[i] if i < len(shared) else ""
+                    elif kind == "inlineStr":
+                        val = "".join(re.findall(r"<t(?:\s[^>]*)?>(.*?)</t>", inner, re.S))
+                    else:
+                        val = v.group(1) if v else ""
+                    if val != "":
+                        cells[_col(ref)] = html.unescape(val).replace("\n", " ").strip()
+                if cells:
+                    lines.append(" | ".join(cells.get(i, "") for i in range(max(cells) + 1)))
+            more = f"\n({len(rows) - MAX_ROWS} more rows not listed)" if len(rows) > MAX_ROWS else ""
+            out.append(f"--- Sheet {name} ({len(rows)} rows) ---\n" + "\n".join(lines) + more)
+        return "\n\n".join(out)
 
 
 def _eml(data: bytes) -> str:

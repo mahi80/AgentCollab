@@ -124,8 +124,18 @@ def angles(question: str, n: int) -> list[str]:
     return [base] + [f"{base}: {m}" for m in more][:max(0, n // 10 + (1 if n >= 30 else 0))]
 
 
-def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None) -> str:
-    """Research on the web and write the deck, on the hub's model. Raises when nothing could be found."""
+PROJECT_RULE = ("This work is for the client of this project. The project's own documents (kick-off notes, client "
+                "data, earlier answers) come first: take the client's name, numbers, places and targets from them, "
+                "and cite them as [P1], [P2]. Use what the web found only for outside facts (benchmarks, rules, "
+                "what others did), and never write about another company, city or country as if it were this "
+                "client.")
+
+
+def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
+           project: list[tuple[str, str]] | None = None) -> str:
+    """Research on the web and write the deck, on the hub's model, from the project's own documents first.
+    Raises when nothing could be found."""
+    project = [(n, t) for n, t in (project or []) if t.strip()]
     headers = {"Authorization": f"Bearer {cfg['key']}"} if cfg.get("key") else {}
     sources: dict[str, dict] = {}
     findings: list[str] = []
@@ -142,16 +152,25 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None) ->
                 findings.append(msg.get("content") or "")
                 for s_ in _found(msg):
                     sources.setdefault(s_["url"], s_)
-        if not sources:
+        if not sources and not project:
             raise ValueError("the web search found no sources")
         listed = list(sources.values())[:max(scope["sources"], 10)]
         numbered = "\n".join(f"[{i}] {s['title']} — {s['url']}\n    {s['content'][:1500]}"
                              for i, s in enumerate(listed, 1))
         if alive:
             alive(f"writing the deck from {len(listed)} sources")
+        own, room = [], 40000
+        for i, (name, body) in enumerate(project, 1):
+            part = body[:min(room, 16000)]
+            room -= len(part)
+            own.append(f"[P{i}] {name}\n{part}")
+            if room <= 0:
+                break
+        mine = ("The project's own documents, the primary source; cite as [P1], [P2]:\n" + "\n\n".join(own)
+                + "\n\n") if own else ""
         msg = _ask(client, cfg, [
-            {"role": "system", "content": rules(scope, given=True)},
-            {"role": "user", "content": f"The subject:\n{question[:4000]}\n\nWhat the searches found:\n"
+            {"role": "system", "content": rules(scope, given=True) + ("\n\n" + PROJECT_RULE if own else "")},
+            {"role": "user", "content": f"The subject:\n{question[:4000]}\n\n{mine}What the searches found:\n"
              + "\n\n".join(findings)[:30000] + f"\n\nThe sources, numbered; cite only these, as [n]:\n{numbered}"}],
             max_tokens=8000)
     text = (msg.get("content") or "").strip()
@@ -162,6 +181,9 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None) ->
     text = re.sub(r"\[(\d+)\]", lambda m: m.group(0) if 1 <= int(m.group(1)) <= len(listed) else "", text)
     text += "\n\n## Sources\n" + "\n".join(f"{n}. {listed[n - 1]['title']}. {listed[n - 1]['url']}"
                                             for n in (used or range(1, len(listed) + 1)))
+    cited = sorted({int(n) for n in re.findall(r"\[P(\d+)\]", text) if 1 <= int(n) <= len(project)})
+    if cited:
+        text += "\n" + "\n".join(f"P{n}. {project[n - 1][0]} (the project's own document)" for n in cited)
     return text + "\n"
 
 

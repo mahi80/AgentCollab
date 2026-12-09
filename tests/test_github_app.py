@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import re
+import time
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -156,11 +157,13 @@ def test_an_installation_made_before_is_linked_by_signing_in(made):
 def test_with_no_installation_signing_in_goes_on_to_install(made):
     p, browser, sign_in, calls = made
     p.set_installation("acme", None)
-    other = p.tenant("acme")
-    assert other
-    browser.post("/spaces", data={"name": "Beta", "slug": "beta", "csrf": re.search(
-        r'name="csrf" value="(\w+)"', browser.get("/spaces").text).group(1)}, follow_redirects=False)
-    p.set_installation("beta", 77)                       # 77 is another workspace's: not offered to acme
+    real = p.github_app.transport
+
+    def none_yet(r):
+        if r.url.path == "/user/installations":
+            return httpx.Response(200, json={"installations": []})
+        return real.handle_request(r)
+    p.github_app.transport = httpx.MockTransport(none_yet)
     state = connect(browser)
     r = browser.get("/github/installed", params={"state": state, "code": "c"}, follow_redirects=False)
     to = urlparse(r.headers["location"])
@@ -240,3 +243,31 @@ def test_the_coach_says_in_plain_words_how_to_connect_github_on_the_platform(mad
         said = c.post("/api/coach", headers={"X-Agent-Token": p.admin_token("acme")},
                       json={"text": "connect github"}).json()["say"]
         assert "already connected" in said
+
+
+def test_a_repository_github_will_not_let_the_app_into_is_kept_with_a_way_in(made):
+    p, browser, sign_in, calls = made
+    browser.get("/github/installed", params={"installation_id": 77, "state": connect(browser), "code": "c"})
+    gh = browser.portal.call(p.hub, "acme").state.github.target
+    real = gh.http._transport
+
+    def refuse(request):
+        if request.method == "PUT":
+            return httpx.Response(403, json={"message": "Resource not accessible by integration"})
+        return real.handle_request(request)
+    gh.http._transport = httpx.MockTransport(refuse)
+    got = gh.create_repo("shop")
+    assert got["created_now"] and "mahi/shop" in got["needs_access"]
+    assert "settings/installations/77" in got["needs_access"]
+
+
+def test_one_persons_workspaces_share_their_github_installation(made):
+    p, browser, sign_in, calls = made
+    browser.get("/github/installed", params={"installation_id": 77, "state": connect(browser), "code": "c"})
+    token = re.search(r'name="csrf" value="(\w+)"', browser.get("/spaces").text).group(1)
+    browser.post("/spaces", data={"name": "Beta", "slug": "beta", "csrf": token}, follow_redirects=False)
+    state = p.sign({"k": "github", "t": "beta", "e": p.tenant("beta")["owner_email"], "exp": time.time() + 600})
+    r = browser.get("/github/installed", params={"state": state, "code": "c"}, follow_redirects=False)
+    assert r.headers["location"].endswith("/spaces")
+    assert p.tenant("acme")["github_installation"] == p.tenant("beta")["github_installation"] == 77
+    assert [t["slug"] for t in p.all_by_installation(77)] == ["acme", "beta"]

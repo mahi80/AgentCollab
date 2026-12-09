@@ -44,16 +44,25 @@ def _listed(name: str, names: list[str]) -> bool:
     return any(name.startswith(x[:-1]) if x.endswith("*") else name == x for x in names)
 
 
-def for_agents(env=None) -> dict:
+# each model CLI's own keys: only those of the CLI that runs stay (another provider's key is someone else's)
+CLI_KEYS = {"claude": ("ANTHROPIC_", "CLAUDE_CODE_OAUTH_TOKEN"), "codex": ("OPENAI_",),
+            "qwen": ("OPENAI_", "DASHSCOPE_", "QWEN_", "OPENROUTER_"), "gemini": ("GEMINI_", "GOOGLE_"),
+            "opencode": ("OPENROUTER_", "OPENAI_", "ANTHROPIC_"), "hermes": ("NOUS_", "HERMES_", "OPENROUTER_")}
+
+
+def for_agents(env=None, cli: str = "") -> dict:
     """This environment without the hub's secrets or anyone's credentials, for an agent's CLI or a project's test
-    command; a model CLI's own key stays."""
+    command; a model CLI's own key stays: only that CLI's, when `cli` names it."""
     env = dict(os.environ if env is None else env)
+    own = CLI_KEYS.get(cli.lower())
     deny, allow = _names(env, "AGENTCOLLAB_AGENT_ENV_DENY"), _names(env, "AGENTCOLLAB_AGENT_ENV_ALLOW")
 
     def out(name: str) -> bool:
         if HUB_ONLY.match(name) or _listed(name, deny):
             return True
-        if MODEL_KEY.match(name) or _listed(name, allow):
+        if _listed(name, allow):
             return False
+        if MODEL_KEY.match(name):
+            return own is not None and not name.startswith(own)
         return bool(CREDENTIAL.search(name))
     return {k: v for k, v in env.items() if not out(k)}

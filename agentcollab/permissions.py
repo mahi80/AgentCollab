@@ -131,7 +131,7 @@ GIT_LOOK = {"status", "log", "diff", "show", "ls-files", "rev-parse", "blame", "
             "check-ignore", "check-attr", "for-each-ref", "show-ref", "show-branch", "cherry", "range-diff",
             "diff-tree", "verify-commit"}
 GIT_OWN = {"add", "commit", "restore", "mv", "rm", "stash", "reset", "revert", "cherry-pick", "merge", "rebase",
-           "apply", "clean", "pull"}      # they change the checkout they run in and its branch, nothing else
+           "apply", "clean", "pull", "update-index"}   # the checkout they run in and its branch, nothing else
 GIT_RUNS = ("-c", "--config-env", "--exec-path", "--ext-diff", "--textconv", "-O", "--open-files-in-pager",
             "--upload-pack", "--receive-pack", "--exec", "-x")    # options that make git run something else
 GH_READ_GROUPS = {"pr", "run", "issue", "repo", "release", "workflow", "search", "label", "cache"}

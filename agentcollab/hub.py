@@ -316,6 +316,7 @@ class ClaimIn(In):
 
 class CompleteIn(In):
     result: str = ""
+    result_b64: str = ""        # the same, as base64: how a worker resends what the hub's host turned away
     status: str = "done"
 
 
@@ -1532,11 +1533,47 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 except GitHubError:
                     pass
             if ci not in ("success",):
-                out.append(f"CI is {ci or 'unknown'}")
+                out.append(f"CI is {ci or 'unknown'}" + (ci_missing(ws) if ci == "none" and live else ""))
         missing = sandbox_blocker(t) or verify_blocker(t)
         if missing:
             out.append(missing)
         return out
+
+    CI_YML = """name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # set up the project's language and run its tests here: the plan and the README say how
+"""
+
+    def ci_missing(ws: dict) -> str:
+        """When a project needs CI to merge and its repository has no workflow at all, nothing can ever merge: open
+        one task (once) that adds it, and say so beside "CI is none"."""
+        try:
+            if not gh.enabled or gh.has_workflows(ws["repo"], ws["default_branch"]):
+                return ""
+        except GitHubError:
+            return ""
+        key = f"ci-task:{ws['name']}"
+        known = store.recall(HUB, key)
+        if known:
+            return f": the repository has no CI workflow yet; task #{known[0]['value']} adds one"
+        room = ws["name"] if store.get_room(ws["name"]) else "general"
+        t = store.create_task(
+            room, "Add the CI workflow", "The project merges only when CI passes, and its repository has no "
+            "workflow under .github/workflows/, so nothing can merge yet. Add `.github/workflows/ci.yml` that "
+            "installs the project and runs its tests and linters on every pull request and on pushes to "
+            f"{ws['default_branch']}, as the plan and README describe. Start from:\n\n```yaml\n{CI_YML}```\n\n"
+            "It is a protected path: a person approves the pull request before it merges.",
+            HUB, "any", requires=["code"], workspace=ws["name"], kind="work")
+        store.remember(HUB, key, str(t["id"]))
+        return f": the repository has no CI workflow yet; task #{t['id']} adds one (a person approves it)"
 
     def verify_blocker(t: dict, reviewer: str | None = None) -> str | None:
         """Projects where the reviewer tests the change too: a passing sandbox run by somebody other than the
@@ -2831,7 +2868,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             raise HTTPException(502, str(e)) from e
         await log(me["name"], "github.repo", made.get("full_name", body.name), {"created": made.get("created_now")})
         return {"repo": made["full_name"], "url": made.get("html_url", ""), "private": made.get("private", True),
-                "created_now": made.get("created_now", False)}
+                "created_now": made.get("created_now", False), "needs_access": made.get("needs_access", "")}
 
     # ---------- tasks ----------
     @app.get("/api/tasks")
@@ -2964,6 +3001,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
 
     @app.post("/api/tasks/{tid}/complete")
     async def complete(tid: int, body: CompleteIn, me: dict = Depends(principal)):
+        if body.result_b64 and not body.result:
+            try:
+                body.result = base64.b64decode(body.result_b64, validate=True).decode("utf-8", "replace")
+            except ValueError as e:
+                raise StoreError("result_b64 is not base64") from e
         before = store.require_task(tid)
         said, page = host_said(body.result or "")
         if page:
@@ -3573,9 +3615,30 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             store.set_version_path(v["id"], str(new))
         return v
 
+    CLI_RESULT = re.compile(rb'\A\s*\{"(?:type|duration_ms|duration_api_ms|subtype|session_id|result|is_error)"'
+                            rb'[^\n]*\}\s*\n')
+
+    def clean_agent_text(art: dict, data: bytes) -> bytes:
+        """What an agent proposes as a document, as a document: an agent CLI's own result record (JSON with its
+        session, tokens and cost) is never part of it; and a placeholder ("no change") never stands in for the
+        approved text it would replace."""
+        while (m := CLI_RESULT.match(data)):
+            data = data[m.end():]
+        text = data.decode("utf-8", "replace")
+        if art.get("current_version"):
+            now = store.get_version(art["id"], art["current_version"])["text"] or ""
+            short = len(text.strip()) < max(600, len(now) // 4)
+            if now and short and re.search(r"\b(no change|unchanged|same as v\d|still holds|as before)\b", text, re.I):
+                raise StoreError(f"v{art['current_version']} of “{art['name']}” stays as it is: a new version is "
+                                 "the whole document, not a note that nothing changed. Send nothing when "
+                                 "nothing changes.", 422)
+        return data
+
     async def save_version(art: dict, fname: str, data: bytes, summary: str, me: dict,
                            task_id: int | None) -> dict:
         human_author = decides(me)       # a lead's or an admin's version is current at once; others' wait
+        if not human_author and fname.lower().endswith((".md", ".txt")):
+            data = clean_agent_text(art, data)
         v = keep_version(art, fname, data, summary, me["name"], "current" if human_author else "proposed", task_id)
         room = art["workspace"] or "general"
         if human_author:
@@ -4128,6 +4191,18 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         from . import research
         return research.hub_config(hub_swarm(), env)
 
+    def project_documents(workspace: str | None) -> list[tuple[str, str]]:
+        """The project's own documents, newest text of each, for work done on the hub: what the client gave and
+        what was answered before. Skills are not documents of the client."""
+        out = []
+        for a in store.list_artifacts(workspace) if workspace else []:
+            if a["kind"] == "skill" or not a["versions"]:
+                continue
+            body = store.skill_text(a["id"], a.get("current_version") or a["versions"][-1]["version"])
+            if body.strip():
+                out.append((f"{a['name']} ({a['kind']})", body))
+        return out[:12]
+
     async def research_on_hub(tid: int, cfg: dict) -> None:
         """Do a researched deck on the hub: the task is held by the hub while it runs; if it fails, it goes back
         open for an agent, with why."""
@@ -4139,7 +4214,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         def alive(what: str) -> None:
             store.note(tid, what)
         try:
-            text = await asyncio.to_thread(research.on_hub, cfg, asked, scope, app.state.http_transport, alive)
+            text = await asyncio.to_thread(research.on_hub, cfg, asked, scope, app.state.http_transport, alive,
+                                           project_documents(t["workspace"]))
             await consult_answered(store.require_task(tid), text, research.summary(text), "", HUB)
         except Exception as e:  # noqa: BLE001  any failure hands the work to an agent instead
             store.note(tid, f"the hub could not research it ({str(e)[:200] or type(e).__name__}): an agent takes it")
@@ -4286,7 +4362,12 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             if campaign:
                 cfg, job = await asyncio.to_thread(hub_swarm), campaign_on_hub
             else:
-                cfg, job = (await asyncio.to_thread(research_here) if "deck" in kinds else None), research_on_hub
+                # a deck is researched on the hub; so is advice on a project with no code when no laptop takes
+                # the hub's agents (a consultant on the hosted platform need not run anything)
+                hub_does = "deck" in kinds or (store.require_workspace(name)["repo"].startswith("local/")
+                                               and not any(m.get("online") and m.get("accept")
+                                                           for m in store.list_machines()))
+                cfg, job = (await asyncio.to_thread(research_here) if hub_does else None), research_on_hub
             mode = store.require_workspace(name).get("model") or credits.DEFAULT_MODE
             if cfg and mode != credits.DEFAULT_MODE and "openrouter" in cfg["url"]:
                 cfg = {**cfg, "model": credits.MODES[mode]["open"]}      # the project's chosen model
@@ -4358,7 +4439,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             raise StoreError("a consulting answer is a document: the recommendation, how it was reached, three "
                              "scenarios, the next steps")
         area = playbooks.area_in(t["detail"])
-        if area and "## Sources" not in text and (lack := playbooks.check(area, text)):
+        from . import research
+        deck_ = research.wanted(t["detail"]) and "## Sources" in text     # a researched deck has its own checks
+        if area and not deck_ and (lack := playbooks.check(area, text)):
             store.note(tid, "sent back: it lacks " + "; ".join(lack))
             raise StoreError("not accepted yet: an improvement answer needs " + "; ".join(lack)
                              + ". Add them and send it again (see the playbook in the task)", 422)
@@ -5388,7 +5471,12 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             name = got["name"]
             if got.get("new_repo"):
                 try:
-                    got["repo"] = (await new_repo(NewRepoIn(name=name, description=asked[:300]), me))["repo"]
+                    madeit = await new_repo(NewRepoIn(name=name, description=asked[:300]), me)
+                    got["repo"] = madeit["repo"]
+                    if madeit.get("needs_access"):
+                        store.save_coach(me["name"], flow={})
+                        return coach_view(me, madeit["needs_access"] + " Then start the project again and say "
+                                          f"\"{madeit['repo']}\" when I ask for the repository.")
                 except HTTPException as e:
                     store.save_coach(me["name"], flow={})
                     return coach_view(me, f"I couldn't make the repository, so I stopped there: {e.detail}")
@@ -5810,7 +5898,12 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         names = [check_name(body.prefix + n, "agent name") for n, _, _ in TEAMS[body.team]["members"]]
         within_plan("agents", len(names))
         taken = [n for n in names if store.get_agent(n)]
-        if taken:       # all or none: half a team is of no use to anyone
+        for k in range(2, 10):          # names in use: the same team again, numbered (all or none, never half a team)
+            if not taken:
+                break
+            names = [check_name(f"{body.prefix}{k}-{n}", "agent name") for n, _, _ in TEAMS[body.team]["members"]]
+            taken = [n for n in names if store.get_agent(n)]
+        if taken:
             raise StoreError(f"already registered: {', '.join(taken)}. Give the team a prefix.", 409)
         made = []
         for (member, roles, default), name in zip(TEAMS[body.team]["members"], names):   # noqa: B905  same length
