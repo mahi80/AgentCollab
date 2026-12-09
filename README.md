@@ -120,6 +120,7 @@ What runs on the laptops, the hub and GitHub, and who decides what: [architectur
 
 | Read | For |
 |---|---|
+| [User guide, step by step](docs/guide/README.md) | From signing up to an answer, a deck, a campaign and software, with screenshots |
 | [What you get](docs/FEATURES.md) | Everything it does, in one table |
 | [Ways to run it](docs/DEPLOY.md) | Docker, a laptop, one big server, your own cloud, a service for many consultants |
 | [Guide](docs/GUIDE.md) | Running the hub, connecting every tool, the web UI, the GitHub pipeline, architect mode, sandboxes, Jira and Confluence, all settings |

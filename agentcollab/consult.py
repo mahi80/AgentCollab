@@ -152,8 +152,8 @@ USE_SIM = ("\n\nYou have rehearsed this in a simulated market; what happened is 
 
 def title(question: str) -> str:
     """What the task and its document are called: the question's opening words."""
-    words = " ".join(question.split())
-    return words[:90] + ("…" if len(words) > 90 else "")
+    from .coach import cut
+    return cut(question, 91)
 
 
 def doc_name(question: str, tid: int, what: str = "Consulting") -> str:
