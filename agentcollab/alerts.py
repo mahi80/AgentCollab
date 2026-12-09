@@ -141,6 +141,12 @@ class Alerter:
         self.last = out
         return out
 
+    def email(self, to: list[str], subject: str, text: str) -> str:
+        """One message by email to these addresses, if mail is set up: what happened, in words."""
+        if not to or not (self.smtp.get("host") or self.mail):
+            return "not set up"
+        return self._try(lambda: self._mail(to, subject, text) or 200)
+
     @staticmethod
     def _try(call: Callable) -> str:
         try:

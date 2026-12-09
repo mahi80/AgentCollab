@@ -247,3 +247,130 @@ def test_a_proxy_is_told_which_addresses_may_have_certificates(made):
     ok = lambda d: browser.get("/tls/allowed", params={"domain": d}).status_code == 200  # noqa: E731
     assert ok(DOMAIN) and ok(f"app.{DOMAIN}") and ok(f"www.{DOMAIN}") and ok(f"{acme}.{DOMAIN}")
     assert not ok(f"nobody.{DOMAIN}") and not ok(f"a.{acme}.{DOMAIN}") and not ok("example.org") and not ok("")
+
+
+# ---------- who may use the platform: the owner's console ----------
+
+def owner_token(browser):
+    return re.search(r"name=.csrf. value=.(\w+)", browser.get("/console?tab=settings").text).group(1)
+
+
+def mail_box(p):
+    sent = []
+    p.mailer.smtp["host"] = "smtp.test"
+    p.mailer.mail = sent.append
+    return sent
+
+
+def test_held_sign_ups_wait_for_the_owner_who_approves_them(made):
+    p, browser, sign_in, space, enter = made
+    sent = mail_box(p)
+    new = f"new-{uuid.uuid4().hex[:6]}@example.com"
+    sign_in("owner@example.com")
+    browser.post("/console/settings", data={"mode": "hold", "csrf": owner_token(browser)})
+    try:
+        assert p.accounts.mode == "hold"
+        sign_in(new)
+        page = browser.get("/spaces").text
+        assert "waits for approval" in page and "Make a workspace" not in page
+        token = re.search(r'name="csrf" value="(\w+)"', page)
+        assert token is None                                     # no form to make one
+        assert any(new in m["Subject"] for m in sent)            # the owner is told
+        assert not p.accounts.may_create(new)
+        sign_in("owner@example.com")
+        assert new in browser.get("/console?tab=waiting").text
+        browser.post("/console/people", data={"email": new, "status": "active", "csrf": owner_token(browser)})
+        assert p.accounts.account(new)["status"] == "active" and p.accounts.account(new)["decided_by"]
+        assert any(m["To"] == new and "approved" in m["Subject"] for m in sent)
+        sign_in(new)
+        assert "Make a workspace" in browser.get("/spaces").text
+    finally:
+        p.accounts.set_mode("open")
+
+
+def test_a_blocked_person_or_domain_cannot_sign_in_and_their_workspaces_can_pause(made):
+    p, browser, sign_in, space, enter = made
+    who = f"bad-{uuid.uuid4().hex[:6]}@example.com"
+    sign_in(who)
+    slug = space("bad")
+    sign_in("owner@example.com")
+    browser.post("/console/people", data={"email": who, "status": "blocked", "pause": "1",
+                                          "csrf": owner_token(browser)})
+    assert p.tenant(slug)["status"] == "suspended"
+    p.google.next = who
+    browser.cookies.clear()
+    browser.get("/auth/start", follow_redirects=False)
+    r = browser.get("/auth/google", params={"code": "c", "state": "s"}, follow_redirects=False)
+    assert r.status_code == 303 and "cannot%20sign%20in" in r.headers["location"]
+    assert p.accounts.signins(who)[0]["outcome"] == "refused"
+    # an owner cannot be blocked, and a blocked domain keeps everyone at it out
+    sign_in("owner@example.com")
+    r = browser.post("/console/people", data={"email": "owner@example.com", "status": "blocked",
+                                              "csrf": owner_token(browser)})
+    assert r.status_code == 400
+    domain = f"spam-{uuid.uuid4().hex[:6]}.test"
+    browser.post("/console/domains", data={"domain": domain, "do": "add", "csrf": owner_token(browser)})
+    try:
+        assert p.accounts.blocked(f"anyone@{domain}")
+        assert domain in browser.get("/console?tab=settings").text
+    finally:
+        browser.post("/console/domains", data={"domain": domain, "do": "remove", "csrf": owner_token(browser)})
+    assert not p.accounts.blocked(f"anyone@{domain}")
+
+
+def test_one_device_signing_in_as_a_new_google_account_is_flagged_not_blocked(made):
+    p, browser, sign_in, space, enter = made
+    first, second = (f"{n}-{uuid.uuid4().hex[:6]}@example.com" for n in ("first", "second"))
+    sign_in(first)
+    mark = browser.cookies.get(plat.DEVICE)
+    assert mark and len(mark) >= 16
+    p.google.next = second                                    # the same browser: its cookies kept
+    browser.get("/auth/start", follow_redirects=False)
+    browser.get("/auth/google", params={"code": "c", "state": "s"})
+    a = p.accounts.account(second)
+    assert a["status"] == "active" and a["flags"][0]["with"] == [first] and not a["reviewed"]
+    assert p.accounts.signins(second)[0]["device"] == mark
+    sign_in("owner@example.com")
+    page = browser.get("/console?tab=flags").text
+    assert second in page and "Same device as" in page
+    assert first in browser.get("/console/person", params={"email": second}).text
+    browser.post("/console/people", data={"email": second, "status": "reviewed", "csrf": owner_token(browser)})
+    assert second not in [x["email"] for x in p.accounts.flagged()]
+
+
+def test_owners_are_told_once_as_a_workspace_runs_low_and_old_sign_ins_are_forgotten(made, monkeypatch):
+    p, browser, sign_in, space, enter = made
+    sent = mail_box(p)
+    who = f"low-{uuid.uuid4().hex[:6]}@example.com"
+    sign_in(who)
+    slug = space("low")
+    level = {"pct": 50}
+    real = p.allowance
+    monkeypatch.setattr(p, "allowance", lambda s: {**real(s), "pct": level["pct"]} if s == slug else real(s))
+
+    def told():
+        return [m for m in sent if m["To"] == who]
+    assert slug not in p.notify_low()
+    level["pct"] = 85
+    assert slug in p.notify_low() and "85%" in told()[-1]["Subject"]
+    assert slug not in p.notify_low()                         # once
+    level["pct"] = 100
+    assert slug in p.notify_low() and len(told()) == 2
+    assert "used up" in browser.get("/spaces").text           # and on their page
+    level["pct"] = 10
+    p.notify_low()
+    level["pct"] = 90
+    assert slug in p.notify_low() and len(told()) == 3        # again after it dropped back
+    # forgetting: a sign-in older than the retention is swept once a day
+    p.db.execute("insert into signins(email, at, ip) values(?,?,?)", (who, 1.0, "203.0.113.9"))
+    p.accounts.put("daily", "")
+    assert p.daily()
+    assert not p.daily()                                      # once a day
+    assert all(r["at"] > 1.0 for r in p.accounts.signins(who))
+
+
+def test_the_coach_leads_with_a_low_allowance():
+    from agentcollab import coach
+    facts = {"drafts": 0, "waiting": 0, "needs": {}, "connected": set(), "stale": [], "decks": [], "projects": ["x"],
+             "profile": {"goal": "y"}, "allowance": "85% of the weekly model allowance is used."}
+    assert coach.next_steps(facts)[0] == {"say": facts["allowance"], "do": "usage", "label": "See usage"}

@@ -129,6 +129,10 @@ export default function Assistant({ room, tick, onPick, onNeeds }: {
   function act(what: string) {                          // a step the app does itself rather than the coach
     if (what === "posts" || what === "needs") { setOpen(false); onNeeds(room); return true; }
     if (what.startsWith("room:")) { setOpen(false); onNeeds(what.slice(5)); return true; }
+    if (what === "usage") {                              // on the platform: its usage page, on the platform's address
+      const [slug, ...rest] = window.location.hostname.split(".");
+      if (rest.length > 1) { window.open(`https://app.${rest.join(".")}/usage/${slug}`, "_blank", "noopener"); return true; }
+    }
     return false;
   }
   async function ask(q: string, shown?: string) {

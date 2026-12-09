@@ -744,7 +744,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                rate_limit: int | None = None, auth_failures: int | None = None, max_body_mb: int | None = None,
                metrics_token: str | None = None, google: Google | None = None, sso: OIDC | None = None,
                env: Mapping[str, str] | None = None, hosted: bool = False, limits: dict | None = None,
-               handoff=None, secret_key: str | None = None, profiles=None) -> FastAPI:
+               handoff=None, secret_key: str | None = None, profiles=None,
+               allowance=None) -> FastAPI:
     """One hub. `env` is where its own settings and keys come from (the process environment unless given): a
     hosted hub, one consultant's on the platform, gets only that consultant's, and runs nothing on the server.
     `limits`: how many projects, agents and people its plan allows ({"projects": 3, ...}; absent: no limit).
@@ -5255,7 +5256,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         return {"projects": projects, "connected": connected, "needs": needs, "recent": recent, "decks": decks,
                 "improving": improving,
                 "drafts": sum(1 for x in posts if x["status"] == "draft"), "waiting": len(waiting_),
-                "stale": stale, "profile": my_profile(me), "admin": is_admin(me), "elsewhere": elsewhere(me)}
+                "stale": stale, "profile": my_profile(me), "admin": is_admin(me), "elsewhere": elsewhere(me),
+                "allowance": allowance() if allowance else ""}
 
     app.state.coach_facts = coach_facts
 

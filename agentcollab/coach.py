@@ -100,8 +100,11 @@ def question(kind: str, field: tuple) -> dict:
 def next_steps(p: dict) -> list[dict]:
     """What the person should do next, from their history: the most useful first. `p` (made by the hub) holds:
     projects, connected (kinds), needs (per kind: why), waiting (count), drafts (posts to approve), decks (done,
-    with no campaign from them), stale (connections soon to expire), profile."""
+    with no campaign from them), stale (connections soon to expire), profile, allowance (on the platform: a
+    sentence when the workspace is 80% or more into its model allowance)."""
     out = []
+    if p.get("allowance"):
+        out.append({"say": p["allowance"], "do": "usage", "label": "See usage"})
     if p["drafts"]:
         out.append({"say": f"{p['drafts']} post{'s' if p['drafts'] > 1 else ''} wait for your approval.",
                     "do": "posts", "label": "Review the posts"})

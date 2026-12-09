@@ -47,6 +47,8 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from . import connections as conns
 from . import credits
 from . import db as dbmod
+from .accounts import RETAIN_DAYS, Accounts, short_agent
+from .alerts import Alerter
 from .billing import MAX_DEBIT, Billing, PaymentError, PhonePe, buys, guide_rows, rupees
 from .gateway import HUB_CALLER, Gateway
 from .github import GitHubError, verify_signature
@@ -75,6 +77,8 @@ RESERVED |= {n.strip().lower() for n in os.environ.get("AGENTCOLLAB_PLATFORM_RES
 SLUG = re.compile(r"^[a-z][a-z0-9-]{1,28}[a-z0-9]$")
 SESSION = "acp_session"       # the platform's own sign-in (on the platform's address only)
 SIGNIN = "acp_signin"         # what a Google sign-in remembers while the browser is away
+DEVICE = "vj_dev"             # a random mark on a browser, to see one device sign in as several accounts
+LOW = (80, 100)               # how far into an allowance (%) its workspace's owner is told
 HANDOFF_SECONDS = 120
 
 SCHEMA = """
@@ -204,6 +208,9 @@ class Platform:
         self.research_model = research_model
         self.billing = Billing(self.db, phonepe, PLANS, billing_env or {},
                                lambda slug, month: self.gateway.extra_used(slug, month))
+        self.accounts = Accounts(self.db, self.owners)
+        self.accounts.backfill([t["owner_email"] for t in self.tenants()])
+        self.mailer = Alerter.from_env(billing_env or {})
         self._ticker: asyncio.Task | None = None
         self.hubs: dict[str, tuple[Any, contextlib.AsyncExitStack]] = {}
         self.locks: dict[str, asyncio.Lock] = {}
@@ -360,6 +367,7 @@ class Platform:
                                     "extra_rate": self.billing.rate if t["plan"] != "free" else None},
                             secret_key=hmac.new(self.key, b"connections:" + slug.encode(), hashlib.sha256).hexdigest(),
                             handoff=lambda code, s=slug: self.check_handoff(code, s), profiles=Profiles(self),
+                            allowance=lambda s=slug: self.low_words(self.allowance(s)),
                             **self.hub_options)
         store = app.state.store
         if not store.identity("platform", t["owner_email"]):    # its owner signs in as its admin
@@ -382,6 +390,8 @@ class Platform:
         for slug, _ in await asyncio.to_thread(self.billing.tick, now):
             await self.apply_billing(slug)
         await self.check_funds()
+        await asyncio.to_thread(self.notify_low)
+        await asyncio.to_thread(self.daily, now)
 
     async def check_prices(self, force: bool = False) -> list[dict]:
         """Once a day: what the watched models cost now (OpenRouter's public model list, which carries Anthropic's
@@ -408,6 +418,68 @@ class Platform:
     def limits(self, slug: str, plan: str) -> dict:
         """A workspace's model allowance now: its plan's windows, and whether extra usage carries it past them."""
         return self.billing.limits(slug, plan, self.gateway.extra_used(slug))
+
+    def allowance(self, slug: str) -> dict:
+        """How far a workspace is into its model allowance: the larger of its five-hour and weekly shares, in %."""
+        t = self.tenant(slug)
+        if not t:
+            return {}
+        stand = self.gateway.limits_now(slug, self.limits(slug, t["plan"]))
+        five = 100 * stand["five_hours"] / stand["window"] if stand["window"] else 0
+        week = 100 * stand["week"] / stand["week_cap"] if stand["week_cap"] else 0
+        pct, which = round(max(five, week)), "weekly" if week >= five else "five-hour"
+        return {"pct": pct, "which": which, "over": stand["over"], "frees_at": stand["frees_at"],
+                "extra": stand["extra"], "plan": t["plan"]}
+
+    def low_words(self, a: dict) -> str:
+        """What a low allowance means, in a sentence."""
+        if not a or a.get("pct", 0) < LOW[0]:
+            return ""
+        if a["pct"] < 100:
+            return f"{a['pct']}% of the {a['which']} model allowance is used."
+        if a["extra"]:
+            return f"The {a['which']} allowance is used up: extra usage is now billed, up to your AutoPay cap."
+        when = time.strftime("%H:%M UTC on %d %b", time.gmtime(a["frees_at"])) if a.get("frees_at") else "soon"
+        return f"The {a['which']} model allowance is used up: agents pause until {when}, or upgrade the plan."
+
+    def notify_low(self) -> list[str]:
+        """Tell each workspace's owner once as it passes 80% and 100% of an allowance; again only after it has
+        dropped back below 80%. What was sent, by workspace."""
+        sent = []
+        for t in self.tenants():
+            if t["status"] != "active":
+                continue
+            a = self.allowance(t["slug"])
+            level = max((x for x in LOW if a.get("pct", 0) >= x), default=0)
+            key = f"low:{t['slug']}"
+            before = int(self.accounts.get(key, "0") or 0)
+            if level <= before:
+                if level < before:
+                    self.accounts.put(key, str(level))
+                continue
+            self.accounts.put(key, str(level))
+            words = self.low_words(a)
+            got = self.mailer.email([t["owner_email"]], f"{t['name']}: {a['pct']}% of the model allowance used",
+                                    f"{words}\n\nUsage: https://app.{self.domain}/usage/{t['slug']}\n"
+                                    f"Plans: https://app.{self.domain}/billing/{t['slug']}\n")
+            log.info("low allowance for %s at %s%%: email %s", t["slug"], a["pct"], got)
+            sent.append(t["slug"])
+        return sent
+
+    def daily(self, now: float | None = None) -> bool:
+        """Once a day: forget old sign-ins, and send the owners a summary of who waits and who is flagged."""
+        now = now or time.time()
+        day = time.strftime("%Y-%m-%d", time.gmtime(now))
+        if self.accounts.get("daily") == day:
+            return False
+        self.accounts.put("daily", day)
+        self.accounts.sweep(now)
+        c = self.accounts.counts()
+        if c["waiting"] or c["flagged"]:
+            self.mailer.email(sorted(self.owners), f"{brand()}: {c['waiting']} waiting, {c['flagged']} flagged",
+                              f"{c['waiting']} account(s) wait for approval and {c['flagged']} are flagged "
+                              f"(one device, several Google accounts).\n\nhttps://app.{self.domain}/console?tab=people\n")
+        return True
 
     async def check_funds(self) -> dict:
         """What is left at OpenRouter, kept for the console; a warning in the log when it runs low."""
@@ -472,7 +544,9 @@ class Platform:
 
     def who(self, request: Request) -> str | None:
         got = self.unsign(request.cookies.get(SESSION, ""))
-        return got["e"] if got and got.get("k") == "session" else None
+        if not got or got.get("k") != "session" or self.accounts.blocked(got["e"]):
+            return None
+        return got["e"]
 
     # ---------- routing ----------
     def slug_of(self, host: str) -> str | None:
@@ -527,6 +601,17 @@ class Platform:
 
         def options(current: str) -> str:
             return "".join(f"<option{' selected' if p == current else ''}>{p}</option>" for p in PLANS)
+
+        def device(request: Request, resp, mark: str = "") -> str:
+            """This browser's mark: kept for two years, random, nothing about the machine itself."""
+            mark = mark or request.cookies.get(DEVICE, "")
+            if not re.fullmatch(r"[A-Za-z0-9_-]{16,40}", mark):
+                mark = secrets.token_urlsafe(18)
+            resp.set_cookie(DEVICE, mark, max_age=730 * 86400, httponly=True, samesite="lax", secure=secure(request))
+            return mark
+
+        def ip_of(request: Request) -> str:
+            return request.client.host if request.client else ""
 
         def csrf(email: str) -> str:
             return hmac.new(me.key, b"csrf:" + email.encode(), hashlib.sha256).hexdigest()[:32]
@@ -718,6 +803,11 @@ people its admin lets in.</p>
 to apply plan limits and to bill. The prompts pass through to the model provider (Anthropic, OpenAI or OpenRouter)
 under their terms; we do not keep them beyond the workspace's own records.</p>
 <p>When you connect GitHub, the platform's GitHub App acts only on the repositories you choose.</p>
+<p>Each time you sign in we keep the time, the internet address you came from, your browser's description of itself,
+and a random mark this site stores in your browser (a cookie, so we can tell when one browser signs in as several
+accounts). This is to keep the service safe and fair, and only the platform's owner sees it. Sign-in records are
+deleted after {RETAIN_DAYS} days. We do not fingerprint your device.</p>
+<p>When a workspace nears its model allowance, we email its owner.</p>
 <h2>What we do not do</h2>
 <p>We do not sell your data or show you advertising, and we do not use your workspace's content to train models.</p>
 <h2>Leaving</h2>
@@ -750,6 +840,7 @@ cannot afford to lose; your code lives in your own repositories.</p>
             url, kept = me.google.begin(base(request) + "/auth/google")
             kept["then"] = then if re.fullmatch(r"[a-z0-9-]{0,30}", then) else ""
             resp = RedirectResponse(url, 303)
+            device(request, resp)
             resp.set_cookie(SIGNIN, base64.urlsafe_b64encode(json.dumps(kept).encode()).decode(), max_age=600,
                             httponly=True, samesite="lax", secure=secure(request), path="/auth")
             return resp
@@ -768,6 +859,17 @@ cannot afford to lose; your code lives in your own repositories.</p>
                 return RedirectResponse(base(request) + "/?error=" + quote(str(e)), 303)
             email = who["email"].lower()
             then = kept.get("then", "")
+            mark = request.cookies.get(DEVICE, "")
+            mark = mark if re.fullmatch(r"[A-Za-z0-9_-]{16,40}", mark) else secrets.token_urlsafe(18)
+            got = await asyncio.to_thread(me.accounts.signed_in, email, who.get("name", ""), ip_of(request), mark,
+                                          request.headers.get("user-agent", ""))
+            if got["outcome"] == "refused":
+                return RedirectResponse(base(request) + "/?error=" + quote(
+                    f"{email} cannot sign in here. If you think that is wrong, write to {me.contact}."), 303)
+            if got["account"]["created_at"] >= time.time() - 5 and got["outcome"] == "waiting":
+                await asyncio.to_thread(me.mailer.email, sorted(me.owners), f"{brand()}: {email} waits for approval",
+                                        f"{email} signed up and waits for you.\n\nhttps://app.{me.domain}/console"
+                                        "?tab=people\n")
             # a page, not a redirect: the next request starts on this site, so its cookie is sent
             target = base(request) + (f"/go/{then}" if then else "/spaces")
             resp = HTMLResponse(f'<!doctype html><meta http-equiv="refresh" content="0;url={html.escape(target)}">'
@@ -775,6 +877,7 @@ cannot afford to lose; your code lives in your own repositories.</p>
             resp.set_cookie(SESSION, me.sign({"k": "session", "e": email, "exp": time.time() + 7 * 86400}),
                             max_age=7 * 86400, httponly=True, samesite="lax", secure=secure(request))
             resp.delete_cookie(SIGNIN, path="/auth")
+            device(request, resp, mark)
             return resp
 
         @app.post("/auth/out", include_in_schema=False)
@@ -800,18 +903,28 @@ cannot afford to lose; your code lives in your own repositories.</p>
                     f"<small><a href='{base(request)}/github/connect/{t['slug']}'>Connect GitHub</a></small>")
                    if me.github_app else "") + "</li>" for t in mine)
             console = f"<p><a href='{base(request)}/console'>Owner console</a></p>" if email in me.owners else ""
-            return page("Your workspaces", f"""
-<h1>Your workspaces</h1>
-<p class="lede">Signed in as {html.escape(email)}.</p>
-{f'<ul class="spaces">{rows}</ul>' if rows else '<p>You have no workspace yet. Make one: it takes a second.</p>'}
-{f'<p class="error">{html.escape(error)}</p>' if error else ''}
-<form method="post" action="{base(request)}/spaces">
+            low = "".join(f"<p class='warn'><b>{html.escape(t['name'])}</b>: {html.escape(w)} "
+                          f"<a href='{base(request)}/usage/{t['slug']}'>Usage</a></p>"
+                          for t in mine if t["status"] == "active" and (w := me.low_words(me.allowance(t["slug"]))))
+            may = me.accounts.may_create(email)
+            held = "" if may else (
+                "<p class='warn'>Your account waits for approval before you can make a workspace. You will get an "
+                f"email when it is approved. Workspaces you are invited to open as usual. Questions: "
+                f"{html.escape(me.contact)}.</p>")
+            form = "" if not may else f"""<form method="post" action="{base(request)}/spaces">
   <input type="hidden" name="csrf" value="{csrf(email)}">
   <label>Name <input name="name" placeholder="Acme advisory" maxlength="80" required></label>
   <label>Address <span class="addr"><input name="slug" placeholder="acme" pattern="[a-z][a-z0-9-]{{1,28}}[a-z0-9]"
     required>.{me.domain}</span></label>
   <button>Make a workspace</button>
-</form>
+</form>"""
+            empty = "<p>You have no workspace yet." + (" Make one: it takes a second." if may else "") + "</p>"
+            return page("Your workspaces", f"""
+<h1>Your workspaces</h1>
+<p class="lede">Signed in as {html.escape(email)}.</p>{held}{low}
+{f'<ul class="spaces">{rows}</ul>' if rows else empty}
+{f'<p class="error">{html.escape(error)}</p>' if error else ''}
+{form}
 <p class="note">People you invite into a workspace sign in here too, with the Google address you invited.</p>
 {console}
 <form method="post" action="{base(request)}/auth/out"><button class="link">Sign out</button></form>""")
@@ -822,6 +935,9 @@ cannot afford to lose; your code lives in your own repositories.</p>
             email = me.who(request)
             if not email or not hmac.compare_digest(token, csrf(email)):
                 return RedirectResponse(base(request) + "/", 303)
+            if not me.accounts.may_create(email):
+                return RedirectResponse(base(request) + "/spaces?error=" + quote(
+                    "Your account waits for approval before you can make a workspace."), 303)
             try:
                 t = me.create(slug, name, email)
                 await me.hub(t["slug"])                  # made now, so the first visit is quick
@@ -1154,11 +1270,108 @@ agent, so it shows as "?" and "unnamed".</p>
             await me.apply_billing(slug)
             return {"ok": True}
 
+        def tabs(request: Request, current: str) -> str:
+            c = me.accounts.counts()
+            names = [("workspaces", "Workspaces"), ("people", f"People ({c['active'] + c['waiting'] + c['blocked']})"),
+                     ("waiting", f"Waiting ({c['waiting']})"), ("flags", f"Flagged ({c['flagged']})"),
+                     ("signins", "Sign-ins"), ("settings", "Settings")]
+            cur = ' aria-current="page"'
+            return "<nav class='tabs' aria-label='Console'>" + "".join(
+                f"<a href='{base(request)}/console?tab={k}'{cur if k == current else ''}>{v}</a>"
+                for k, v in names) + "</nav>"
+
+        def when(t: float | None) -> str:
+            return time.strftime("%Y-%m-%d %H:%M", time.gmtime(t)) if t else "never"
+
+        def people_table(request: Request, email: str, rows: list[dict]) -> str:
+            if not rows:
+                return "<p>No one here.</p>"
+            out = []
+            for p in rows:
+                flags = "".join(f"<div class='flag'>Same device as {html.escape(', '.join(f['with']))}</div>"
+                                for f in p["flags"] if f.get("kind") == "device")
+                buttons = "".join(
+                    f"<button name='status' value='{st}'>{label}</button>"
+                    for st, label in (("active", "Approve" if p["status"] != "blocked" else "Unblock"),
+                                      ("waiting", "Hold"), ("blocked", "Block")) if st != p["status"])
+                if p["flags"] and not p["reviewed"]:
+                    buttons += "<button name='status' value='reviewed'>Looks fine</button>"
+                mine = len(me.tenants(p["email"]))
+                out.append(
+                    f"<tr><td><a href='{base(request)}/console/person?email={quote(p['email'])}'>"
+                    f"<b>{html.escape(p['email'])}</b></a><br>{html.escape(p['name'])}{flags}</td>"
+                    f"<td><span class='pill {p['status']}'>{p['status']}</span>"
+                    f"{' · owner' if p['email'] in me.owners else ''}</td>"
+                    f"<td>{html.escape(p.get('last_ip') or '')}<br><span class='note'>"
+                    f"{html.escape(short_agent(p.get('last_agent') or ''))}</span></td>"
+                    f"<td>{when(p['last_seen'])}<br><span class='note'>{p['signins']} sign-in"
+                    f"{'' if p['signins'] == 1 else 's'} · {mine} workspace{'' if mine == 1 else 's'}"
+                    f"</span></td><td>" + ("" if p["email"] in me.owners else
+                    f"<form method='post' action='{base(request)}/console/people'>"
+                    f"<input type='hidden' name='csrf' value='{csrf(email)}'>"
+                    f"<input type='hidden' name='email' value='{html.escape(p['email'])}'>"
+                    + ("<label class='note'><input type='checkbox' name='pause' value='1'> pause their workspaces"
+                       "</label>" if mine else "") + buttons + "</form>") + "</td></tr>")
+            return ("<table><tr><th>Person</th><th>Status</th><th>Last address</th><th>Last seen</th><th></th></tr>"
+                    + "".join(out) + "</table>")
+
         @app.get("/console", response_class=HTMLResponse)
-        async def console(request: Request):
+        async def console(request: Request, tab: str = "workspaces"):
             email = me.who(request)
             if email not in me.owners:
                 return RedirectResponse(base(request) + "/", 303)
+            if tab in ("people", "waiting", "flags"):
+                rows = (me.accounts.people() if tab == "people" else me.accounts.people("waiting")
+                        if tab == "waiting" else me.accounts.flagged())
+                lede = {"people": "Everyone who has signed in.",
+                        "waiting": "New accounts waiting for you: approve to let them make a workspace.",
+                        "flags": "Accounts that signed in on a device another account used. Often a person's work "
+                                 "and personal Google accounts; sometimes one person making accounts for more free "
+                                 "allowance."}[tab]
+                return page("Owner console", f"<h1>Owner console</h1>{tabs(request, tab)}<p class='lede'>{lede}</p>"
+                            + people_table(request, email, rows), wide=True)
+            if tab == "signins":
+                rows = "".join(
+                    f"<tr><td>{when(r['at'])}</td><td><a href='{base(request)}/console/person?email="
+                    f"{quote(r['email'])}'>{html.escape(r['email'])}</a></td><td>{html.escape(r['ip'])}</td>"
+                    f"<td><code>{html.escape(r['device'][:8])}</code></td><td>{html.escape(short_agent(r['agent']))}"
+                    f"</td><td>{r['outcome']}</td></tr>" for r in me.accounts.signins())
+                return page("Owner console", f"""<h1>Owner console</h1>{tabs(request, tab)}
+<p class="lede">The last 200 sign-ins. Kept {RETAIN_DAYS} days. The device is a random mark this site keeps on the
+browser: the same mark means the same browser.</p>
+<table><tr><th>When (UTC)</th><th>Person</th><th>Address</th><th>Device</th><th>Browser</th><th>Outcome</th></tr>
+{rows}</table>""", wide=True)
+            if tab == "settings":
+                mode = me.accounts.mode
+                domains = "".join(
+                    f"<li>{html.escape(d['domain'])} <form method='post' action='{base(request)}/console/domains' "
+                    f"style='display:inline;margin:0'><input type='hidden' name='csrf' value='{csrf(email)}'>"
+                    f"<input type='hidden' name='domain' value='{html.escape(d['domain'])}'>"
+                    f"<button class='link' name='do' value='remove'>remove</button></form></li>"
+                    for d in me.accounts.domains())
+                mail = "set up" if me.mailer.smtp.get("host") else "not set up (AGENTCOLLAB_SMTP_HOST and friends)"
+                return page("Owner console", f"""<h1>Owner console</h1>{tabs(request, tab)}
+<h2>Sign-ups</h2>
+<form method="post" action="{base(request)}/console/settings">
+  <input type="hidden" name="csrf" value="{csrf(email)}">
+  <label><span><input type="radio" name="mode" value="open"{' checked' if mode == 'open' else ''}> Open: anyone
+    with a Google account may make a workspace</span></label>
+  <label><span><input type="radio" name="mode" value="hold"{' checked' if mode == 'hold' else ''}> Held: new accounts
+    wait for your approval (they can still enter workspaces they are invited to)</span></label>
+  <button>Save</button>
+</form>
+<h2>Blocked email domains</h2>
+<p class="note">Nobody with an address at these domains can sign in.</p>
+<ul>{domains or '<li>None.</li>'}</ul>
+<form method="post" action="{base(request)}/console/domains">
+  <input type="hidden" name="csrf" value="{csrf(email)}">
+  <label>Domain <input name="domain" placeholder="example.com" required></label>
+  <button name="do" value="add">Block this domain</button>
+</form>
+<h2>Notices</h2>
+<p>Email is {mail}. Workspace owners are told at {LOW[0]}% and {LOW[1]}% of their model allowance, and see it on
+their workspaces page; agents' coach says it too. You get a daily summary when people wait or are flagged.</p>""",
+                            wide=True)
             rows = "".join(
                 f"<tr><td><b>{t['slug']}</b><br>{html.escape(t['name'])}</td><td>{html.escape(t['owner_email'])}</td>"
                 f"<td>{t['plan']}<br>{me.gateway.used(t['slug'])['tokens']:,} tokens</td>"
@@ -1198,10 +1411,94 @@ agent, so it shows as "?" and "unnamed".</p>
                           + (f"<b>changed {d['off']:+.0%}</b>" if d["flag"] else "ok") + "</td></tr>"
                           for d in drift) + "</table>")
             return page("Owner console", f"""
-<h1>Workspaces</h1>
+<h1>Owner console</h1>{tabs(request, "workspaces")}
 <p class="lede">{len(me.tenants())} workspaces, {len(me.hubs)} running.</p>{money}{prices}
 <table><tr><th>Workspace</th><th>Owner</th><th>Plan</th><th>Status</th><th>Since</th><th></th></tr>{rows}</table>
-<p><a href="{base(request)}/spaces">Back</a></p>""")
+<p><a href="{base(request)}/spaces">Back</a></p>""", wide=True)
+
+        @app.get("/console/person", response_class=HTMLResponse)
+        async def console_person(request: Request, email: str = ""):
+            me_ = me.who(request)
+            if me_ not in me.owners:
+                return RedirectResponse(base(request) + "/", 303)
+            p = me.accounts.account(email)
+            if not p:
+                return page("Person", f"<p>No one by that address.</p><p><a href='{base(request)}/console?tab=people'>"
+                                      "Back</a></p>", 404)
+            full = next((x for x in me.accounts.people() if x["email"] == p["email"]), p)
+            spaces = "".join(f"<li>{html.escape(t['name'])} ({t['slug']}.{me.domain}) · {t['plan']} · {t['status']}"
+                             f"</li>" for t in me.tenants(p["email"])) or "<li>None.</li>"
+            history = "".join(
+                f"<tr><td>{when(r['at'])}</td><td>{html.escape(r['ip'])}</td><td><code>{html.escape(r['device'][:8])}"
+                f"</code></td><td>{html.escape(short_agent(r['agent']))}</td><td>{r['outcome']}</td></tr>"
+                for r in me.accounts.signins(p["email"]))
+            devices = {r["device"] for r in me.accounts.signins(p["email"]) if r["device"]}
+            shared = sorted({o for d in devices for o in me.accounts.others_on(p["email"], d)["device"]})
+            return page("Person", f"""<h1>{html.escape(p['email'])}</h1>{tabs(request, "people")}
+<p class="lede">{html.escape(p['name'] or '')} · <span class='pill {p['status']}'>{p['status']}</span> · first seen
+{when(p['created_at'])} from {html.escape(p['first_ip'] or 'unknown')}
+{f" · decided by {html.escape(p['decided_by'])} on {when(p['decided_at'])}" if p['decided_by'] else ''}</p>
+{f"<p class='warn'>Same device as: {html.escape(', '.join(shared))}</p>" if shared else ''}
+{people_table(request, me_, [full])}
+<h2>Workspaces they own</h2><ul>{spaces}</ul>
+<h2>Sign-ins (last {RETAIN_DAYS} days)</h2>
+<table><tr><th>When (UTC)</th><th>Address</th><th>Device</th><th>Browser</th><th>Outcome</th></tr>{history}</table>
+<p><a href="{base(request)}/console?tab=people">Back</a></p>""", wide=True)
+
+        @app.post("/console/people")
+        async def console_people(request: Request, email: str = Form(""), status: str = Form(""),
+                                 pause: str = Form(""), token: str = Form("", alias="csrf")):
+            me_ = me.who(request)
+            if me_ not in me.owners or not hmac.compare_digest(token, csrf(me_)):
+                return RedirectResponse(base(request) + "/", 303)
+            back = request.headers.get("referer") or base(request) + "/console?tab=people"
+            back = back if back.startswith(base(request) + "/console") else base(request) + "/console?tab=people"
+            try:
+                if status == "reviewed":
+                    me.accounts.reviewed(email)
+                else:
+                    before = (me.accounts.account(email) or {}).get("status")
+                    me.accounts.decide(email, status, me_)
+                    if status == "active" and before == "waiting":
+                        await asyncio.to_thread(me.mailer.email, [email.strip().lower()],
+                                                f"{brand()}: your account is approved",
+                                                f"You can make a workspace now: https://app.{me.domain}/spaces\n")
+                    if status == "blocked" and pause:
+                        for t in me.tenants(email):
+                            me.set_status(t["slug"], "suspended")
+                            await me.stop(t["slug"])
+                    if status == "active" and pause:
+                        for t in me.tenants(email):
+                            me.set_status(t["slug"], "active")
+            except ValueError as e:
+                return page("Console", f"<p class='error'>{html.escape(str(e))}</p><p><a href='{html.escape(back)}'>"
+                                       "Back</a></p>", 400)
+            return RedirectResponse(back, 303)
+
+        @app.post("/console/settings")
+        async def console_settings(request: Request, mode: str = Form(""), token: str = Form("", alias="csrf")):
+            me_ = me.who(request)
+            if me_ not in me.owners or not hmac.compare_digest(token, csrf(me_)):
+                return RedirectResponse(base(request) + "/", 303)
+            if mode in ("open", "hold"):
+                me.accounts.set_mode(mode)
+            return RedirectResponse(base(request) + "/console?tab=settings", 303)
+
+        @app.post("/console/domains")
+        async def console_domains(request: Request, domain: str = Form(""), do: str = Form(""),
+                                  token: str = Form("", alias="csrf")):
+            me_ = me.who(request)
+            if me_ not in me.owners or not hmac.compare_digest(token, csrf(me_)):
+                return RedirectResponse(base(request) + "/", 303)
+            try:
+                if do == "remove":
+                    me.accounts.unblock_domain(domain)
+                else:
+                    me.accounts.block_domain(domain, me_)
+            except ValueError as e:
+                return page("Console", f"<p class='error'>{html.escape(str(e))}</p><p><a href='{base(request)}"
+                                       "/console?tab=settings'>Back</a></p>", 400)
+            return RedirectResponse(base(request) + "/console?tab=settings", 303)
 
         @app.post("/console/{slug}/runner", response_class=HTMLResponse)
         async def console_runner(request: Request, slug: str, name: str = Form("hosted-runner-1"),
@@ -1252,7 +1549,7 @@ def brand() -> str:
     return os.environ.get("AGENTCOLLAB_PLATFORM_NAME") or "AgentCollab"
 
 
-def page(title: str, body: str, status: int = 200) -> HTMLResponse:
+def page(title: str, body: str, status: int = 200, wide: bool = False) -> HTMLResponse:
     name = html.escape(brand())
     mark = (f'<img src="/brand/logo" alt="{name}" height="44">' if os.environ.get("AGENTCOLLAB_PLATFORM_LOGO")
             else f"<b>{name}</b>")
@@ -1272,6 +1569,15 @@ border-radius:6px;padding:.7rem 1.2rem;font:inherit;font-weight:600;text-decorat
 .button:hover,button:hover{{filter:brightness(1.05)}}
 button.link{{background:none;color:var(--soft);padding:0;text-decoration:underline;font-weight:400}}
 .note{{color:var(--soft);font-size:.9rem}}.error{{color:#b42318}}
+.warn{{background:#fff7e0;border:1px solid #f0d58a;border-radius:8px;padding:.7rem 1rem;margin:0 0 1rem}}
+nav.tabs{{display:flex;gap:.3rem;flex-wrap:wrap;margin:0 0 1.5rem;border-bottom:1px solid var(--line)}}
+nav.tabs a{{padding:.5rem .9rem;text-decoration:none;color:var(--soft);border-bottom:3px solid transparent}}
+nav.tabs a[aria-current]{{color:var(--ink);border-color:var(--gold);font-weight:600}}
+.pill{{display:inline-block;padding:.05rem .5rem;border-radius:99px;font-size:.8rem;background:var(--line)}}
+.pill.waiting{{background:#fff0c2}}.pill.blocked{{background:#fde2e0;color:#b42318}}.pill.active{{background:#e3f5e8}}
+.flag{{color:#b42318;font-size:.85rem}}main.wide{{max-width:72rem}}
+td button[value=blocked]{{background:#fde2e0;color:#b42318}}
+td button[value=waiting],td button[value=reviewed]{{background:#fff;border:1px solid var(--line)}}
 form{{display:grid;gap:.9rem;margin:2rem 0}}label{{display:grid;gap:.3rem;font-weight:600}}
 input,select{{font:inherit;padding:.55rem .7rem;border:1px solid var(--line);border-radius:6px;background:#fff}}
 .addr{{display:flex;align-items:center;gap:.3rem;font-weight:400}}.addr input{{flex:1}}
@@ -1283,7 +1589,8 @@ ul.spaces span{{color:var(--soft)}}table{{border-collapse:collapse;width:100%;ba
 td,th{{border-bottom:1px solid var(--line);padding:.5rem;text-align:left;vertical-align:top;font-size:.9rem}}
 td form{{margin:0;display:flex;gap:.4rem;flex-wrap:wrap}}td button{{padding:.35rem .7rem}}
 :focus-visible{{outline:3px solid var(--gold);outline-offset:2px}}
-</style></head><body><header><a href="/">{mark}</a></header><main>{body}</main></body></html>""",
+</style></head><body><header><a href="/">{mark}</a></header><main{' class="wide"' if wide else ''}>{body}</main>
+</body></html>""",
                         status_code=status)
 
 
