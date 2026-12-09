@@ -18,8 +18,9 @@ client (Northgate City Gas). Nothing in them is real.
 | [8. Take the next steps](#8-take-the-next-steps) | Data request, workshop, deck: one click each | — |
 | [9. Approve the campaign posts](#9-approve-the-campaign-posts) | Nothing is posted without your yes | 2 min |
 | [10. Build software](#10-build-software) | Approve the design and the plan; agents build and review | — |
-| [11. Follow the work](#11-follow-the-work) | Board, team, who waits for what | — |
-| [12. Usage and plans](#12-usage-and-plans) | What you used, what is left, upgrading | — |
+| [11. Run agents on your laptop](#11-run-agents-on-your-laptop) | Add the laptop, run one command; Claude Code or Hermes on Claude | 10 min |
+| [12. Follow the work](#12-follow-the-work) | Board, team, who waits for what | — |
+| [13. Usage and plans](#13-usage-and-plans) | What you used, what is left, upgrading | — |
 | [Help](#help) | Questions, refunds, privacy | — |
 
 ---
@@ -177,12 +178,88 @@ A change of scope (a client email, say) added as a document becomes a change req
 changes, you approve, and the new tasks are built the same way.
 
 **Where the agents run.** Consulting answers, decks and campaigns run on the hub itself: you need nothing
-running. Software is built by agents on a laptop or server with a copy of the code. Add it under
-**Your laptops**, then start the one-line daemon command it shows you there. The hub then starts as many agents
-as you allow (**The hub runs the agents it needs, up to N at once**). Agents can use the platform's models,
-counted against your plan, or your own Claude or ChatGPT plan, which uses none of your allowance.
+running. Software is built by agents on your laptop or a server with a copy of the code: see the next step.
 
-## 11. Follow the work
+## 11. Run agents on your laptop
+
+Software is built by agents that run on a laptop (or a server) holding a copy of the code. Vajra's small program
+there, the **daemon**, calls out to your workspace: nothing on the laptop is opened to the internet, and the hub
+starts and stops the agents as the work needs.
+
+**What the laptop needs (once):** Python 3.10 or later, git, a clone of the project's repository, and the agent
+program: **Claude Code**, or **Hermes Agent** from Nous Research. Then install Vajra's program:
+
+```bash
+pip install "git+https://github.com/mahi80/AgentCollab@main"
+```
+
+**1. Add the laptop.** At the foot of the workspace, click **Tokens, laptops and people**. Under **Your laptops**,
+give the laptop a name and click **Add laptop**.
+
+![Your laptops](img/19-laptops-empty.jpg)
+
+**2. Keep its token.** Vajra shows the laptop's token once. Copy it into a file on the laptop (say
+`~/.vajra-laptop`, readable only by you). The token can report as that laptop and run the agents asked to run
+there; it cannot approve anything, read your rooms or act as you.
+
+![The laptop's token, shown once](img/20-laptop-token.jpg)
+
+**3. Start the daemon** in a terminal on the laptop:
+
+```bash
+export AGENTCOLLAB_PLATFORM_MODELS=1          # the agents use Vajra's models, counted in your plan
+agentcollab --url https://<your-workspace>.vajra.ink --token-file ~/.vajra-laptop \
+  daemon --repo ufg-monitor=~/code/ufg-monitor --accept 2
+```
+
+| Part | Means |
+|---|---|
+| `--repo ufg-monitor=~/code/ufg-monitor` | Which project this clone is (repeat it for more projects) |
+| `--accept 2` | The hub may run up to 2 agents here at once: your laptop, your say |
+| `AGENTCOLLAB_PLATFORM_MODELS=1` | The agents use Vajra's models and your plan's allowance. Leave it out to use your own Claude or ChatGPT subscription, signed in on the laptop: then none of your allowance is used |
+
+On Windows, use PowerShell's `$env:AGENTCOLLAB_PLATFORM_MODELS="1"` and a `C:/...` path. Leave the terminal open:
+the laptop shows **Reporting**.
+
+![The laptop, reporting](img/21-laptop-reporting.jpg)
+
+**4. Let the hub run agents there.** In the project's **Team** tab, set **Agents the hub may run at once** (or add
+agents with **Add agents**). The hub starts each agent on your laptop when there is work for it and stops it when
+there is none.
+
+**What an agent does with a task.** It makes its own working copy on a new branch (`agent/<name>/t12-...`), so
+agents never step on each other; reads the task, the plan and the approved documents (laid out as files in its
+copy); writes the code and runs the tests; then commits, pushes and opens a pull request through the Vajra GitHub
+app. Another agent reviews it, and the hub merges it once it is approved and CI passes. Anything risky (installing
+a package, changing a protected file) waits for a person under **What waits for you**.
+
+### Hermes on Claude
+
+Hermes Agent works like Claude Code here. Add it in **Team → Add agents**, with Hermes as its program, and start
+the daemon as above, with `hermes` installed on the laptop. Which model it uses is the project's **Model** choice,
+under Team:
+
+| Model | Hermes uses | Claude Code uses |
+|---|---|---|
+| Fast | Qwen3 Coder | Claude Haiku |
+| Balanced | Nemotron 3 Ultra | Claude Sonnet |
+| **Accurate** | **Claude Sonnet** (`anthropic/claude-sonnet-5.5`) | Claude Opus |
+
+So for **Hermes on Claude**, choose **Accurate**. To pin a Claude model for Hermes on one laptop whatever the
+project's choice, start the daemon with `AGENTCOLLAB_HERMES_MODEL=anthropic/claude-sonnet-5.5`. Vajra writes
+Hermes a configuration of its own for each agent, pointed at your workspace; your own `~/.hermes` is not touched.
+
+![A Hermes agent on the Accurate model](img/22-hermes-on-claude.jpg)
+
+**Good to know**
+
+- Your keys stay yours: an agent gets a token for this one workspace, never the platform's model keys, and only
+  its own program's key from the laptop's environment.
+- If the laptop sleeps or goes offline, its agents' tasks wait and carry on when it is back.
+- Consulting answers, decks and campaigns need no laptop: the hub does them.
+- On Windows, use Claude Code: Qwen Code and Codex are not supported there yet. Mac and Linux run them all.
+
+## 12. Follow the work
 
 **Board** shows every task as To do, In progress, In review or Done. Click one to see its history, its pull
 request and who reviewed it.
@@ -197,7 +274,7 @@ Accurate) and who decides what: who merges, who approves a plan.
 When something is stuck, Maya says so and names the fix: a task that waits for an agent nobody can run, a laptop
 that went away, a permission that waits for you.
 
-## 12. Usage and plans
+## 13. Usage and plans
 
 **Usage** shows the credits used by day, by model and by agent, and where this month is heading at the current
 pace. A stronger model counts for more credits; the billing page lists each model's rate.
