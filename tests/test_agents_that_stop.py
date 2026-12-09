@@ -226,3 +226,44 @@ def test_a_task_a_person_resumed_is_taken_up_again(hub, hub_app, admin):
         _untouched(hub_app, t)
     again = w.claim()
     assert again["id"] == t["id"] and again["status"] == "claimed" and again["attempts"] == 1
+
+
+def test_a_live_copy_with_a_wedged_cli_does_not_hold_its_task_for_ever(admin, agent, hub_app):
+    """Every request from a copy renewed its tasks' leases, and the heartbeat kept coming while its CLI hung: the
+    task was held as long as the laptop was on. A lease is renewed now up to MAX_RUN after the run began."""
+    import time as _time
+    store = hub_app.state.store
+    admin.create_workspace("app", "mahi80/app")
+    dev = agent("qwen", "qwen-code", ["code"], workspaces=["app"])
+    t = admin.create_task("app", "Hangs for hours", requires=["code"])
+    got = dev.claim(task_id=t["id"])
+    assert got["claimed_at"] and got["lease_expires"] > _time.time()
+    store.update_task(t["id"], claimed_at=_time.time() - store.max_run - 60)      # it began long ago
+    dev.say("general", "still here")                                                # alive, renewing
+    held = admin.task(t["id"])
+    assert held["lease_expires"] < _time.time()                                     # but not past MAX_RUN
+    store.expire_leases()
+    back = admin.task(t["id"])
+    assert back["status"] == "open" and back["claimed_by"] is None
+
+
+def test_the_hub_sweeps_what_finished_work_leaves_behind_and_keeps_what_is_going(admin, agent, hub_app):
+    import time as _time
+    store = hub_app.state.store
+    admin.create_workspace("app", "mahi80/app")
+    old, live = admin.create_task("app", "Shipped long ago"), admin.create_task("app", "Still going")
+    store.set_patch(old["id"], "diff --git a/x b/x\n")
+    store.set_patch(live["id"], "diff --git a/y b/y\n")
+    store.remember("agentcollab", f"merge-tries:{old['id']}", "[]")
+    store.remember("agentcollab", f"merge-tries:{live['id']}", "[]")
+    store.update_task(old["id"], status="merged")
+    later = _time.time() + 30 * 86400
+    gone = store.sweep(later)
+    assert gone["patches"] == 1 and gone["notes"] == 1 and "audit" not in gone        # no retention unless set
+    assert store.get_patch(live["id"]) and not store.get_patch(old["id"])
+    assert store.recall("agentcollab", f"merge-tries:{live['id']}")
+    assert not store.recall("agentcollab", f"merge-tries:{old['id']}")
+    admin.say("general", "an old message")
+    kept = store.sweep(later, keep_days=7)
+    assert kept["messages"] >= 1 and kept["audit"] >= 1
+    assert store.require_task(live["id"])["status"] == "open"

@@ -184,10 +184,11 @@ jobs:
           echo "TLS_ISSUER=internal" >> .env       # Caddy's own CA: no Let's Encrypt in CI
           docker compose up -d --build --wait
           at() { curl -ksf --resolve "$1:443:127.0.0.1" "https://$1$2"; }
-          healthy() { at app.localhost /healthz 2>/dev/null | grep -q '"platform":"localhost"'; }
+          healthy() { at app.localhost /healthz 2>/dev/null > health.json && grep -q '"platform":"localhost"' health.json; }
           for i in $(seq 1 40); do healthy && break; sleep 2; done; healthy
-          at localhost /healthz | grep -q '"ok":true'
-          at app.localhost /pricing | grep -q "Plans that refill"
+          at localhost /healthz > health.json; grep -q '"ok":true' health.json
+          at app.localhost /pricing > pricing.html; grep -q "Plans that refill" pricing.html   # not piped: grep -q
+                                                                        # stops reading, curl then fails to write
           # an address that is not the platform's and no workspace's gets no certificate at all
           if curl -ks --max-time 10 --resolve nobody.localhost:443:127.0.0.1 https://nobody.localhost/ -o /dev/null; then
             echo "a certificate was issued for an address that is not ours"; exit 1; fi

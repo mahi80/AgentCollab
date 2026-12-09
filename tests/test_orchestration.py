@@ -129,6 +129,37 @@ def test_requirement_plan_needs_human_approval_and_edits(admin, agent):
     assert "Export API (CSV only)" in admin.brief("general") or admin.task(plan_task["id"])["status"] == "done"
 
 
+
+def test_a_plan_that_fails_part_way_leaves_nothing_claimable_and_can_be_approved_again(admin, agent, hub_app,
+                                                                                         monkeypatch):
+    planner = agent("claude-desktop", "claude-desktop", ["plan"])
+    planner.join("general")
+    plan_task = admin.new_requirement("general", "Export feature", "From the BRD")
+    planner.claim(task_id=plan_task["id"])
+    planner.submit_plan(plan_task["id"], "three steps", [{"key": "a", "title": "A"}, {"key": "b", "title": "B"},
+                                                         {"key": "c", "title": "C"}])
+    ap = [a for a in admin.approvals("pending") if a["kind"] == "plan"][0]
+    store = hub_app.state.store
+    made = store.create_task
+    calls = []
+
+    def flaky(*a, **kw):
+        calls.append(1)
+        if len(calls) == 2:
+            from agentcollab.store import StoreError
+            raise StoreError("a later item does not fit", 422)
+        return made(*a, **kw)
+    monkeypatch.setattr(store, "create_task", flaky)
+    with pytest.raises(HubError):
+        admin.decide(ap["id"], True)
+    assert [t for t in admin.tasks() if t["parent_id"] == plan_task["id"]] == []      # not half a plan
+    assert admin.task(plan_task["id"])["status"] != "done"
+    assert admin.approval(ap["id"])["status"] == "pending"                           # answer it again
+    monkeypatch.setattr(store, "create_task", made)
+    admin.decide(ap["id"], True)
+    assert sorted(t["title"] for t in admin.tasks() if t["parent_id"] == plan_task["id"]) == ["A", "B", "C"]
+    assert admin.task(plan_task["id"])["status"] == "done"
+
 # ---------- project documents ----------
 def _docx(text):
     buf = io.BytesIO()

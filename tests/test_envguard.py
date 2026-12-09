@@ -28,3 +28,18 @@ def test_a_worker_hands_its_cli_the_filtered_environment(monkeypatch, agent):
     env = w._env()
     assert env["AGENTCOLLAB_TOKEN"] == a.token and "AGENTCOLLAB_ADMIN_TOKEN" not in env
     assert env["ANTHROPIC_API_KEY"] == "sk-ant"
+
+
+def test_credentials_of_any_name_stay_out_and_a_model_clis_own_key_stays():
+    env = {**ENV, "GITHUB_TOKEN": "ghp_x", "GH_TOKEN": "ghp_y", "JIRA_TOKEN": "j", "AGENTCOLLAB_GITHUB_APP_KEY": "pem",
+           "PGPASSWORD": "pg", "DATABASE_URL": "postgres://u:p@h/d", "AWS_SECRET_ACCESS_KEY": "aws",
+           "SLACK_BOT_TOKEN": "xoxb", "NPM_TOKEN": "npm", "OPENAI_API_KEY": "sk-o", "OPENROUTER_API_KEY": "sk-or",
+           "ANTHROPIC_AUTH_TOKEN": "gw", "CLAUDE_CODE_OAUTH_TOKEN": "oat", "GEMINI_API_KEY": "g", "LANG": "C.UTF-8"}
+    got = envguard.for_agents(env)
+    for gone in ("GITHUB_TOKEN", "GH_TOKEN", "JIRA_TOKEN", "AGENTCOLLAB_GITHUB_APP_KEY", "PGPASSWORD", "DATABASE_URL",
+                 "AWS_SECRET_ACCESS_KEY", "SLACK_BOT_TOKEN", "NPM_TOKEN"):
+        assert gone not in got, gone
+    for kept in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+                 "CLAUDE_CODE_OAUTH_TOKEN", "GEMINI_API_KEY", "LANG", "PATH", "AGENTCOLLAB_URL"):
+        assert kept in got, kept
+    assert "AWS_SECRET_ACCESS_KEY" in envguard.for_agents({**env, "AGENTCOLLAB_AGENT_ENV_ALLOW": "AWS_*"})

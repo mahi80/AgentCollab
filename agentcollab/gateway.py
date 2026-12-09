@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import calendar
 import json
+import re
 import time
 from typing import Any
 
@@ -41,6 +42,25 @@ PROVIDERS: dict[str, dict[str, Any]] = {
              "auth": lambda k: {"authorization": f"Bearer {k}"}},
 }
 OPENAI_LIKE = ("openai", "openrouter", "open")
+# what a workspace may ask of a provider with the platform's key: the calls that use a model (and are counted), and
+# the model list the CLIs read. Nothing else goes out: not the account's projects, files, keys or fine-tuning,
+# which a workspace's agent could otherwise list, spend or delete on the platform's account.
+_MODELS = re.compile(r"v1/models(/[A-Za-z0-9._:~/-]+)?")
+ALLOWED: dict[str, list[tuple[str, re.Pattern]]] = {
+    "anthropic": [("POST", re.compile(r"v1/messages")), ("POST", re.compile(r"v1/messages/count_tokens")),
+                  ("GET", _MODELS)],
+    **{p: [("POST", re.compile(r"v1/(chat/completions|completions|responses|embeddings)")), ("GET", _MODELS)]
+       for p in OPENAI_LIKE},
+}
+
+
+def allowed(provider: str, method: str, rest: str) -> int:
+    """200 when the call may go out; 404 for a path that is not a model call; 405 for one with another method."""
+    path = rest.strip("/")
+    if ".." in path.split("/") or "//" in path:
+        return 404
+    hits = [m for m, pattern in ALLOWED.get(provider, []) if pattern.fullmatch(path)]
+    return 200 if method in hits else 405 if hits else 404
 # what is never passed on: the caller's own credentials, and what belongs to one hop only
 DROP = {"host", "authorization", "x-api-key", "x-agent-token", "content-length", "connection", "keep-alive",
         "transfer-encoding", "te", "trailer", "upgrade", "proxy-authorization", "cookie", "accept-encoding"}
@@ -257,6 +277,10 @@ class Gateway:
             return await answer(404, f"no such provider: use one of {', '.join(PROVIDERS)}")
         if provider not in self.keys:
             return await answer(503, f"the platform has no {provider} key")
+        if (ok := allowed(provider, scope["method"], rest)) != 200:      # before the body, before anything goes out
+            return await answer(ok, "the gateway passes on model calls only (messages, chat/completions, "
+                                    "responses, embeddings) and the model list" if ok == 404 else
+                                    f"{scope['method']} is not allowed on {rest}")
         who = self._caller(headers, store)
         if not who:
             return await answer(401, "put a token of this workspace where the provider's key goes")

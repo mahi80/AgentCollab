@@ -243,3 +243,16 @@ def test_a_pull_request_that_conflicts_gets_its_fix_without_waiting_for_ci(admin
     author.complete(fixes[0]["id"], "nothing to change")     # a fix that pushed nothing: no second one for the commit
     admin.run_recovery()
     assert len([x for x in admin.tasks() if x["kind"] == "fix" and "merge conflict" in x["title"]]) == 1
+
+
+def test_opening_the_same_pull_request_again_asks_for_one_review(admin, agent):
+    """An agent told to try open_pr again got a second review task for the same change."""
+    admin.create_workspace("app", "mahi80/app", merge_by="agents")
+    author = agent("claude-code", "claude-code", ["code"], workspaces=["app"])
+    agent("qoder", "qoder-cli", ["review"], workspaces=["app"])
+    t = admin.create_task("app", "Add CSV export", requires=["code"])
+    author.claim(task_id=t["id"])
+    author.open_pr(t["id"], body="adds /export")
+    author.open_pr(t["id"], body="adds /export")
+    reviews = [x for x in admin.tasks() if x["kind"] == "review" and x["parent_id"] == t["id"]]
+    assert len(reviews) == 1

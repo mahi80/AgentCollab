@@ -261,6 +261,15 @@ def test_command_deploy_success_failure_and_gates(admin, agent, tmp_path):
     assert fix and fix[0]["requires"] == ["role:devops"] and d["id"]
 
 
+def test_only_an_admin_sets_commands_the_server_runs(hub, admin):
+    from agentcollab.sdk import Client
+    admin.create_workspace("app", "mahi80/app")
+    lena = Client(hub, admin.register("lena", kind="human", access="lead")["token"])
+    with pytest.raises(HubError, match="only an admin sets them"):
+        lena.workspace_settings("app", deploy={"mode": "command", "commands": {"staging": ["true"]}})
+    lena.workspace_settings("app", deploy={"mode": "github", "workflow": "deploy.yml"})      # a lead may do this
+    admin.workspace_settings("app", deploy={"mode": "command", "commands": {"staging": ["true"]}})
+
 def test_github_deploy_dispatch_and_webhook(hub, admin, fake_github):
     admin.create_workspace("app", "mahi80/app")
     admin.workspace_settings("app", deploy={"mode": "github", "workflow": "deploy.yml"})
@@ -274,6 +283,29 @@ def test_github_deploy_dispatch_and_webhook(hub, admin, fake_github):
     assert r.json()["status"] == "success" and admin.deployments("app")[0]["url"] == "https://gh/run/1"
     assert suite  # CI events still go to the CI handler
 
+
+
+def test_a_finished_workflow_settles_the_deployment_it_was_for(hub, admin, fake_github):
+    """With two deploys running, the first run to finish settled the oldest one, whichever it was, and a failure
+    there opened a fix task for a deploy that had not failed."""
+    admin.create_workspace("app", "mahi80/app")
+    admin.workspace_settings("app", deploy={"mode": "github", "workflow": "deploy.yml"})
+    older = admin.deploy("app", "staging", ref="main")
+    newer = admin.deploy("app", "production", ref="release-2")
+    when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 1))
+    run = {"path": ".github/workflows/deploy.yml", "name": "deploy", "conclusion": "failure",
+           "html_url": "https://gh/run/2", "head_branch": "release-2", "created_at": when}
+    r = hook(hub, "workflow_run", {"action": "completed", "repository": {"full_name": "mahi80/app"},
+                                   "workflow_run": run})
+    assert r.json()["deployment"] == newer["id"]
+    got = {d["id"]: d["status"] for d in admin.deployments("app")}
+    assert got == {older["id"]: "running", newer["id"]: "failure"}
+    fixes = [t["title"] for t in admin.tasks() if t["title"].startswith("Fix failed")]
+    assert fixes == [f"Fix failed production deploy #{newer['id']}"]
+    other = {**run, "head_branch": "someone-elses", "conclusion": "success"}
+    stray = hook(hub, "workflow_run", {"action": "completed", "repository": {"full_name": "mahi80/app"},
+                                       "workflow_run": other})
+    assert "deployment" not in stray.json() and admin.deployments("app")[-1]["status"] == "running"
 
 # ---------- runners ----------
 def test_runner_parsing_and_report():

@@ -772,7 +772,7 @@ The plugin is in `plugins/agentcollab/`. A test holds it to the hub: its files p
 
 - Start any tool inside a project repo and it's scoped to that project. It **only hears that project's room and only claims that project's tasks**. Three `claude` tabs in three repos never step on each other.
 - Desktop apps start unscoped (they see everything) and switch with `use_workspace`.
-- `--workspace` on `register` is an allow-list: a contractor agent can be locked to one repo. It then reaches nothing of another project: not its rooms, messages, tasks, documents, approvals or team (403), and lists show only its own projects and the rooms of no project. The overview pages (progress, tokens, recovery, running instances) show its projects; the audit log shows what it did itself; its WebSocket (`/ws`) carries only its projects' events, and of the audit only what it did itself; and what a request's body names (the project of a new task, a claim or a requirement) is held to the same limit. An agent's token does not open the web pages: they are for people. Only an agent allowed in a project is picked to review its PRs.
+- `--workspace` on `register` is an allow-list: a contractor agent can be locked to one repo. It then reaches nothing of another project: not its rooms, messages, tasks, documents, approvals or team (403), and lists show only its own projects and the rooms of no project. The overview pages (progress, tokens, recovery, running instances) show its projects; the audit log shows what it did itself; its WebSocket (`/ws`, the token in the `X-Agent-Token` header or the first message) carries only its projects' events, and of the audit only what it did itself; and what a request's body names (the project of a new task, a claim or a requirement) is held to the same limit. An agent's token does not open the web pages: they are for people. Only an agent allowed in a project is picked to review its PRs.
 - The **Live** tab (or `agentcollab sessions`) shows every running instance, its project and its directory.
 
 ## 4. Task allocation
@@ -1009,6 +1009,8 @@ A project keeps a `compose.sandbox.yml` in its repository: the app and what it t
 agentcollab sandbox-try --init azure --repo .                                   # try it in a checkout, no hub needed
 agentcollab sandbox shop --init azure --repo . --required on --verify on        # make it the project's rule
 ```
+
+The test command runs inside a service of the compose file (`--service tests`, as every starter does). To run it on the worker's machine itself instead, in the branch's checkout with that machine's files and network, say so: `--on-host` (`"on_host": true` in the settings). Credentials such as `GITHUB_TOKEN` are kept from it either way.
 
 | Starter | Simulates | With |
 |---|---|---|
@@ -1323,6 +1325,10 @@ once each, after waiting a minute (so what somebody answers on screen is never s
 | Set where the hub runs | Sends to |
 |---|---|
 | `AGENTCOLLAB_AGENT_ENV_DENY` | More variables kept from agent CLIs, sandbox tests and `docker compose`, comma-separated: a name, or a prefix ending in `*`. The hub's own secrets are always kept from them |
+| `AGENTCOLLAB_AGENT_ENV_ALLOW` | Variables passed on to agent CLIs and sandbox tests although they look like credentials (any name ending in `_TOKEN`, `_KEY`, `_SECRET`, `_PASSWORD` is kept from them, except a model CLI's own key such as `ANTHROPIC_API_KEY`), e.g. `AWS_*` for Bedrock |
+| `AGENTCOLLAB_HOOKS_ALLOW_PRIVATE` | `1`: web-address agents and A2A agents may be on this machine or your own network (`http://localhost:5678/...` for n8n). Otherwise the hub calls only public `https://` addresses. Ignored on the hosted platform |
+| `AGENTCOLLAB_MAX_RUN_SECONDS` | The longest one run may hold a task on its heartbeat alone (default 14400, four hours); after that its lease runs out and the task is handed on |
+| `AGENTCOLLAB_RETENTION_DAYS` | Delete the audit log, room messages, decided approvals and run records older than this many days, once a day. Unset: kept for ever. Finished tasks' stored patches and the hub's notes about them are always swept |
 | `AGENTCOLLAB_ALERT_SLACK` | A Slack channel: an incoming webhook URL (Slack → Apps → Incoming Webhooks) |
 | `AGENTCOLLAB_ALERT_TEAMS` | A Microsoft Teams channel: in the channel, Workflows → "Send webhook alerts to a channel", and its URL |
 | `AGENTCOLLAB_ALERT_EMAIL` | Addresses, comma-separated. `deciders` sends each item to the people who may answer it (their Google addresses) |

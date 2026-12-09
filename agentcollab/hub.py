@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import calendar
 import collections
 import contextlib
 import hashlib
@@ -24,7 +25,20 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
-from . import __version__, a2a, alerts, connectors, design, gitutil, metrics, permissions, plainly, playbooks, skills
+from . import (
+    __version__,
+    a2a,
+    alerts,
+    connectors,
+    design,
+    gitutil,
+    metrics,
+    netguard,
+    permissions,
+    plainly,
+    playbooks,
+    skills,
+)
 from . import sandbox as sandboxes
 from .atlassian import Confluence, Jira
 from .db import DatabaseUnavailable, is_postgres
@@ -1050,10 +1064,16 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         return out
 
     async def reaper() -> None:
-        last_reconcile = 0.0
+        last_reconcile = last_sweep = 0.0
         loop = asyncio.get_running_loop()
         while True:
             try:
+                if loop.time() - last_sweep > 86400:        # once a day: what nothing needs any more (store.sweep)
+                    last_sweep = loop.time()
+                    keep = float(env.get("AGENTCOLLAB_RETENTION_DAYS") or 0) or None
+                    gone = await asyncio.to_thread(store.sweep, None, keep)
+                    if any(gone.values()):
+                        print(f"  swept: {gone}", flush=True)
                 await recover_once()
                 await tend_projects()
                 await hand_to_people()
@@ -2020,6 +2040,12 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         return ["plan"] if a and "review" not in a["capabilities"] and "plan" in a["capabilities"] else ["review"]
 
     async def start_review(parent: dict, by: str, reviewer: str | None = None) -> dict:
+        """A review task for the task's pull request; the one already waiting when there is one (an agent told to
+        try opening its PR again used to get a second review of the same change)."""
+        waiting = [r for r in store.list_tasks(parent_id=parent["id"]) if r["kind"] == "review"
+                   and r["status"] in ("open", "claimed") and r["branch"] == parent["branch"]]
+        if waiting:
+            return waiting[0]
         reviewer = reviewer or store.pick_reviewer(parent["claimed_by"], parent["workspace"])
         r = store.create_task(
             parent["room"], f"Review PR #{parent['pr_number']}: {parent['title']}",
@@ -2222,7 +2248,13 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     def hook_base() -> str:
         return public_base()
 
+    def may_call(url: str) -> str | None:
+        """Why the hub will not call an address a person gave it, or None (netguard.py)."""
+        return netguard.refused(url, allow_private=not hosted and env.get("AGENTCOLLAB_HOOKS_ALLOW_PRIVATE") == "1")
+
     def hook_post(url: str, body: bytes, headers: dict) -> int:
+        if why := may_call(url):            # again at call time: a name can have been pointed elsewhere since
+            raise httpx.ConnectError(f"not called: {why}")
         return httpx.post(url, content=body, headers=headers, timeout=20).status_code
 
     @app.put("/api/agents/{name}/hook")
@@ -2231,9 +2263,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         POST and it answers on the link the call carries. The secret that signs each call is shown this once."""
         its_manager(me, name)
         url = body.url.strip()
-        local = re.match(r"^http://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?/", url)
-        if url and not (url.startswith("https://") or local):
-            raise HTTPException(422, "the address starts with https:// (http:// only for this machine)")
+        if url and (why := await asyncio.to_thread(may_call, url)):
+            raise HTTPException(422, f"the hub does not call that address: {why}")
         secret = secrets.token_urlsafe(32) if url else ""
         store.set_hook(name, url, secret, me["name"], time.time())
         await log(me["name"], "agent.hook", name, {"set": bool(url)})
@@ -2323,15 +2354,14 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
 
     # ---------- A2A: agents of any vendor, both ways ----------
     def a2a_http(url: str, body: dict | None, headers: dict, timeout: float = 30) -> tuple[int, object]:
+        if why := may_call(url):            # again at call time: a name can have been pointed elsewhere since
+            raise httpx.ConnectError(f"not called: {why}")
         with httpx.Client(timeout=timeout, follow_redirects=False) as c:
             r = c.post(url, json=body, headers=headers) if body is not None else c.get(url, headers=headers)
         try:
             return r.status_code, r.json()
         except ValueError:
             return r.status_code, r.text[:300]
-
-    def outside(url: str) -> bool:
-        return url.startswith("https://") or bool(re.match(r"^http://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?/", url))
 
     def a2a_send(peer: dict, method: str, params: dict, timeout: float = 30) -> dict:
         headers = {"Content-Type": "application/json", "A2A-Version": peer["version"],
@@ -2357,8 +2387,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             store.set_a2a(name, "", "", "", "", [], me["name"], time.time())
             await log(me["name"], "agent.a2a", name, {"set": False})
             return {"agent": name, "card_url": "", "skills": []}
-        if not outside(url):
-            raise HTTPException(422, "the Agent Card's address starts with https:// (http:// only for this machine)")
+        if why := await asyncio.to_thread(may_call, url):
+            raise HTTPException(422, f"the hub does not call that address: {why}")
         if not url.endswith(".json"):
             url = url.rstrip("/") + "/.well-known/agent-card.json"
         try:
@@ -2368,8 +2398,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             endpoint, version = a2a.endpoint(card)
         except (a2a.A2AError, httpx.HTTPError) as e:
             raise HTTPException(422, f"{url}: {e}") from e
-        if not outside(endpoint):
-            raise HTTPException(422, "its A2A address starts with https://")
+        if why := await asyncio.to_thread(may_call, endpoint):
+            raise HTTPException(422, f"the hub does not call its A2A address: {why}")
         skills = a2a.skills(card)
         store.set_a2a(name, url, endpoint, version, body.token.strip(), skills, me["name"], time.time())
         store.update_capabilities(name, [c for c in a["capabilities"] if not c.startswith("skill:")]
@@ -3225,6 +3255,11 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             if mode == "command" and hosted:
                 raise StoreError("on the hosted platform a deploy runs through GitHub Actions (mode github): the "
                                  "platform's servers run no project's commands", 403)
+            if mode == "command" and not is_admin(me):
+                # the commands run on this server as the hub's own user (often in the docker group): that is an
+                # operator's say, not a project lead's
+                raise StoreError("deploy commands run on the hub's own server, so only an admin sets them; a lead "
+                                 "can use mode github (a GitHub Actions workflow)", 403)
         if "twin" in fields:
             fields["twin"] = check_config(fields["twin"], store.require_workspace(name)["twin"])
         if "sandbox" in fields:
@@ -3246,10 +3281,10 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await log(by, "deploy.requested", ws_name, {"environment": env_name, "deployment": d["id"]})
         await say(ws_name, f"🚀 Deploying {ws_name} to **{env_name}** (#{d['id']}, {cfg['mode']})")
         if cfg["mode"] == "github":
+            on = ref or cfg.get("ref") or ws["default_branch"]
             try:
-                gh.dispatch(ws["repo"], cfg.get("workflow", "deploy.yml"), ref or cfg.get("ref") or
-                            ws["default_branch"], {"environment": env_name})
-                d = store.update_deployment(d["id"], status="running",
+                gh.dispatch(ws["repo"], cfg.get("workflow", "deploy.yml"), on, {"environment": env_name})
+                d = store.update_deployment(d["id"], status="running", ref=on,
                                             url=f"https://github.com/{ws['repo']}/actions")
             except GitHubError as e:
                 d = await deploy_finished(d, "failure", str(e))
@@ -3275,6 +3310,21 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             asyncio.get_running_loop().create_task(run_cmd(d))
         await events.emit("deploy", d)
         return d
+
+    def deployment_of(ws_name: str, run: dict) -> dict | None:
+        """The deployment a finished workflow run was for: one still running, started on the run's branch or
+        commit, and the last of those started before the run was. None when nothing matches: a run nobody asked
+        the hub for settles nothing (it used to settle the oldest deployment still open, whichever it was)."""
+        mine = [d for d in store.list_deployments(ws_name) if d["status"] in ("pending", "running") and d.get("ref")
+                and d["ref"] in (run.get("head_branch"), run.get("head_sha"))]
+        if not mine:
+            return None
+        try:
+            started = calendar.timegm(time.strptime(run.get("created_at", ""), "%Y-%m-%dT%H:%M:%SZ"))
+        except (TypeError, ValueError):
+            started = None
+        before = [d for d in mine if started is None or d["created_at"] <= started + 2]    # two seconds of clock slack
+        return max(before or mine, key=lambda d: d["id"]) if before else min(mine, key=lambda d: d["id"])
 
     async def deploy_finished(d: dict, status: str, detail: str = "", url: str | None = None) -> dict:
         d = store.update_deployment(d["id"], status=status, detail=detail[-4000:],
@@ -4585,19 +4635,28 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await release_held(ct)
         return ct
 
-    async def apply_plan(t: dict, tasks: list[dict], by: str) -> list[dict]:
+    async def apply_plan(t: dict, tasks: list[dict], by: str, aid: int | None = None) -> list[dict]:
+        """The plan's tasks, and the plan done, together or not at all: half a plan used to be claimable after a
+        failure part way, with the plan still in review and its approval already used up."""
         ids: dict[str, int] = {}
-        created = []
-        for x in tasks:
-            ws_ = store.get_workspace(t["workspace"]) if t["workspace"] else None
-            k = store.create_task(t["room"], x["title"], x["detail"], by, x["assignee"],
-                                  [ids[d] for d in x["depends_on"]], x["requires"], t["workspace"],
-                                  parent_id=t["id"], paths=x.get("paths"), budget=x.get("budget"),
-                                  skills=x.get("skills"), stage=(ws_ or {}).get("stage") or None)
-            ids[x["key"]] = k["id"]
-            created.append(await task_changed(k))
-        store.update_task(t["id"], status="done", result=f"plan approved: tasks {sorted(ids.values())}",
-                          plan=json.dumps({**t["plan"], "tasks": tasks}))
+        made = []
+        try:
+            with store.transaction():
+                ws_ = store.get_workspace(t["workspace"]) if t["workspace"] else None
+                for x in tasks:
+                    k = store.create_task(t["room"], x["title"], x["detail"], by, x["assignee"],
+                                          [ids[d] for d in x["depends_on"]], x["requires"], t["workspace"],
+                                          parent_id=t["id"], paths=x.get("paths"), budget=x.get("budget"),
+                                          skills=x.get("skills"), stage=(ws_ or {}).get("stage") or None)
+                    ids[x["key"]] = k["id"]
+                    made.append(k)
+                store.update_task(t["id"], status="done", result=f"plan approved: tasks {sorted(ids.values())}",
+                                  plan=json.dumps({**t["plan"], "tasks": tasks}))
+        except Exception:
+            if aid is not None:         # nothing of it was saved: the plan can be approved again
+                store.reopen_approval(aid)
+            raise
+        created = [await task_changed(store.require_task(k["id"])) for k in made]
         await task_changed(store.require_task(t["id"]))
         await say(t["room"], "✅ Plan approved → " + ", ".join(f"#{k['id']} {k['title']}" for k in created)
                   + " @here", sender=by)
@@ -6173,12 +6232,12 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             ws_ = store.workspace_by_repo(repo)
             wf = ((ws_ or {}).get("deploy") or {}).get("workflow", "deploy.yml")
             if ws_ and run.get("path", "").endswith(wf):
-                running = [d for d in store.list_deployments(ws_["name"]) if d["status"] in ("pending", "running")]
-                if running:
+                d = deployment_of(ws_["name"], run)
+                if d:
                     ok = run.get("conclusion") == "success"
-                    await deploy_finished(running[-1], "success" if ok else "failure",
+                    await deploy_finished(d, "success" if ok else "failure",
                                           f"workflow {run.get('name')} {run.get('conclusion')}", run.get("html_url"))
-                    return {"deployment": running[-1]["id"], "status": "success" if ok else "failure"}
+                    return {"deployment": d["id"], "status": "success" if ok else "failure"}
 
         if event in ("check_suite", "workflow_run") and p.get("action") == "completed":
             obj = p[event]
@@ -6710,7 +6769,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 pt = store.update_task(
                     pt["id"], tokens_base=store.task_tokens(pt["id"]),
                     violations=json.dumps([v for v in pt["violations"] if v.get("rule") != "token_budget"]),
-                    status="claimed" if pt["claimed_by"] else "open", lease_expires=store_lease())
+                    status="claimed" if pt["claimed_by"] else "open", claimed_instance=None,
+                    lease_expires=store_lease())
             elif approve and (store.get_agent(who) or {}).get("kind") != "human" \
                     and (store.get_agent(who) or {}).get("capabilities"):
                 # an agent accepted the size: the size limit is lifted, and every other finding still stops the
@@ -6718,10 +6778,12 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 pt = store.update_task(
                     pt["id"], budget=None,
                     violations=json.dumps([v for v in pt["violations"] if v.get("rule") != "over_budget"]),
-                    status="claimed" if pt["claimed_by"] else "open", lease_expires=store_lease())
+                    status="claimed" if pt["claimed_by"] else "open", claimed_instance=None,
+                    lease_expires=store_lease())
             elif approve:  # human accepts the findings: continue, and don't block this task again
                 pt = store.update_task(pt["id"], policy_override=1,
-                                       status="claimed" if pt["claimed_by"] else "open", lease_expires=store_lease())
+                                       status="claimed" if pt["claimed_by"] else "open", claimed_instance=None,
+                    lease_expires=store_lease())
             elif spent_only(pt):    # no more budget: it stays stopped until a person reopens it
                 store.note(pt["id"], f"{who} gave it no more tokens: {reason}")
                 pt = store.update_task(pt["id"], claimed_by=None, claimed_instance=None, lease_expires=None,
@@ -6730,7 +6792,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             else:
                 store.note(pt["id"], f"{who} rejected the change: {reason}")
                 pt = store.update_task(pt["id"], status="claimed" if pt["claimed_by"] else "open",
-                                       lease_expires=store_lease())
+                                       claimed_instance=None, lease_expires=store_lease())
                 await say(pt["room"], f"↩️ @{pt['claimed_by']} undo the flagged changes on task #{pt['id']}: "
                                       f"{reason}", sender=who)
             await task_changed(pt)
@@ -6844,7 +6906,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 if now:
                     await say(pt["room"], f"📐 The design that came with plan #{pt['id']} is current: "
                                           f"{'; '.join(now)}.", sender=me["name"])
-                await apply_plan(pt, plan_tasks, me["name"])
+                await apply_plan(pt, plan_tasks, me["name"], aid)
             else:  # back to the planner with the human's feedback
                 store.update_task(pt["id"], status="claimed" if pt["claimed_by"] else "open", attempts=0,
                                   claimed_instance=None, lease_expires=store_lease(),
@@ -6900,15 +6962,26 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
 
     # ---------- websocket ----------
     @app.websocket("/ws")
-    async def ws(websocket: WebSocket, token: str = ""):
+    async def ws(websocket: WebSocket):
+        """Live events. The token comes in the X-Agent-Token (or Authorization: Bearer) header, or as the first
+        message ({"token": "..."}) from a client that cannot set headers; never in the address, which proxies
+        and access logs keep."""
+        h = websocket.headers
+        token = h.get("x-agent-token") or (h.get("authorization") or "").removeprefix("Bearer ").strip()
+        await websocket.accept()
+        if not token:
+            try:
+                first = await asyncio.wait_for(websocket.receive_text(), 10)
+                token = str((json.loads(first) or {}).get("token") or "")
+            except (asyncio.TimeoutError, ValueError, AttributeError, WebSocketDisconnect):
+                token = ""
         try:
-            agent = known(token, websocket.client.host if websocket.client else "")
+            agent = known(token, websocket.client.host if websocket.client else "") if token else None
         except HTTPException:
             agent = None
         if not agent:
             await websocket.close(code=4401)
             return
-        await websocket.accept()
         events.sockets[websocket] = agent
         store.touch(agent["name"])
         await events.emit("agent", store.get_agent(agent["name"]))

@@ -260,3 +260,26 @@ def test_the_hubs_own_calls_are_counted_under_the_coach_and_hub(gw):
                json={"model": "gpt-5", "messages": []})
     assert r.status_code == 200
     assert [a["name"] for a in p.gateway.spend_by(slug, "agent", 0)] == ["Coach and hub"]
+
+
+def test_only_model_calls_go_out_with_the_platforms_key(gw):
+    p, c, token, seen, slug = gw
+    auth = {"Authorization": f"Bearer {token}"}
+    before = len(seen)
+    for method, path in (("GET", "/llm/openai/v1/organization/projects"), ("DELETE", "/llm/openai/v1/files/file-abc"),
+                         ("POST", "/llm/openai/v1/fine_tuning/jobs"), ("GET", "/llm/openrouter/v1/keys"),
+                         ("POST", "/llm/anthropic/v1/organizations/x/api_keys"),
+                         ("POST", "/llm/openai/v1/chat/completions/../../files")):
+        r = c.request(method, f"{at(slug)}{path}", headers=auth, json={})
+        assert r.status_code == 404, (method, path, r.status_code)
+    r = c.delete(f"{at(slug)}/llm/openai/v1/chat/completions", headers=auth)
+    assert r.status_code == 405
+    r = c.get(f"{at(slug)}/llm/anthropic/v1/messages", headers={"x-api-key": token})
+    assert r.status_code == 405
+    assert len(seen) == before                                     # none of them reached the provider
+    for method, path in (("POST", "/llm/openai/v1/responses"), ("POST", "/llm/openai/v1/embeddings"),
+                         ("GET", "/llm/openrouter/v1/models"), ("POST", "/llm/anthropic/v1/messages/count_tokens")):
+        assert c.request(method, f"{at(slug)}{path}", headers=auth, json={"model": "m"}).status_code == 200
+    assert len(seen) == before + 4
+    big = c.post(f"{at(slug)}/llm/openai/v1/chat/completions", headers=auth, content=b"x" * (33 * 1024 * 1024))
+    assert big.status_code == 413

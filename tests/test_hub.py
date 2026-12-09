@@ -146,8 +146,8 @@ def test_audit_and_presence(admin, agent):
 def test_websocket_events(hub, admin):
     from websockets.sync.client import connect
 
-    ws_url = hub.replace("http", "ws") + "/ws?token=ac_admin_test"
-    with connect(ws_url) as ws:
+    ws_url = hub.replace("http", "ws") + "/ws"
+    with connect(ws_url, additional_headers={"X-Agent-Token": "ac_admin_test"}) as ws:
         admin.say("general", "hello")
         seen = []
         deadline = time.monotonic() + 5
@@ -187,3 +187,25 @@ def test_tasks_travel_without_their_diff(admin, agent):
         res = res[0] if isinstance(res, tuple) else res
         return getattr(res, "content", res)[0].text
     assert len(asyncio.run(tool())) < 6000                            # what an agent's model is handed
+
+
+
+def test_the_websocket_takes_its_token_in_a_header_or_first_message_never_the_address(hub, admin):
+    import json
+
+    from websockets.exceptions import ConnectionClosed
+    from websockets.sync.client import connect
+    url = hub.replace("http", "ws") + "/ws"
+    with connect(url + "?token=ac_admin_test") as ws:      # in the address it is not read: the socket closes
+        with pytest.raises(ConnectionClosed) as closed:
+            ws.recv(timeout=15)
+        assert closed.value.rcvd.code == 4401
+    with connect(url) as ws:                               # a client that cannot set headers says it first
+        ws.send(json.dumps({"token": "ac_admin_test"}))
+        admin.say("general", "first message works")
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            ev = json.loads(ws.recv(timeout=5))
+            if ev["type"] == "message":
+                break
+        assert ev["data"]["text"] == "first message works"

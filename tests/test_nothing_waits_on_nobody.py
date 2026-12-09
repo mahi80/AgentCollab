@@ -287,3 +287,25 @@ def test_only_its_own_agent_in_its_own_project_takes_it_up(admin, agent, hub):
     admin.resume_task(t["id"], "signed in now")
     assert peer.claim() is None and in_blog.claim() is None     # another agent; the same agent in another project
     assert in_app.claim()["id"] == t["id"]
+
+
+def test_an_approved_pause_lets_another_copy_of_the_agent_take_the_task(admin, agent, hub):
+    """Approving a policy pause gave the task back as claimed but kept the instance that held it: a copy that
+    kept asking renewed it for ever, and no other copy could pick it up."""
+    from agentcollab.sdk import Client
+    admin.create_workspace("app", "mahi80/app", policy={"max_tokens_per_task": 1000})
+    first = agent("qwen", "qwen-code", ["code"], workspaces=["app"])
+    t = admin.create_task("app", "long one")
+    first.claim()
+    first.record_run(t["id"], "work", 900, 200, 5, 1)            # over its budget while that copy holds it
+    held = admin.task(t["id"])
+    # the hub keeps a shortened instance name (a macOS runner's host name is long)
+    assert held["status"] == "blocked" and held["claimed_instance"]
+    assert first.instance.startswith(held["claimed_instance"])
+    pause = [a for a in admin.approvals("pending") if a["kind"] == "policy"]
+    admin.decide(pause[0]["id"], True)
+    back = admin.task(t["id"])
+    assert back["status"] == "claimed" and back["claimed_instance"] is None
+    other = Client(hub, first.token, instance="another-laptop")
+    got = other.claim()                                          # as a worker asks: whatever is its own
+    assert got and got["id"] == t["id"] and admin.task(t["id"])["claimed_instance"] == "another-laptop"

@@ -206,8 +206,8 @@ def test_the_websocket_gives_an_agent_only_its_projects_events(hub, admin, agent
 
     from websockets.sync.client import connect
     alpha_only = two_projects(admin, agent)
-    url = hub.replace("http://", "ws://") + f"/ws?token={alpha_only.token}"
-    with connect(url) as sock:
+    url = hub.replace("http://", "ws://") + "/ws"
+    with connect(url, additional_headers={"X-Agent-Token": alpha_only.token}) as sock:
         admin.say("beta", "beta's private plans")
         admin.create_task("beta", "Beta secret task")
         admin.say("alpha", "alpha news")
@@ -326,7 +326,8 @@ def test_the_websocket_gives_an_agent_no_audit_of_another_project(hub, admin, ag
 
     from websockets.sync.client import connect
     alpha_only = two_projects(admin, agent)
-    with connect(hub.replace("http://", "ws://") + f"/ws?token={alpha_only.token}") as sock:
+    with connect(hub.replace("http://", "ws://") + "/ws",
+                 additional_headers={"X-Agent-Token": alpha_only.token}) as sock:
         admin.create_task("beta", "Acquire Initech quietly", assignee="any")
         alpha_only.create_task("alpha", "Alpha chore")
         got = []

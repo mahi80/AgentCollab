@@ -96,16 +96,19 @@ def test_compose_files_that_reach_the_host_are_refused(tmp_path):
 
 def test_settings_are_validated(admin, agent):
     admin.create_workspace("app", "mahi80/app")
-    ws = admin.workspace_settings("app", sandbox={"test": "pytest -q 'tests/it one'", "required": 1, "timeout": 5})
+    ws = admin.workspace_settings("app", sandbox={
+        "on_host": True, "test": "pytest -q 'tests/it one'", "required": 1, "timeout": 5})
     assert ws["sandbox"] == {"test": ["pytest", "-q", "tests/it one"], "required": True, "verify": False,
-                             "timeout": 10, "up_timeout": 300}
+                             "timeout": 10, "up_timeout": 300, "on_host": True}
+    with pytest.raises(HubError, match="set sandbox.on_host"):                 # on the machine itself: on purpose
+        admin.workspace_settings("app", sandbox={"test": "pytest -q"})
     for bad in ({"compose": "../other/compose.yml"}, {"compose": "/etc/compose.yml"}, {"test": [1, 2]},
                 {"service": "db; rm -rf /"}, {"timeout": "soon"}):
         with pytest.raises(HubError, match="400"):
             admin.workspace_settings("app", sandbox=bad)
     assert admin.workspace_settings("app", sandbox={})["sandbox"] == {}
     with pytest.raises(HubError, match="403"):
-        agent("codex", "codex-cli").workspace_settings("app", sandbox={"test": "true"})
+        agent("codex", "codex-cli").workspace_settings("app", sandbox={"on_host": True, "test": "true"})
 
 
 # ---------------------------------------------------------------- one run, start to finish
@@ -195,7 +198,8 @@ def test_what_cannot_start_is_reported_and_cleaned_up(tmp_path, docker, monkeypa
 # ---------------------------------------------------------------- evidence on the hub, and the gates
 def test_a_project_can_require_a_passing_run(admin, agent, fake_github):
     admin.create_workspace("app", "mahi80/app", ci_required=False)
-    admin.workspace_settings("app", sandbox={"test": "pytest -q", "required": True}, pre_push_review=False)
+    admin.workspace_settings("app", sandbox={
+        "on_host": True, "test": "pytest -q", "required": True}, pre_push_review=False)
     dev = agent("codex", "codex-cli", ["code"], workspaces=["app"])
     reviewer = agent("qwen", "qwen-code", ["review"], workspaces=["app"])
     t = admin.create_task("app", "Add export")
@@ -258,7 +262,7 @@ def test_worker_runs_the_sandbox_around_the_agent_and_the_reviewer_sees_it(tmp_p
     # the project's test passes only once the fix exists: the first agent run forgets it
     check = [sys.executable, "-c", "import os,sys; print('port', os.environ['SANDBOX_DB_PORT']); "
              "sys.exit(0 if os.path.exists('fixed.txt') else 3)"]
-    admin.workspace_settings("app", sandbox={"test": check, "required": True})
+    admin.workspace_settings("app", sandbox={"on_host": True, "test": check, "required": True})
     prompts = tmp_path / "prompts.log"
     coder_cli = [sys.executable, "-c",
                  "import os,sys; p=sys.argv[1]; open(sys.argv[2],'a').write(p+'\\n=====\\n'); "
@@ -298,7 +302,8 @@ def test_worker_runs_the_sandbox_around_the_agent_and_the_reviewer_sees_it(tmp_p
 def test_worker_does_not_open_a_pr_for_a_change_that_fails_in_the_sandbox(tmp_path, monkeypatch, admin, agent, docker):
     main = git_project(tmp_path, monkeypatch, {"compose.sandbox.yml": json.dumps(COMPOSE)})
     admin.create_workspace("app", "mahi80/app", ci_required=False)
-    admin.workspace_settings("app", sandbox={"test": [sys.executable, "-c", "import sys; sys.exit(1)"]})
+    admin.workspace_settings("app", sandbox={
+        "on_host": True, "test": [sys.executable, "-c", "import sys; sys.exit(1)"]})
     coder = agent("qwen", "qwen-code", ["code"], workspaces=["app"])
     cli_ = [sys.executable, "-c", "open('export.py','w').write('x=1\\n'); print('done')", "{prompt}"]
     w = Worker(client=coder, command=cli_, repo=str(main), workspace="app", poll_wait=0, log=lambda *_: None)
@@ -314,7 +319,7 @@ def test_without_docker_work_goes_on_unless_the_project_requires_the_sandbox(tmp
     monkeypatch.setenv("AGENTCOLLAB_DOCKER", str(tmp_path / "no-docker-here"))
     main = git_project(tmp_path, monkeypatch, {"compose.sandbox.yml": json.dumps(COMPOSE)})
     admin.create_workspace("app", "mahi80/app", ci_required=False)
-    admin.workspace_settings("app", sandbox={"test": ["true"]})
+    admin.workspace_settings("app", sandbox={"on_host": True, "test": ["true"]})
     coder = agent("qwen", "qwen-code", ["code"], workspaces=["app"])
     cli_ = [sys.executable, "-c", "open('export.py','w').write('x=1\\n'); print('done')", "{prompt}"]
     w = Worker(client=coder, command=cli_, repo=str(main), workspace="app", poll_wait=0, log=lambda *_: None)
@@ -324,7 +329,7 @@ def test_without_docker_work_goes_on_unless_the_project_requires_the_sandbox(tmp
     runs = admin.sandbox_runs(t["id"])
     assert len(runs) == 1 and runs[0]["status"] == "error" and "Docker is not available" in runs[0]["output"]
 
-    admin.workspace_settings("app", sandbox={"test": ["true"], "required": True})
+    admin.workspace_settings("app", sandbox={"on_host": True, "test": ["true"], "required": True})
     t2 = admin.create_task("app", "Add import", requires=["code"])
     w.step(wait=0)
     task = admin.task(t2["id"])                                         # …required: no evidence, no PR
@@ -346,7 +351,7 @@ def approving_reviewer(tmp_path) -> tuple[list, Path]:
 def test_the_reviewer_runs_the_pull_request_in_its_own_sandbox(tmp_path, monkeypatch, admin, agent, docker):
     main = git_project(tmp_path, monkeypatch, {"compose.sandbox.yml": json.dumps(COMPOSE)})
     admin.create_workspace("app", "mahi80/app", ci_required=False)
-    admin.workspace_settings("app", sandbox={"test": WHERE, "required": True, "verify": True})
+    admin.workspace_settings("app", sandbox={"on_host": True, "test": WHERE, "required": True, "verify": True})
     coder = agent("qwen", "qwen-code", ["code"], workspaces=["app"])
     reviewer = agent("claude-code", "claude-code", ["review"], workspaces=["app"])
     t = admin.create_task("app", "Add export", requires=["code"])
@@ -385,7 +390,7 @@ def test_a_change_that_fails_for_the_reviewer_is_sent_back_whatever_the_model_sa
     works_on_my_machine = [sys.executable, "-c", "import os, sys; mine = not os.environ['SANDBOX_PROJECT']"
                            ".endswith('-review'); print('ok' if mine else 'connection refused: cache'); "
                            "sys.exit(0 if mine else 1)"]
-    admin.workspace_settings("app", sandbox={"test": works_on_my_machine, "verify": True})
+    admin.workspace_settings("app", sandbox={"on_host": True, "test": works_on_my_machine, "verify": True})
     coder = agent("qwen", "qwen-code", ["code"], workspaces=["app"])
     reviewer = agent("claude-code", "claude-code", ["review"], workspaces=["app"])
     t = admin.create_task("app", "Add export", requires=["code"])
@@ -403,7 +408,7 @@ def test_a_change_that_fails_for_the_reviewer_is_sent_back_whatever_the_model_sa
 def test_a_reviewer_that_cannot_run_the_sandbox_does_not_approve(tmp_path, monkeypatch, admin, agent, docker):
     main = git_project(tmp_path, monkeypatch, {"compose.sandbox.yml": json.dumps(COMPOSE)})
     admin.create_workspace("app", "mahi80/app", ci_required=False)
-    admin.workspace_settings("app", sandbox={"test": WHERE, "verify": True})
+    admin.workspace_settings("app", sandbox={"on_host": True, "test": WHERE, "verify": True})
     coder = agent("qwen", "qwen-code", ["code"], workspaces=["app"])
     reviewer = agent("claude-code", "claude-code", ["review"], workspaces=["app"])
     t = admin.create_task("app", "Add export", requires=["code"])
@@ -430,7 +435,8 @@ def test_the_reviewer_tests_an_internal_merge_request_before_anything_is_pushed(
     main = git_project(tmp_path, monkeypatch, {"compose.sandbox.yml": json.dumps(COMPOSE)})
     remote = fake_github.git_dir = tmp_path / "remote.git"
     admin.create_workspace("app", "mahi80/app", ci_required=False)
-    admin.workspace_settings("app", pre_push_review=True, sandbox={"test": WHERE, "required": True, "verify": True})
+    admin.workspace_settings("app", pre_push_review=True, sandbox={
+        "on_host": True, "test": WHERE, "required": True, "verify": True})
     coder = agent("qwen", "qwen-code", ["code"], workspaces=["app"])
     reviewer = agent("claude-code", "claude-code", ["review"], workspaces=["app"])
     t = admin.create_task("app", "Add export", requires=["code"])
@@ -480,7 +486,8 @@ def test_the_reviewer_runs_exactly_the_authors_files_picture_and_crlf_included(t
     main = git_project(tmp_path, monkeypatch, {"compose.sandbox.yml": json.dumps(COMPOSE), "app.py": "a\nb\nc\n\n"})
     fake_github.git_dir = tmp_path / "remote.git"
     admin.create_workspace("app", "mahi80/app", ci_required=False)
-    admin.workspace_settings("app", pre_push_review=True, sandbox={"test": DIGEST, "required": True, "verify": True})
+    admin.workspace_settings("app", pre_push_review=True, sandbox={
+        "on_host": True, "test": DIGEST, "required": True, "verify": True})
     coder = agent("qwen", "qwen-code", ["code"], workspaces=["app"])
     reviewer = agent("claude-code", "claude-code", ["review"], workspaces=["app"])
     after = {"logo.png": PICTURE, "notes.txt": b"caf\xe9\r\nau lait\r\n", "app.py": b"a\nb\nC\n\n"}
@@ -546,7 +553,7 @@ def test_a_merge_request_that_came_as_text_says_why_it_cannot_be_run(tmp_path, m
     main = git_project(tmp_path, monkeypatch, {"compose.sandbox.yml": json.dumps(COMPOSE), "app.py": "a\n"})
     base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=main, capture_output=True, text=True, check=True).stdout
     admin.create_workspace("app", "mahi80/app", ci_required=False)
-    admin.workspace_settings("app", sandbox={"test": WHERE, "verify": True})
+    admin.workspace_settings("app", sandbox={"on_host": True, "test": WHERE, "verify": True})
     coder = agent("qwen", "qwen-code", ["code"], workspaces=["app"])
     reviewer = agent("claude-code", "claude-code", ["review"], workspaces=["app"])
     t = admin.create_task("app", "Add the logo", requires=["code"])
@@ -572,7 +579,7 @@ def test_a_desktop_app_raises_a_merge_request_from_its_checkout_and_another_runs
                                                                                    agent, docker):
     main = git_project(tmp_path, monkeypatch, {"compose.sandbox.yml": json.dumps(COMPOSE), "app.py": "a\nb\nc\n\n"})
     admin.create_workspace("app", "mahi80/app", ci_required=False)
-    admin.workspace_settings("app", sandbox={"test": DIGEST, "verify": True})
+    admin.workspace_settings("app", sandbox={"on_host": True, "test": DIGEST, "verify": True})
     coder = agent("cursor", "cursor", ["code"], workspaces=["app"])
     reviewer = agent("claude", "claude-desktop", ["review"], workspaces=["app"])
     t = admin.create_task("app", "Add the logo", requires=["code"])
@@ -619,7 +626,7 @@ def test_a_desktop_app_raises_a_merge_request_from_its_checkout_and_another_runs
 # ---------------------------------------------------------------- the orchestrator watches the runs
 def test_the_orchestrator_pauses_a_task_whose_sandbox_keeps_failing(admin, agent):
     admin.create_workspace("app", "mahi80/app", ci_required=False)
-    admin.workspace_settings("app", sandbox={"test": "pytest -q", "required": True, "verify": True},
+    admin.workspace_settings("app", sandbox={"on_host": True, "test": "pytest -q", "required": True, "verify": True},
                              policy={"max_sandbox_failures": 2})
     boss = agent("claude-desktop", "claude-desktop", ["orchestrate"], workspaces=["app"])
     dev = agent("codex", "codex-cli", ["code"], workspaces=["app"])
@@ -659,7 +666,7 @@ def test_the_orchestrator_pauses_a_task_whose_sandbox_keeps_failing(admin, agent
 def test_a_paused_task_stops_the_worker_instead_of_burning_another_attempt(tmp_path, monkeypatch, admin, agent, docker):
     main = git_project(tmp_path, monkeypatch, {"compose.sandbox.yml": json.dumps(COMPOSE)})
     admin.create_workspace("app", "mahi80/app", ci_required=False)
-    admin.workspace_settings("app", sandbox={"test": [sys.executable, "-c", "raise SystemExit(1)"]},
+    admin.workspace_settings("app", sandbox={"on_host": True, "test": [sys.executable, "-c", "raise SystemExit(1)"]},
                              policy={"max_sandbox_failures": 1})
     coder = agent("qwen", "qwen-code", ["code"], workspaces=["app"])
     calls = tmp_path / "calls.log"
@@ -677,7 +684,8 @@ def test_a_paused_task_stops_the_worker_instead_of_burning_another_attempt(tmp_p
 def test_mcp_sandbox_tools_and_cli(tmp_path, hub, admin, agent, docker, capsys):
     wt = checkout(tmp_path)
     admin.create_workspace("app", "mahi80/app")
-    cli.main(["--url", hub, "--token", ADMIN, "sandbox", "app", "--test", shlex.join([sys.executable, "-c", "pass"]),
+    cli.main(["--url", hub, "--token", ADMIN, "sandbox", "app", "--on-host", "--test",
+              shlex.join([sys.executable, "-c", "pass"]),
               "--required", "on"])
     assert json.loads(capsys.readouterr().out)["required"] is True
     claude = agent("claude", "claude-desktop", ["code"], workspaces=["app"])
@@ -786,7 +794,7 @@ def test_starters_ship_with_the_package_and_copy_into_a_checkout(tmp_path, hub, 
 def test_a_reviewer_on_a_desktop_app_verifies_through_mcp(tmp_path, monkeypatch, admin, agent, docker):
     main = git_project(tmp_path, monkeypatch, {"compose.sandbox.yml": json.dumps(COMPOSE)})
     admin.create_workspace("app", "mahi80/app", ci_required=False)
-    admin.workspace_settings("app", sandbox={"test": WHERE, "verify": True})
+    admin.workspace_settings("app", sandbox={"on_host": True, "test": WHERE, "verify": True})
     coder = agent("qwen", "qwen-code", ["code"], workspaces=["app"])
     reviewer = agent("claude", "claude-desktop", ["review"], workspaces=["app"])
     t = admin.create_task("app", "Add export", requires=["code"])
