@@ -143,7 +143,6 @@ What is built is in the [changelog](CHANGELOG.md). What is next:
 | **Now: first real runs** | A live improvement case end to end (for example, UFG in a city gas network): the answer through the gate, the data request sent to a client | A client question |
 | | Real posts on LinkedIn, Facebook and Instagram, approved one by one | The Meta and LinkedIn developer apps |
 | | Paid plans switched on | PhonePe production keys and the final prices |
-| | A new private repository from the hub for each project | The GitHub App's Administration permission |
 | **Next: build** | **Analyses on the client's data**: upload the data request's files and the hub computes the baseline itself (gas balance by DRS, AT&C by feeder, close days, OEE losses, the spend cube) | |
 | | **Monthly tracking**: an improvement project's measures month by month against baseline and target, with an owner each | |
 | | **Sandboxes on our servers**: each change built and tested in its own container on the platform, not only on laptops | A Docker server |
