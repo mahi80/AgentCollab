@@ -87,3 +87,15 @@ def test_what_the_hub_works_on_itself_needs_no_agent_running(tmp_path):
     assert store.unfinished("adv") == 1
     store.update_task(t["id"], status="claimed", claimed_by="agentcollab")
     assert store.unfinished("adv") == 0
+
+
+def test_a_copied_contract_does_not_count_against_a_tasks_planned_size():
+    from agentcollab import policy
+    rules = dict(policy.DEFAULT_POLICY)
+    spec = "".join(f"+  line{i}: x\n" for i in range(600))
+    code = "".join(f"+x{i} = {i}\n" for i in range(300))
+    diff = (f"diff --git a/docs/openapi.yaml b/docs/openapi.yaml\n--- a\n+++ b\n{spec}"
+            f"diff --git a/src/app.py b/src/app.py\n--- a\n+++ b\n{code}")
+    assert not [v for v in policy.check_diff(diff, rules, budget=450) if v["rule"] == "over_budget"]
+    more = diff + "".join(f"+y{i} = {i}\n" for i in range(400))
+    assert [v for v in policy.check_diff(more, rules, budget=450) if v["rule"] == "over_budget"]

@@ -103,6 +103,10 @@ def parse_diff(diff: str) -> dict:
     return files
 
 
+NOT_CODE = ["docs/*", "*.md", "openapi*.yaml", "openapi*.yml", "openapi*.json", "*.openapi.yaml", "*.openapi.yml",
+            "*.schema.json", "*.proto", "*.graphql"]
+
+
 def over_budget(changed: int, budget: int | None, policy: dict) -> bool:
     """Is a change well over the size its task was planned at? Small budgets get 20 lines of room."""
     slack = policy["budget_slack"]
@@ -116,8 +120,11 @@ def check_diff(diff: str, policy: dict, task_paths: list[str] | None = None, bud
     and warns while the work is still being written."""
     out: list[dict] = []
     files = parse_diff(diff or "")
-    # a lock file is written by a tool, not by the agent: CardFlow's uv.lock made a 300-line task read as 1,812
-    total = sum(f["changed"] for path, f in files.items() if path.rsplit("/", 1)[-1] not in LOCK_FILES)
+    # a lock file is written by a tool, not by the agent: CardFlow's uv.lock made a 300-line task read as 1,812;
+    # an approved contract or a document copied in is not code the task wrote (a 600-line OpenAPI file alone blocked
+    # a 450-line scaffold): the size a task was planned at is its code
+    total = sum(f["changed"] for path, f in files.items() if path.rsplit("/", 1)[-1] not in LOCK_FILES
+                and not _match(path, NOT_CODE))
     if over_budget(total, budget, policy):
         out.append({"rule": "over_budget", "severity": "block" if final else "warn",
                     "detail": f"{total} changed lines, planned at about {budget}: remove what the task does not "
