@@ -4,7 +4,6 @@
 	on_demand_tls {
 		ask http://platform:8765/tls/allowed
 	}
-	email {$ACME_EMAIL}
 }
 
 {$DOMAIN}, *.{$DOMAIN} {

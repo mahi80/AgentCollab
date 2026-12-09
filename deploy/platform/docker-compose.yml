@@ -56,7 +56,6 @@ services:
         condition: service_healthy
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN}
-      ACME_EMAIL: ${ACME_EMAIL:-}
       TLS_ISSUER: ${TLS_ISSUER:-}    # empty: Let's Encrypt; "internal": Caddy's own CA (tests, a server with no DNS)
     ports:
       - "80:80"
