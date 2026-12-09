@@ -4365,8 +4365,7 @@ jobs:
                 # a deck is researched on the hub; so is advice on a project with no code when no laptop takes
                 # the hub's agents (a consultant on the hosted platform need not run anything)
                 hub_does = "deck" in kinds or (store.require_workspace(name)["repo"].startswith("local/")
-                                               and not any(m.get("online") and m.get("accept")
-                                                           for m in store.list_machines()))
+                                               and not staffing.survey(name)["accepting"])
                 cfg, job = (await asyncio.to_thread(research_here) if hub_does else None), research_on_hub
             mode = store.require_workspace(name).get("model") or credits.DEFAULT_MODE
             if cfg and mode != credits.DEFAULT_MODE and "openrouter" in cfg["url"]:
@@ -5489,13 +5488,21 @@ jobs:
                 store.save_coach(me["name"], flow={})
                 return coach_view(me, f"I couldn't make the project: {e}")
             store.save_coach(me["name"], flow={})
-            t = await ask_consult(name, ConsultIn(question=asked), me)
+            build = got["what"] == "Build software"
+            if build:       # software is designed and planned for a person to approve, as from New project
+                room = name if store.get_room(name) else "general"
+                t = await new_requirement(RequirementIn(room=room, title=coach.cut(asked, 80), detail=asked,
+                                                        workspace=name), me)
+                t = t.get("task", t) if isinstance(t, dict) else t
+            else:
+                t = await ask_consult(name, ConsultIn(question=asked), me)
             more = (" Connect GitHub when you add the repository (say 'connect github')."
-                    if got["what"] == "Build software" and not got.get("repo") else "")
+                    if build and not got.get("repo") else "")
             made = f" Its code lives in {got['repo']}, a new private repository." if got.get("new_repo") else ""
-            return coach_view(me, f"Done! Project {name} is made and #{t['id']} is under way: Consult works out the "
-                                  f"plan and asks you what to settle.{made}{more}", action=f"room:{name}",
-                              chips=["What should I do next?"])
+            doing = ("the forward deployed engineer drafts the design and a plan, and nothing is built until you "
+                     "approve them") if build else "Consult works out the plan and asks you what to settle"
+            return coach_view(me, f"Done! Project {name} is made and #{t['id']} is under way: {doing}."
+                                  f"{made}{more}", action=f"room:{name}", chips=["What should I do next?"])
         store.save_coach(me["name"], flow={"flow": "first", "step": nxt, "got": got})
         q, chips = steps[nxt]
         if nxt == "ask":

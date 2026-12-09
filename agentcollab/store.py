@@ -2538,8 +2538,10 @@ class Store:
         """How many of a project's tasks an agent could still move: not settled, and not failed (a failed task
         waits for a person). Counting those kept a supervising lead running, and spending, on an empty board."""
         ended = (*SETTLED, "failed")
+        # what the hub itself works on (a deck, advice on a project with no code) needs no agent running
         return self._q(f"select count(*) as n from tasks where workspace=? and status not in "  # noqa: S608 # nosec B608 (fixed names)
-                       f"({','.join('?' * len(ended))})", (workspace, *ended))[0]["n"]
+                       f"({','.join('?' * len(ended))}) and coalesce(claimed_by, '')<>'agentcollab'",
+                       (workspace, *ended))[0]["n"]
 
     def why_not(self, task: dict, agent: dict) -> str | None:
         """Why this agent cannot take the task; None when it can."""

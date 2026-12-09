@@ -69,3 +69,21 @@ def test_the_same_team_twice_is_numbered_not_refused(admin):
     names = named(again)
     assert names and all(n.startswith("shop-2-") for n in names)
     assert not names & named(first)
+
+
+def test_money_is_worked_in_indian_units_with_the_working_shown():
+    from agentcollab import consult
+    assert "1 crore = 10^7" in consult.ANSWER_IS and "15.28 MMSCM × ₹28" in consult.ANSWER_IS
+    assert "the data wins" in research._numbers()
+    assert "another country" in research.PROJECT_RULE
+
+
+def test_what_the_hub_works_on_itself_needs_no_agent_running(tmp_path):
+    from agentcollab.store import Store
+    store = Store(str(tmp_path / "hub.db"))
+    store.create_workspace("adv", "local/adv")
+    store.create_room("general", "", "mahi")
+    t = store.create_task("general", "Consult: advice", "", "mahi", "any", workspace="adv")
+    assert store.unfinished("adv") == 1
+    store.update_task(t["id"], status="claimed", claimed_by="agentcollab")
+    assert store.unfinished("adv") == 0

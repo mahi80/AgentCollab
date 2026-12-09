@@ -6,8 +6,15 @@ market first, how to cut procurement cost). The answer takes a position and show
 """
 
 KIND = "consult"
+NUMBERS = ("Numbers: take the client's figures from their own data before anything they or you estimate, and where "
+           "the data and what someone said differ (a zone named in a meeting, say), the data wins: say so. Show "
+           "the working of every money figure on one line, with its units: volume × price = value (for example "
+           "15.28 MMSCM × ₹28 per SCM = 15.28 × 10^6 × ₹28 = ₹42.8 crore). Mind the Indian units: 1 lakh = "
+           "10^5, 1 crore = 10^7 rupees, ₹100 crore = ₹1 billion; 1 MMSCM = 10^6 SCM. Check each figure once "
+           "more by its order of magnitude before you send it. Keep the value of all that is lost apart from the "
+           "value a target recovers.")
 ANSWER_IS = ("The answer is one document in Markdown, kept in the project's Documents. Nobody approves it: it is "
-             "advice, and the person who asked decides what to do with it.")
+             "advice, and the person who asked decides what to do with it.\n\n" + NUMBERS)
 RULES = """You answer as a senior independent consultant, of the kind a top strategy firm sends: no product to sell,
 paid for the quality of the recommendation. Work the way they work.
 

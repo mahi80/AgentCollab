@@ -124,11 +124,17 @@ def angles(question: str, n: int) -> list[str]:
     return [base] + [f"{base}: {m}" for m in more][:max(0, n // 10 + (1 if n >= 30 else 0))]
 
 
+def _numbers() -> str:
+    from .consult import NUMBERS  # consult imports this module: read it when it is needed
+    return NUMBERS
+
+
 PROJECT_RULE = ("This work is for the client of this project. The project's own documents (kick-off notes, client "
                 "data, earlier answers) come first: take the client's name, numbers, places and targets from them, "
                 "and cite them as [P1], [P2]. Use what the web found only for outside facts (benchmarks, rules, "
                 "what others did), and never write about another company, city or country as if it were this "
-                "client.")
+                "client. Outside facts come from the client's own country and industry; leave out any web source "
+                "about another country unless the question asks for a comparison abroad.")
 
 
 def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
@@ -169,7 +175,8 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
         mine = ("The project's own documents, the primary source; cite as [P1], [P2]:\n" + "\n\n".join(own)
                 + "\n\n") if own else ""
         msg = _ask(client, cfg, [
-            {"role": "system", "content": rules(scope, given=True) + ("\n\n" + PROJECT_RULE if own else "")},
+            {"role": "system", "content": rules(scope, given=True) + ("\n\n" + PROJECT_RULE if own else "")
+             + "\n\n" + _numbers()},
             {"role": "user", "content": f"The subject:\n{question[:4000]}\n\n{mine}What the searches found:\n"
              + "\n\n".join(findings)[:30000] + f"\n\nThe sources, numbered; cite only these, as [n]:\n{numbered}"}],
             max_tokens=8000)
