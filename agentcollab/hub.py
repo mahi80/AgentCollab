@@ -4982,11 +4982,14 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
 
     media_dir = files_root / "media"
 
-    def keep_image(jpeg: bytes) -> str:
-        """Save a post's picture where the networks can fetch it: a public address no one can guess."""
+    def can_keep_images() -> None:
         if not public_base().startswith("https://"):
             raise StoreError("the networks fetch a post's picture from this hub, so it needs a public https "
                              "address: set AGENTCOLLAB_PUBLIC_URL, or give the picture's own https link instead")
+
+    def keep_image(jpeg: bytes) -> str:
+        """Save a post's picture where the networks can fetch it: a public address no one can guess."""
+        can_keep_images()
         media_dir.mkdir(parents=True, exist_ok=True)
         name = secrets.token_urlsafe(16) + ".jpg"
         (media_dir / name).write_bytes(jpeg)
@@ -5037,6 +5040,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         p = post_for(pid, me)
         if p["status"] in ("posted", "posting"):
             raise StoreError("it has been posted: change it on the network itself", 409)
+        can_keep_images()               # said first: without an address a card could not be used anyway
         try:
             url = await asyncio.to_thread(card_for, p, body.words, body.style)
         except cards.CardError as e:
