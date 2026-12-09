@@ -61,6 +61,8 @@ NAMES = {"github": ["github", "git hub", "repo access"], "jira": ["jira"], "conf
          "hubspot": ["hubspot", "crm"], "linkedin": ["linkedin"], "facebook": ["facebook", "fb page"],
          "instagram": ["instagram", "insta"], "webhooks": ["webhook", "webhooks"]}
 CANCEL = re.compile(r"^\s*(cancel|stop|never ?mind|forget it|quit|exit)\b", re.I)
+MAKE_REPO = re.compile(r"^\s*(make|create|new)( me)?( a)?( new)?( private)?( one| repo| repository)?\s*(for me)?\s*$",
+                       re.I)
 SKIP = re.compile(r"^\s*(skip|later|leave it|blank|none|-)\s*$", re.I)
 
 
@@ -189,8 +191,8 @@ FIRST = [  # what to settle, in order; "repo" only for software
     ("what", "What shall we do first?", ["Build software", "Research and a deck", "A social media campaign",
                                          "Work out a question"]),
     ("name", "Who is it for? Give the client's or the project's name (one word is enough).", []),
-    ("repo", "Which GitHub repository will the code live in? Write it owner/name, as in acme/shop, or skip and add "
-             "it later.", ["Skip"]),
+    ("repo", "Which GitHub repository will the code live in? Write it owner/name, as in acme/shop; say 'make one' "
+             "and I'll create a new private one on your GitHub; or skip and add it later.", ["Make one", "Skip"]),
     ("ask", "Describe what you need in a sentence or two. I'll work out the rest with you.", []),
 ]
 START = re.compile(r"\b(new project|start a project|first project|start one|create a project|set up a project)\b",

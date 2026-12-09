@@ -37,12 +37,36 @@ def made(tmp_path):
             return httpx.Response(201, json={"token": f"ghs_inst{path.split('/')[3]}",
                                              "expires_at": "2099-01-01T00:00:00Z"})
         if path == "/login/oauth/access_token":
-            return httpx.Response(200, json={"access_token": "ghu_person"})
+            form = parse_qs(request.content.decode())
+            if form.get("grant_type") == ["refresh_token"]:
+                assert form["refresh_token"] == ["ghr_old"]
+                return httpx.Response(200, json={"access_token": "ghu_fresh", "refresh_token": "ghr_new",
+                                                 "expires_in": 28800, "refresh_token_expires_in": 15811200})
+            return httpx.Response(200, json={"access_token": "ghu_person", "refresh_token": "ghr_old",
+                                             "expires_in": 28800, "refresh_token_expires_in": 15811200})
+        if path.startswith("/app/installations/") and request.method == "GET":
+            jwt.decode(request.headers["authorization"][7:], public, algorithms=["RS256"])
+            n = int(path.split("/")[3])
+            return httpx.Response(200, json={"id": n, "repository_selection": "selected", "account": (
+                {"login": "acme-co", "type": "Organization"} if n == 88 else {"login": "mahi", "type": "User"})})
+        if path == "/user/repos" and request.method == "POST":
+            if json.loads(request.content)["name"] == "taken":
+                return httpx.Response(422, json={"message": "Repository creation failed.",
+                                                 "errors": [{"message": "name already exists on this account"}]})
+            return httpx.Response(201, json={"id": 501, "full_name": "mahi/" + json.loads(request.content)["name"],
+                                             "private": json.loads(request.content)["private"],
+                                             "auth": request.headers["authorization"]})
+        if path.startswith("/orgs/") and request.method == "POST":
+            return httpx.Response(201, json={"id": 601, "full_name": "acme-co/" + json.loads(request.content)["name"],
+                                             "private": True, "auth": request.headers["authorization"]})
+        if path.startswith("/user/installations/") and request.method == "PUT":
+            return httpx.Response(204)
         if path == "/user/installations":
             assert request.headers["authorization"] == "Bearer ghu_person"
             return httpx.Response(200, json={"installations": [{"id": 77, "app_id": 123}]})
         if path.startswith("/repos/"):
-            return httpx.Response(200, json={"full_name": path[7:], "auth": request.headers["authorization"]})
+            return httpx.Response(200, json={"id": 502, "full_name": path[7:],
+                                             "auth": request.headers["authorization"]})
         return httpx.Response(404, json={"message": "no"})
 
     app = GitHubApp("123", "agentcollab-test", pem.replace("\n", "\\n"), "Iv1.client", "secret", SECRET,
@@ -84,8 +108,8 @@ def test_an_owner_installs_the_app_and_the_hub_acts_through_it(made):
     assert gh.repo("acme-co/site")["auth"] == "Bearer ghs_inst77"
     gh.repo("acme-co/site")
     assert sum(1 for c in calls if c.url.path.endswith("/access_tokens")) == 1      # kept, not asked again
-    with pytest.raises(Exception, match="made on GitHub by its owner"):
-        gh.create_repo("new")
+    assert p.github_user("acme") == "ghu_person"          # the owner's sign-in is kept, sealed
+    assert "ghu_person" not in str(p.tenant("acme")["github_user"])
 
 
 def test_an_installation_is_tied_only_when_github_confirms_it_is_the_installers(made):
@@ -151,3 +175,53 @@ def test_github_says_why_a_sign_in_failed(made):
                    "error_description": "The client_id and/or client_secret passed are incorrect."}))
     r = browser.get("/github/installed", params={"state": connect(browser), "code": "c"})
     assert "client_secret passed are incorrect" in r.text
+
+
+def test_a_new_private_repository_is_made_on_the_owners_account_and_let_in(made):
+    p, browser, sign_in, calls = made
+    browser.get("/github/installed", params={"installation_id": 77, "state": connect(browser), "code": "c"})
+    gh = browser.portal.call(p.hub, "acme").state.github.target
+    got = gh.create_repo("shop", description="a shop")
+    assert got["full_name"] == "mahi/shop" and got["created_now"] and got["auth"] == "Bearer ghu_person"
+    put = [c for c in calls if c.method == "PUT"]
+    assert [c.url.path for c in put] == ["/user/installations/77/repositories/501"]     # the app reaches it at once
+    again = gh.create_repo("taken")                       # already there: used as it is
+    assert again["full_name"] == "mahi/taken" and not again["created_now"]
+
+
+def test_on_an_organisation_the_app_makes_it_itself(made):
+    p, browser, sign_in, calls = made
+    gh = p.github_app.github(88)
+    got = gh.create_repo("site")
+    assert got["full_name"] == "acme-co/site" and got["auth"] == "Bearer ghs_inst88"
+    assert not [c for c in calls if c.method == "PUT"]
+
+
+def test_with_no_sign_in_kept_it_asks_to_connect_again(made):
+    p, browser, sign_in, calls = made
+    p.set_installation("acme", 77)                       # linked, but no sign-in of theirs kept
+    gh = p.github_app.github(77, user=lambda: p.github_user("acme"))
+    with pytest.raises(Exception, match="Connect GitHub"):
+        gh.create_repo("shop")
+
+
+def test_a_sign_in_about_to_run_out_is_renewed(made):
+    p, browser, sign_in, calls = made
+    browser.get("/github/installed", params={"installation_id": 77, "state": connect(browser), "code": "c"})
+    p.keep_github_user("acme", {"access_token": "ghu_person", "refresh_token": "ghr_old", "expires_at": 1,
+                                "refresh_expires_at": 0})
+    assert p.github_user("acme") == "ghu_fresh" == p.github_user("acme")       # renewed once, then kept
+    p.keep_github_user("acme", {"access_token": "x", "refresh_token": "ghr_old", "expires_at": 1,
+                                "refresh_expires_at": 2})                       # the refresh token ran out too
+    assert p.github_user("acme") == ""
+
+
+def test_new_project_makes_its_repository(made):
+    p, browser, sign_in, calls = made
+    browser.get("/github/installed", params={"installation_id": 77, "state": connect(browser), "code": "c"})
+    hub = browser.portal.call(p.hub, "acme")
+    with TestClient(hub, base_url=f"http://acme.{DOMAIN}") as c:
+        c.headers["X-Agent-Token"] = p.admin_token("acme")
+        r = c.post("/api/github/repos", json={"name": "shop"})
+        assert r.status_code == 200 and r.json()["repo"] == "mahi/shop" and r.json()["private"]
+        assert c.post("/api/github/repos", json={"name": "bad name"}).status_code == 422

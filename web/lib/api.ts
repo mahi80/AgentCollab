@@ -113,14 +113,14 @@ export function ago(at: number, now = Date.now() / 1000): string {
 /* ---- creating: a project, its documents, what it should build ---- */
 export type Options = {
   teams: { key: string; title: string; about: string; agents: number }[];
-  laptops: string[]; kinds: string[]; add_kinds?: string[]; upload_mb: number; decides: boolean;
+  laptops: string[]; kinds: string[]; add_kinds?: string[]; upload_mb: number; decides: boolean; github?: boolean;
 };
 export type Picked = { file: File; name: string; kind: string };
 const change = (path: string, body: unknown) =>
   ask<never>(path, { method: "POST", headers: { "Content-Type": "application/json", "X-AgentCollab": "app" }, body: JSON.stringify(body) });
 
 export const options = () => ask<Options>("/app/data/options");
-export const newProject = (p: { name: string; repo: string; team: string; laptop: string; max_agents: number; ci: boolean }) =>
+export const newProject = (p: { name: string; repo: string; new_repo?: boolean; about?: string; team: string; laptop: string; max_agents: number; ci: boolean }) =>
   change("/app/data/project", p) as Promise<{ room: string; done: string[]; notes: string[] }>;
 export const start = (room: string, text: string, artifacts: number[], staged = false) =>
   change("/app/data/start", { room, text, artifacts, staged }) as Promise<{ ok: boolean }>;

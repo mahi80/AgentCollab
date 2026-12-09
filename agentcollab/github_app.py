@@ -87,33 +87,63 @@ class GitHubApp:
             self._tokens[installation] = (data["token"], expires)
             return data["token"]
 
-    def visible_to(self, code: str) -> set[int]:
-        """The installations of this app that the person who signed in to GitHub (code) can see."""
+    def _user_token(self, data: dict) -> dict:
         with self._client(self.web) as c:
             r = c.post("/login/oauth/access_token", headers={"Accept": "application/json"},
-                       data={"client_id": self.client_id, "client_secret": self.client_secret, "code": code})
+                       data={"client_id": self.client_id, "client_secret": self.client_secret, **data})
         got = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
-        user = got.get("access_token") if r.status_code < 400 else None
-        if not user:      # GitHub says why: a wrong client secret, a used or expired code, a wrong way back
+        if r.status_code >= 400 or not got.get("access_token"):
             why = got.get("error_description") or got.get("error") or f"HTTP {r.status_code}"
             raise GitHubError(f"GitHub sign-in did not finish ({why}): try Connect GitHub again")
+        now = time.time()
+        return {"access_token": got["access_token"], "refresh_token": got.get("refresh_token", ""),
+                # a token that does not run out (the app's "expire user tokens" off) is kept as it is
+                "expires_at": now + int(got["expires_in"]) if got.get("expires_in") else 0,
+                "refresh_expires_at": now + int(got["refresh_token_expires_in"])
+                if got.get("refresh_token_expires_in") else 0}
+
+    def sign_in(self, code: str) -> dict:
+        """The person who signed in to GitHub (code), as a token of theirs for this app: it can do on GitHub only
+        what both they and the app may (here: make a repository of theirs, and let the app's installation in)."""
+        return self._user_token({"code": code})
+
+    def refresh(self, refresh_token: str) -> dict:
+        """A new token for the person, from the refresh token of the last (a user token lasts eight hours)."""
+        return self._user_token({"grant_type": "refresh_token", "refresh_token": refresh_token})
+
+    def installations_of(self, user_token: str) -> set[int]:
+        """The installations of this app that the person (user_token) can see."""
         with self._client(self.api) as c:
-            r = c.get("/user/installations", headers={"Authorization": f"Bearer {user}"}, params={"per_page": 100})
+            r = c.get("/user/installations", headers={"Authorization": f"Bearer {user_token}"},
+                      params={"per_page": 100})
         if r.status_code >= 400:
             raise GitHubError(f"GitHub {r.status_code}: could not list your installations")
         return {int(i["id"]) for i in r.json().get("installations", [])
                 if str(i.get("app_id")) == self.app_id or not i.get("app_id")}
 
-    def github(self, installation: int) -> InstallationGitHub:
-        return InstallationGitHub(self, installation)
+    def visible_to(self, code: str) -> set[int]:
+        """The installations of this app that the person who signed in to GitHub (code) can see."""
+        return self.installations_of(self.sign_in(code)["access_token"])
+
+    def installation(self, installation: int) -> dict:
+        """Where an installation is (account: login and type, User or Organization) and what it reaches."""
+        with self._client(self.api) as c:
+            r = c.get(f"/app/installations/{installation}", headers={"Authorization": f"Bearer {self.jwt()}"})
+        if r.status_code >= 400:
+            raise GitHubError(f"GitHub {r.status_code}: the app's installation {installation} was not found")
+        return r.json()
+
+    def github(self, installation: int, user=None) -> InstallationGitHub:
+        return InstallationGitHub(self, installation, user)
 
 
 class InstallationGitHub(GitHub):
     """The hub's GitHub client, acting as one installation of the app: its token is renewed as it goes."""
 
-    def __init__(self, app: GitHubApp, installation: int):
+    def __init__(self, app: GitHubApp, installation: int, user=None):
         super().__init__(token="", api=app.api, transport=app.transport)
         self.app, self.installation = app, int(installation)
+        self.user = user        # () -> the owner's own token for the app, or "" when they have not signed in
 
     @property
     def enabled(self) -> bool:
@@ -126,6 +156,44 @@ class InstallationGitHub(GitHub):
         self.http.headers["Authorization"] = f"Bearer {self.app.token(self.installation)}"
         return super()._req(method, path, **kw)
 
+    def _as(self, token: str, method: str, path: str, **kw) -> httpx.Response:
+        r = self.http.request(method, path, headers={"Authorization": f"Bearer {token}"}, **kw)
+        if r.status_code >= 400:
+            try:
+                msg = r.json().get("message", r.text)
+                errs = r.json().get("errors")
+                if errs:
+                    msg += f" {errs}"
+            except ValueError:
+                msg = r.text
+            raise GitHubError(f"GitHub {r.status_code}: {msg}")
+        return r
+
     def create_repo(self, name: str, private: bool = True, description: str = "") -> dict:
-        raise GitHubError("on the hosted platform a project's repository is made on GitHub by its owner; then "
-                          "install the AgentCollab app on it")
+        """A new repository where the app is installed, with a first commit (a README), that the app reaches at
+        once. On an organisation the app makes it itself (it needs Administration: write there); on a person's
+        own account GitHub lets only that person make one, so it is made with their sign-in, as theirs. One of
+        that name that is already there is returned as it is; `created_now` tells the two apart."""
+        where = self.app.installation(self.installation)
+        account = where.get("account") or {}
+        owner, org = account.get("login", ""), account.get("type") == "Organization"
+        body = {"name": name, "private": private, "auto_init": True, "description": description}
+        if org:
+            token, path = self.app.token(self.installation), f"/orgs/{owner}/repos"
+        else:
+            token, path = (self.user() if self.user else ""), "/user/repos"
+            if not token:
+                raise GitHubError("to make a repository on your own GitHub account, sign in to GitHub once more: "
+                                  "Connect GitHub on your workspace list")
+        try:
+            made, now = self._as(token, "POST", path, json=body).json(), True
+        except GitHubError as e:
+            if "already exists" not in str(e):
+                if "403" in str(e) or "Resource not accessible" in str(e):
+                    raise GitHubError("GitHub did not let the app make a repository: approve its new permission "
+                                      f"(Administration) on GitHub, under Settings, Applications ({e})") from e
+                raise
+            made, now = self._as(token, "GET", f"/repos/{owner}/{name}").json(), False
+        if not org and where.get("repository_selection") == "selected":    # let the app in on it
+            self._as(token, "PUT", f"/user/installations/{self.installation}/repositories/{made['id']}")
+        return {**made, "created_now": now}

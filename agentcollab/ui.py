@@ -1702,7 +1702,8 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
                           for t in library()["teams"]],
                 "laptops": [m["name"] for m in my_laptops(me)], "kinds": [k for k in DOC_KINDS if k != "skill"],
                 "add_kinds": list(DOC_KINDS),
-                "upload_mb": int(os.environ.get("AGENTCOLLAB_MAX_UPLOAD_MB", "25")), "decides": bool(me.get("decides"))}
+                "upload_mb": int(os.environ.get("AGENTCOLLAB_MAX_UPLOAD_MB", "25")), "decides": bool(me.get("decides")),
+                "github": bool(getattr(request.app.state, "github", None) and request.app.state.github.enabled)}
 
     @app.post("/app/data/project", include_in_schema=False)
     async def app_new_project(request: Request):
@@ -1717,6 +1718,14 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         if not re.fullmatch(r"[A-Za-z0-9_.\-]+", name):
             raise HTTPException(422, "a project's name is letters, digits, dots, dashes and underscores, "
                                      "with no spaces")
+        made_repo = None
+        if not repo and body.get("new_repo"):     # a new private repository on their GitHub, made for it now
+            status, got = await api(request, "POST", "/api/github/repos", json={
+                "name": name, "description": str(body.get("about") or "")[:300]})
+            if status >= 400:
+                raise HTTPException(status, f"The repository was not made, so neither was the project: "
+                                            f"{err(status, got)}")
+            repo, made_repo = got["repo"], got
         if not repo:                    # research, a campaign or advice: no code, so no repository (one can come later)
             repo = f"local/{name}"
         if not re.fullmatch(r"[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+", repo):
@@ -1729,6 +1738,9 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         if status >= 400:
             raise HTTPException(status, err(status, got) or "the project was not created")
         done, notes = [f"Project {name} created" + ("" if repo.startswith("local/") else f" for {repo}")], []
+        if made_repo:
+            done.insert(0, f"Private repository {repo} " + ("made on GitHub" if made_repo["created_now"]
+                                                            else "was already on GitHub: the project uses it"))
         if team:
             status, got = await api(request, "POST", "/api/library/team", json={
                 "team": team, "workspace": name, "prefix": f"{name}-"})

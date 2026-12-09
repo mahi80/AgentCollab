@@ -256,6 +256,12 @@ class WorkspaceIn(In):
     policy: dict = Field(default_factory=dict)
 
 
+class NewRepoIn(In):
+    name: str
+    private: bool = True
+    description: str = ""
+
+
 class RunIn(In):
     purpose: str = "work"
     tokens_in: int = 0
@@ -2780,6 +2786,22 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         await events.emit("room", store.get_room(body.name))
         return ws
 
+    @app.post("/api/github/repos")
+    async def new_repo(body: NewRepoIn, me: dict = Depends(lead)):
+        """A new private repository for a project, made where this hub's GitHub is (the app's installation, or
+        the account of its token), that the hub reaches at once."""
+        if not gh.enabled:
+            raise HTTPException(409, "GitHub is not connected: Connect GitHub first")
+        if not re.fullmatch(r"[A-Za-z0-9_.\-]{1,100}", body.name):
+            raise HTTPException(422, "a repository's name is letters, digits, dots, dashes and underscores")
+        try:
+            made = await asyncio.to_thread(gh.target.create_repo, body.name, body.private, body.description[:300])
+        except GitHubError as e:
+            raise HTTPException(502, str(e)) from e
+        await log(me["name"], "github.repo", made.get("full_name", body.name), {"created": made.get("created_now")})
+        return {"repo": made["full_name"], "url": made.get("html_url", ""), "private": made.get("private", True),
+                "created_now": made.get("created_now", False)}
+
     # ---------- tasks ----------
     @app.get("/api/tasks")
     async def tasks(response: Response, room: str | None = None, status: str | None = None,
@@ -5267,7 +5289,13 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             nxt = "repo" if got["what"] == "Build software" else "ask"
         elif step == "repo":
             repo = text.strip()
-            if coach.SKIP.match(repo) or not repo:
+            if coach.MAKE_REPO.match(repo):
+                if not gh.enabled:
+                    return coach_view(me, "GitHub isn't connected yet, so I can't make one: Connect GitHub on your "
+                                          "workspace list, or write owner/name, or say skip.", chips=["Skip"])
+                got["new_repo"] = True
+                repo = ""
+            elif coach.SKIP.match(repo) or not repo:
                 repo = ""
             elif not re.fullmatch(r"[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+", repo):
                 return coach_view(me, "Write it owner/name, as in acme/shop, or say skip.", chips=["Skip"])
@@ -5278,6 +5306,12 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             if len(asked) < 8:
                 return coach_view(me, "A little more, please: what should come out of it?")
             name = got["name"]
+            if got.get("new_repo"):
+                try:
+                    got["repo"] = (await new_repo(NewRepoIn(name=name, description=asked[:300]), me))["repo"]
+                except HTTPException as e:
+                    store.save_coach(me["name"], flow={})
+                    return coach_view(me, f"I couldn't make the repository, so I stopped there: {e.detail}")
             try:
                 await create_workspace(WorkspaceIn(name=name, repo=got.get("repo") or f"local/{name}"), me)
             except HTTPException as e:
@@ -5290,8 +5324,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             t = await ask_consult(name, ConsultIn(question=asked), me)
             more = (" Connect GitHub when you add the repository (say 'connect github')."
                     if got["what"] == "Build software" and not got.get("repo") else "")
+            made = f" Its code lives in {got['repo']}, a new private repository." if got.get("new_repo") else ""
             return coach_view(me, f"Done! Project {name} is made and #{t['id']} is under way: Consult works out the "
-                                  f"plan and asks you what to settle.{more}", action=f"room:{name}",
+                                  f"plan and asks you what to settle.{made}{more}", action=f"room:{name}",
                               chips=["What should I do next?"])
         store.save_coach(me["name"], flow={"flow": "first", "step": nxt, "got": got})
         q, chips = steps[nxt]

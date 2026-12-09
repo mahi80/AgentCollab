@@ -46,6 +46,7 @@ export default function NewProject({ onClose, onOpen }: { onClose: () => void; o
   const [named, setNamed] = useState(false);       // the person typed the name: the client's no longer fills it
   const [client, setClient] = useState("");
   const [repo, setRepo] = useState("");
+  const [newRepo, setNewRepo] = useState(false);   // make a private repository on their GitHub for it
   const [text, setText] = useState("");
   const [success, setSuccess] = useState("");
   const [outScope, setOutScope] = useState("");
@@ -84,7 +85,7 @@ export default function NewProject({ onClose, onOpen }: { onClose: () => void; o
   const read = (it?.kinds[0] || "software") as Kind;
   const work: Kind = kind || read;
   const software = work === "software";
-  const nameOk = /^[A-Za-z0-9_.-]+$/.test(name), repoOk = !repo || /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo);
+  const nameOk = /^[A-Za-z0-9_.-]+$/.test(name), repoOk = newRepo || !repo || /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo);
 
   const now = (k: string, key: string, def: string | string[]) => answers[k]?.[key] ?? def;
   // improvement work: the measures picked, for "where they are now, and where they should be"
@@ -136,8 +137,8 @@ export default function NewProject({ onClose, onOpen }: { onClose: () => void; o
     const say = (t: string) => { log.push({ text: t, state: "doing" }); setLines([...log]); };
     const end = (ok: boolean, t?: string) => { const l = log[log.length - 1]; l.state = ok ? "done" : "failed"; if (t) l.text = t; setLines([...log]); };
     try {
-      say(`Creating ${name}…`);
-      const got = await api.newProject({ name, repo: software ? repo : "", team: software && who === "team" ? team : "",
+      say(software && newRepo ? `Making a private repository and ${name}…` : `Creating ${name}…`);
+      const got = await api.newProject({ name, repo: software && !newRepo ? repo : "", new_repo: software && newRepo, about: text.split("\n")[0].slice(0, 200), team: software && who === "team" ? team : "",
         laptop: software && who === "team" ? laptop : "", max_agents: !software || who === "hub" ? most : 0, ci });
       setMade(got.room);
       end(true, got.done.join(". ") + ".");
@@ -204,11 +205,20 @@ export default function NewProject({ onClose, onOpen }: { onClose: () => void; o
               </label>
             </div>
             {software && (
-              <label>GitHub repository <span className="opt">optional: add it later</span>
-                <input value={repo} onChange={(e) => setRepo(e.target.value.trim().replace(/^https?:\/\/github\.com\//, "").replace(/\.git$/, ""))} placeholder="owner/name" disabled={busy}
-                  aria-invalid={!repoOk} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
-                {!repoOk && <span className="bad">Written owner/name, as in mahi80/shop.</span>}
-              </label>
+              <div className="repo-choice">
+                {opt?.github && (
+                  <label className="pick"><input type="checkbox" checked={newRepo} onChange={(e) => setNewRepo(e.target.checked)} disabled={busy} />
+                    <span>Create a new private repository for it <small>Made on your GitHub as {name || "its short name"}, and the agents can work in it straight away.</small></span></label>
+                )}
+                {!newRepo && (
+                  <label>{opt?.github ? "Or use a repository you have" : "GitHub repository"} <span className="opt">optional: add it later</span>
+                    <input value={repo} onChange={(e) => setRepo(e.target.value.trim().replace(/^https?:\/\/github\.com\//, "").replace(/\.git$/, ""))} placeholder="owner/name" disabled={busy}
+                      aria-invalid={!repoOk} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+                    {!repoOk ? <span className="bad">Written owner/name, as in mahi80/shop.</span>
+                      : !opt?.github && <small className="quiet">Connect GitHub on your workspace list and the hub can make one for you.</small>}
+                  </label>
+                )}
+              </div>
             )}
             <label>{software ? "What should it build?" : work === "deck" ? "What should the research answer?" : work === "campaign" ? "What is the campaign for?" : "What must be decided?"}
               <textarea rows={6} value={text} onChange={(e) => setText(e.target.value)} disabled={busy} placeholder={PLACEHOLDER[work]} />

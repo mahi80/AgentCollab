@@ -99,7 +99,8 @@ create table if not exists tenants (
     status text not null default 'active',
     plan text not null default 'free',
     created_at real not null,
-    github_installation integer
+    github_installation integer,
+    github_user text            -- the owner's own GitHub sign-in for the app, sealed: makes repositories of theirs
 );
 """
 
@@ -238,6 +239,33 @@ class Platform:
 
     def set_installation(self, slug: str, installation: int | None) -> None:
         self.db.execute("update tenants set github_installation=? where slug=?", (installation, slug))
+        if installation is None:            # gone from GitHub: their sign-in for it goes too
+            self.db.execute("update tenants set github_user=null where slug=?", (slug,))
+
+    def _github_box(self):
+        return conns.Sealed(hmac.new(self.key, b"github-user", hashlib.sha256).hexdigest())
+
+    def keep_github_user(self, slug: str, signed: dict | None) -> None:
+        self.db.execute("update tenants set github_user=? where slug=?",
+                        (self._github_box().seal(signed) if signed else None, slug))
+
+    def github_user(self, slug: str) -> str:
+        """The owner's own token for the app, renewed when it is about to run out; "" when there is none (or it
+        can no longer be renewed: they sign in again with Connect GitHub)."""
+        t = self.tenant(slug)
+        signed = self._github_box().open(t["github_user"]) if t and t.get("github_user") else {}
+        if not signed.get("access_token") or not self.github_app:
+            return ""
+        now = time.time()
+        if signed.get("expires_at") and signed["expires_at"] - now < 300:
+            if not signed.get("refresh_token") or (signed.get("refresh_expires_at") or now + 1) <= now:
+                return ""
+            try:
+                signed = self.github_app.refresh(signed["refresh_token"])
+            except GitHubError:
+                return ""
+            self.keep_github_user(slug, signed)
+        return signed["access_token"]
 
     def by_installation(self, installation: int) -> dict | None:
         rows = self.db.query("select * from tenants where github_installation=?", (int(installation),))
@@ -323,7 +351,8 @@ class Platform:
     def _make(self, t: dict):
         slug = t["slug"]
         inst = t.get("github_installation")
-        gh = self.github_app.github(inst) if self.github_app and inst else None    # None: it may connect its own
+        gh = (self.github_app.github(inst, user=lambda: self.github_user(slug))
+              if self.github_app and inst else None)    # None: it may connect its own
         app = self.make_hub(self.target(slug), self.admin_token(slug), t["owner_name"], github=gh,
                             files_dir=str(self.files_root / slug), env=self.settings(t), hosted=True,
                             limits={**PLANS.get(t["plan"], PLANS["free"]), "plan": t["plan"],
@@ -747,7 +776,9 @@ cannot afford to lose; your code lives in your own repositories.</p>
                                                                                  "workspace list."), 303)
             slug = got["t"]
             try:
-                seen = await asyncio.to_thread(me.github_app.visible_to, code) if code else set()
+                signed = await asyncio.to_thread(me.github_app.sign_in, code) if code else None
+                seen = (await asyncio.to_thread(me.github_app.installations_of, signed["access_token"])
+                        if signed else set())
             except GitHubError as e:
                 return RedirectResponse(base(request) + "/spaces?error=" + quote(str(e)), 303)
             if code and not installation_id:      # signed in, not installing: an installation they already have
@@ -767,6 +798,7 @@ cannot afford to lose; your code lives in your own repositories.</p>
                 return RedirectResponse(base(request) + "/spaces?error=" + quote(
                     f"that installation is already used by {other['slug']}"), 303)
             me.set_installation(slug, installation_id)
+            me.keep_github_user(slug, signed)  # so the hub can make new repositories of theirs
             await me.stop(slug)                # started again, acting through the installation
             return RedirectResponse(base(request) + "/spaces", 303)
 
