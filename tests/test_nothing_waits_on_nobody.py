@@ -299,7 +299,9 @@ def test_an_approved_pause_lets_another_copy_of_the_agent_take_the_task(admin, a
     first.claim()
     first.record_run(t["id"], "work", 900, 200, 5, 1)            # over its budget while that copy holds it
     held = admin.task(t["id"])
-    assert held["status"] == "blocked" and held["claimed_instance"] == first.instance
+    # the hub keeps a shortened instance name (a macOS runner's host name is long)
+    assert held["status"] == "blocked" and held["claimed_instance"]
+    assert first.instance.startswith(held["claimed_instance"])
     pause = [a for a in admin.approvals("pending") if a["kind"] == "policy"]
     admin.decide(pause[0]["id"], True)
     back = admin.task(t["id"])
