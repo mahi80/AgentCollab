@@ -30,11 +30,11 @@ def test_spend_keeps_model_and_agent_and_old_tables_gain_them(tmp_path):
     g.record("acme", "openrouter", "anthropic/claude-sonnet-5.5", "alice", {"in": 600, "out": 400})
     g.record("acme", "openrouter", "qwen/qwen3-coder", "bob", {"in": 1000, "out": 0})
     by_model = {m["name"]: m["credits"] for m in g.spend_by("acme", "model", 0)}
-    assert by_model["anthropic/claude-sonnet-5.5"] == 3000 and by_model["qwen/qwen3-coder"] == 400
+    assert by_model["anthropic/claude-sonnet-5.5"] == 4000 and by_model["qwen/qwen3-coder"] == 400
     assert by_model[""] == 5                                      # from before the columns
     assert [a["name"] for a in g.spend_by("acme", "agent", 0)][0] == "alice"
     days = g.daily("acme", 14)
-    assert len(days) == 14 and days[-1]["credits"] == 3405 and sum(d["credits"] for d in days) == 3405
+    assert len(days) == 14 and days[-1]["credits"] == 4405 and sum(d["credits"] for d in days) == 4405
 
 
 def test_the_owner_sees_usage_and_strangers_do_not(made):  # noqa: F811

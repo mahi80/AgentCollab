@@ -238,9 +238,9 @@ def test_a_paid_plan_carries_on_as_extra_usage(gw, monkeypatch):
 def test_a_stronger_model_spends_more_of_the_allowance(gw):
     p, c, token, seen, slug = gw
     url = f"{at(slug)}/llm/openai/v1/chat/completions"
-    c.post(url, headers={"x-api-key": token}, json={"model": "claude-sonnet-5-5"})           # 10 tokens, 3 a token
+    c.post(url, headers={"x-api-key": token}, json={"model": "claude-sonnet-5-5"})           # 10 tokens, 4 a token
     c.post(url, headers={"x-api-key": token}, json={"model": "qwen/qwen3-coder"})            # 10 tokens, 0.4
-    assert p.gateway.window(slug, 3600) == 30 + 4
+    assert p.gateway.window(slug, 3600) == 40 + 4
     assert p.gateway.used(slug)["tokens"] == 20                                             # tokens kept as tokens
 
 

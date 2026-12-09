@@ -22,9 +22,11 @@ def test_a_model_dearer_than_its_rate_is_flagged():
     assert set(seen) == {"nemotron", "qwen3-coder", "sonnet"} and seen["sonnet"]["in"] == 2.0
     d = {x["key"]: x for x in credits.drift(seen, credits.RATES)}
     assert d["nemotron"]["costs"] == 1.0 and not d["nemotron"]["flag"]
-    assert d["sonnet"]["costs"] == 3.33 and not d["sonnet"]["flag"]            # 3.33 against 3: within 15%
+    assert d["sonnet"]["costs"] == 3.33 and d["sonnet"]["flag"]                # 3.33 against 4: more than 15% apart
+    assert not {x["key"]: x for x in credits.drift(credits.prices_of(models(2.0, 12.0)["data"]),
+                                                   credits.RATES)}["sonnet"]["flag"]   # 3.9 against 4: close
     dearer = {x["key"]: x for x in credits.drift(credits.prices_of(models(4.0, 20.0)["data"]), credits.RATES)}
-    assert dearer["sonnet"]["costs"] == 6.67 and dearer["sonnet"]["flag"] and dearer["sonnet"]["off"] > 1
+    assert dearer["sonnet"]["costs"] == 6.67 and dearer["sonnet"]["flag"] and dearer["sonnet"]["off"] > 0.5
 
 
 def test_the_platform_checks_daily_and_may_follow(tmp_path):

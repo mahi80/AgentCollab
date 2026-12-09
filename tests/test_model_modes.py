@@ -14,9 +14,9 @@ PRO = {"projects": 20, "agents": 40, "people": 15, "window": 500_000, "week": 2_
 def test_a_mode_says_what_it_costs():
     q = credits.quote("accurate", 2_000_000, 62_500)
     open_, claude = q["models"]
-    assert open_["model"] == "anthropic/claude-sonnet-5.5" and open_["credits"] == 3.0
-    assert open_["week_tokens"] == 666_666 and open_["extra_per_m"] == 187_500       # ₹1,875 per 1M tokens
-    assert claude["model"] == "claude-opus-5-5" and claude["credits"] == 6.0
+    assert open_["model"] == "anthropic/claude-sonnet-5.5" and open_["credits"] == 4.0
+    assert open_["week_tokens"] == 500_000 and open_["extra_per_m"] == 250_000       # ₹2,500 per 1M tokens
+    assert claude["model"] == "claude-opus-5-5" and claude["credits"] == 8.0
     fast = credits.quote("fast", 2_000_000, 62_500)["models"][0]
     assert fast["model"] == "qwen/qwen3-coder" and fast["week_tokens"] == 5_000_000 and fast["extra_per_m"] == 25_000
     assert credits.quote("nope", None, None)["mode"] == "balanced"
@@ -34,7 +34,7 @@ def test_a_lead_chooses_and_the_hub_prices_it(database, tmp_path):
         assert c.get("/api/workspaces/shop/model", headers=H).json()["mode"] == "accurate"
         assert c.put("/api/workspaces/shop", headers=H, json={"model": "turbo"}).status_code in (400, 422)
         it = c.post("/api/workspaces/shop/consult/intake", headers=H, json={"question": "Build a web app"}).json()
-        assert it["model"]["label"] == "Accurate" and it["model"]["models"][0]["extra_per_m"] == 187_500
+        assert it["model"]["label"] == "Accurate" and it["model"]["models"][0]["extra_per_m"] == 250_000
 
 
 def test_agents_use_the_projects_mode(admin, agent):

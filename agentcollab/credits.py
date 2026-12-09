@@ -2,7 +2,7 @@
 whichever model is used.
 
 Nemotron 3 Ultra, the platform's default, is 1 credit a token. A model that costs the platform more counts for more
-(Claude Sonnet 3, Opus 6), a cheaper one for less (Qwen3 Coder 0.4, Claude Haiku 0.2), roughly in proportion to what
+(Claude Sonnet 4, Opus 8), a cheaper one for less (Qwen3 Coder 0.4, Claude Haiku 0.2), roughly in proportion to what
 each costs per token on its provider. The platform's owner may change them without a release:
 
     AGENTCOLLAB_GATEWAY_CREDITS='{"sonnet": 2.5, "qwen3-coder": 0.5}'
@@ -21,8 +21,8 @@ RATES: dict[str, float] = {
     "qwen3-coder": 0.4,
     "qwen": 0.4,
     "haiku": 0.2,
-    "sonnet": 3.0,
-    "opus": 6.0,
+    "sonnet": 4.0,
+    "opus": 8.0,
     "fable": 12.0,
     "glm": 1.0,
     "kimi": 1.2,

@@ -420,8 +420,8 @@ whichever model an agent uses. Credits are a model's tokens at its rate:
 | Claude Haiku | 0.2 | quick drafts, sorting, summaries |
 | Qwen3 Coder | 0.4 | everyday code: features, fixes, tests |
 | Nemotron 3 Ultra (default) | 1 | research, decks, posts, planning |
-| Claude Sonnet | 3 | code that must be right, client deliverables |
-| Claude Opus | 6 | hard architecture, final reviews |
+| Claude Sonnet | 4 | code that must be right, client deliverables |
+| Claude Opus | 8 | hard architecture, final reviews |
 
 The owner changes rates with `AGENTCOLLAB_GATEWAY_CREDITS='{"sonnet": 2.5}'`. Once a day the platform reads what the models cost from OpenRouter's public price list (Claude included, at Anthropic's prices) and shows each against its rate on the owner console, marking any that moved more than 15%; with `AGENTCOLLAB_GATEWAY_CREDITS_AUTO=1` the rates follow the prices by themselves. A model none of these names matches
 counts as its provider's default (Anthropic and OpenAI 3, OpenRouter 1). Extra usage is billed per million credits.
@@ -435,8 +435,8 @@ Under **Team → Model** a lead picks how strong (and how costly) the project's 
 | Mode | Hermes, Qwen Code, the hub | Claude Code agents | Credits a token |
 |---|---|---|---|
 | Fast | Qwen3 Coder | Claude Haiku | 0.4 / 0.2 |
-| Balanced (default) | Nemotron 3 Ultra | Claude Sonnet | 1 / 3 |
-| Accurate | Claude Sonnet 5.5 (via OpenRouter) | Claude Opus | 3 / 6 |
+| Balanced (default) | Nemotron 3 Ultra | Claude Sonnet | 1 / 4 |
+| Accurate | Claude Sonnet 5.5 (via OpenRouter) | Claude Opus | 4 / 8 |
 
 Each mode shows what a week of the workspace's plan buys on it and what a million tokens past the plan costs, and
 Consult shows the same for the project's mode before work starts. Agents on the platform's models pick it up on
