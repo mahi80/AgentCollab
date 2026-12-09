@@ -225,3 +225,18 @@ def test_new_project_makes_its_repository(made):
         r = c.post("/api/github/repos", json={"name": "shop"})
         assert r.status_code == 200 and r.json()["repo"] == "mahi/shop" and r.json()["private"]
         assert c.post("/api/github/repos", json={"name": "bad name"}).status_code == 422
+
+
+def test_the_coach_says_in_plain_words_how_to_connect_github_on_the_platform(made):
+    p, browser, sign_in, calls = made
+    hub = browser.portal.call(p.hub, "acme")
+    with TestClient(hub, base_url=f"http://acme.{DOMAIN}") as c:
+        h = {"X-Agent-Token": p.admin_token("acme")}
+        said = c.post("/api/coach", headers=h, json={"text": "connect github"}).json()["say"]
+        assert "needs no token" in said and f"https://app.{DOMAIN}/spaces" in said and "Fine-grained" not in said
+    browser.get("/github/installed", params={"installation_id": 77, "state": connect(browser), "code": "c"})
+    hub = browser.portal.call(p.hub, "acme")
+    with TestClient(hub, base_url=f"http://acme.{DOMAIN}") as c:
+        said = c.post("/api/coach", headers={"X-Agent-Token": p.admin_token("acme")},
+                      json={"text": "connect github"}).json()["say"]
+        assert "already connected" in said

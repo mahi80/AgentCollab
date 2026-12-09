@@ -5211,6 +5211,21 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     async def coach_connect(me: dict, kind: str, answer: str | None) -> dict:
         """One turn of connecting a tool: take the answer to the field asked, save it at once, ask the next."""
         label = conns.KINDS[kind]["label"]
+        if kind == "github" and hosted:   # on the platform GitHub comes through its app: no token to paste
+            store.save_coach(me["name"], flow={})
+            home = app.state.platform_signin.split("/go/")[0]
+            where = f"{home}/spaces" if home else "your workspace list"
+            if gh.enabled:
+                return coach_view(me, "GitHub is already connected. To let me reach more repositories, or to "
+                                      f"connect another account, open {where} and click Connect GitHub again.")
+            if not is_admin(me):
+                return coach_view(me, "Connecting GitHub is for the owner of this workspace: ask them to click "
+                                      "Connect GitHub on their workspace list.")
+            return coach_view(me, "Connecting GitHub takes a minute and needs no token:\n"
+                                  f"1. Open {where}.\n2. Click **Connect GitHub** next to this workspace.\n"
+                                  "3. Sign in to GitHub and choose which repositories I may use (all of them is "
+                                  "simplest).\nYou come straight back here. After that I can work in your "
+                                  "repositories and make a new private one for each project.")
         own = kind in SOCIAL           # a social account is the person's own: anyone connects theirs
         if not own and not is_admin(me):
             store.save_coach(me["name"], flow={})
