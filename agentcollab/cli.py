@@ -446,6 +446,8 @@ def cmd_sandbox(args) -> None:
     for flag, key in ((args.compose, "compose"), (args.test, "test"), (args.service, "service")):
         if flag is not None:
             cfg[key] = flag
+    if args.on_host:
+        cfg["on_host"] = True
     for flag, key in ((args.required, "required"), (args.verify, "verify")):
         if flag is not None:
             cfg[key] = flag == "on"
@@ -484,7 +486,9 @@ def cmd_sandbox_try(args) -> None:
         if flag is not None:
             cfg[key] = flag
     try:
-        cfg = sandboxes.check_config({**cfg, "up_timeout": args.up_timeout}) if cfg else {"up_timeout": args.up_timeout}
+        # you run this yourself, on your own machine: a test without a service runs here, as you asked
+        cfg = (sandboxes.check_config({**cfg, "up_timeout": args.up_timeout, "on_host": not cfg.get("service")})
+               if cfg else {"up_timeout": args.up_timeout})
     except sandboxes.StoreError as e:
         sys.exit(f"error: {e}")
     rec = sandboxes.run_once(repo, cfg, "try", os.getpid() % 100000)
@@ -1359,6 +1363,8 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--compose", help="compose file in the repo (default compose.sandbox.yml)")
     s.add_argument("--test", help="command run against the sandbox, e.g. 'pytest -q tests/integration'")
     s.add_argument("--service", help="run the test inside this service instead of on the worker's machine")
+    s.add_argument("--on-host", action="store_true",
+                   help="run the test on the worker's machine itself, with its files and network (no --service)")
     s.add_argument("--required", choices=["on", "off"], help="a passing run is needed for MR, PR and merge")
     s.add_argument("--verify", choices=["on", "off"],
                    help="the reviewing agent must run the change in its own sandbox before it can approve")

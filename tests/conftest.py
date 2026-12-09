@@ -126,6 +126,10 @@ class FakeGitHub:
                   "state": "open"}
             self.prs[self.n] = pr
             return httpx.Response(201, json=pr)
+        if m == "GET" and path.endswith("/pulls"):          # open pull requests, by head ("owner:branch")
+            head = req.url.params.get("head", "").split(":", 1)[-1]
+            return httpx.Response(200, json=[pr for pr in self.prs.values()
+                                              if pr["state"] == "open" and (not head or pr["head"]["ref"] == head)])
         if m == "GET" and "/pulls/" in path:
             pr = self.prs[int(parts[-1])]
             if req.headers.get("accept") == "application/vnd.github.diff":

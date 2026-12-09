@@ -9,7 +9,13 @@ secrets, the mail, CRM and alert credentials. Those are left out of every agent'
 A compose file can read the environment it is started with (${VAR}), so `docker compose` is started with the same
 filtered environment: what the operator set in their own shell for a project (ACCEPT_EULA=Y) still reaches it.
 
+Beyond the hub's own settings, anything that looks like a credential is left out too (a name ending in _TOKEN,
+_KEY, _SECRET, _PASSWORD or _CREDENTIALS, PGPASSWORD, a database URL): GITHUB_TOKEN, GH_TOKEN, JIRA_TOKEN, a cloud
+key. The one kind kept is a model CLI's own (ANTHROPIC_API_KEY, OPENAI_API_KEY, CLAUDE_CODE_OAUTH_TOKEN...),
+which it cannot work without.
+
     AGENTCOLLAB_AGENT_ENV_DENY   more names (or prefixes ending in *) to leave out, comma-separated
+    AGENTCOLLAB_AGENT_ENV_ALLOW  names (or prefixes ending in *) to pass on even so, e.g. AWS_* for Bedrock
 """
 from __future__ import annotations
 
@@ -21,16 +27,33 @@ HUB_ONLY = re.compile(
     r"^AGENTCOLLAB_(ADMIN_TOKEN|DATABASE_URL|METRICS_TOKEN|WEBHOOK_SECRET|JIRA_WEBHOOK_SECRET|HUBSPOT_TOKEN"
     r"|SMTP_PASSWORD|ALERT_[A-Z_]+|CONNECT_[A-Z_]+|GOOGLE_CLIENT_SECRET|OIDC_CLIENT_SECRET|ATLASSIAN_TOKEN"
     r"|[A-Z_]*_SECRET)$")
-def _denied(env) -> list[str]:
-    return [x.strip() for x in (env.get("AGENTCOLLAB_AGENT_ENV_DENY") or "").split(",") if x.strip()]
+# anything named like a credential, whoever set it
+CREDENTIAL = re.compile(r"(^|_)(TOKEN|KEY|SECRET|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?|PAT)$"
+                        r"|^PGPASSWORD$|(^|_)DATABASE_URL$|^GIT_ASKPASS$|^SSH_PRIVATE_KEY")
+# a model CLI's own key, which it needs: the provider's API key or sign-in token
+MODEL_KEY = re.compile(r"^(ANTHROPIC|OPENAI|OPENROUTER|GEMINI|GOOGLE_GENAI|DASHSCOPE|QWEN|DEEPSEEK|MISTRAL|GROQ|XAI"
+                       r"|MOONSHOT|NOUS|HERMES)_[A-Z0-9_]*(API_KEY|AUTH_TOKEN|KEY)$"
+                       r"|^CLAUDE_CODE_OAUTH_TOKEN$|^GOOGLE_API_KEY$")
+
+
+def _names(env, setting: str) -> list[str]:
+    return [x.strip() for x in (env.get(setting) or "").split(",") if x.strip()]
+
+
+def _listed(name: str, names: list[str]) -> bool:
+    return any(name.startswith(x[:-1]) if x.endswith("*") else name == x for x in names)
 
 
 def for_agents(env=None) -> dict:
-    """This environment without the hub's secrets, for an agent's CLI or a project's test command."""
+    """This environment without the hub's secrets or anyone's credentials, for an agent's CLI or a project's test
+    command; a model CLI's own key stays."""
     env = dict(os.environ if env is None else env)
-    extra = _denied(env)
+    deny, allow = _names(env, "AGENTCOLLAB_AGENT_ENV_DENY"), _names(env, "AGENTCOLLAB_AGENT_ENV_ALLOW")
 
     def out(name: str) -> bool:
-        return bool(HUB_ONLY.match(name)) or any(
-            name.startswith(x[:-1]) if x.endswith("*") else name == x for x in extra)
+        if HUB_ONLY.match(name) or _listed(name, deny):
+            return True
+        if MODEL_KEY.match(name) or _listed(name, allow):
+            return False
+        return bool(CREDENTIAL.search(name))
     return {k: v for k, v in env.items() if not out(k)}

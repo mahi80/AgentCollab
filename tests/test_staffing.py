@@ -577,3 +577,15 @@ def test_a_cli_that_is_not_signed_in_is_said_and_cleared(machine, admin, hub_app
     for said in ("Failed to authenticate: OAuth session expired and could not be refreshed",   # CardFlow's WSL
                  'API Error: 401 {"error":{"message":"OAuth access token has been revoked."}}'):
         assert hub_module.SIGNED_OUT.search(said), said
+
+
+def test_a_failed_or_dropped_task_does_not_keep_a_project_unfinished(admin, hub_app):
+    """A supervising lead stayed running, and spending, while the only tasks left had failed or been dropped."""
+    store = hub_app.state.store
+    admin.create_workspace("calm", "mahi80/calm")
+    a, b, c = (admin.create_task("calm", x) for x in ("one", "two", "three"))
+    assert store.unfinished("calm") == 3
+    store.update_task(a["id"], status="failed")
+    store.update_task(b["id"], status="dropped")
+    store.update_task(c["id"], status="done")
+    assert store.unfinished("calm") == 0

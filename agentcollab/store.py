@@ -254,6 +254,7 @@ create table if not exists tasks(
     reviewed_sha text,                            -- the PR head the approving review saw
     read_by text not null default '{}',           -- review tasks: who read which PR head ({reader: sha})
     claimed_instance text,                        -- which running copy holds it
+    claimed_at real,                              -- when that copy took it: a lease is renewed up to MAX_RUN after
     lease_expires real,                           -- claim expires unless the holder heartbeats
     attempts integer not null default 0,
     env_retries integer not null default 0,       -- times the hub tried it again after a laptop or sign-in problem
@@ -447,7 +448,8 @@ create table if not exists deployments(
     detail text not null default '',
     requested_by text not null,
     created_at real not null,
-    updated_at real not null
+    updated_at real not null,
+    ref text                                      -- the branch or commit a workflow was started on (mode github)
 );
 create table if not exists links(               -- twin registry: a hub object and its counterpart in a real system
     id integer primary key,
@@ -585,6 +587,8 @@ class Store:
                  max_attempts: int = MAX_ATTEMPTS):
         self._cols: set[str] | None = None
         self.lease_seconds = lease_seconds
+        # the longest one run may hold a task on its heartbeat alone (the worker's own timeout is 30 minutes)
+        self.max_run = float(os.environ.get("AGENTCOLLAB_MAX_RUN_SECONDS") or 4 * 3600)
         self.max_attempts = max_attempts
         self.path = path                      # a SQLite file path or a postgresql:// URL
         self._lock = threading.RLock()
@@ -1566,7 +1570,7 @@ class Store:
                 if self._can_take(t, agent) is None:
                     fields: dict[str, Any] = {"status": "claimed", "claimed_by": agent_name,
                                               "claimed_instance": instance, "attempts": t["attempts"] + 1,
-                                              "lease_expires": _now() + self.lease_seconds}
+                                              "lease_expires": _now() + self.lease_seconds, "claimed_at": _now()}
                     if t["workspace"] and not t["branch"] and t["kind"] in ("work", "fix", "cherry-pick"):
                         key = f"{t['jira_key']}-" if t.get("jira_key") else ""  # Jira links branches by issue key
                         fields["branch"] = f"agent/{agent_name}/{key}t{t['id']}-{slug(t['title'])}"
@@ -1609,23 +1613,36 @@ class Store:
         log = (t["progress"] + f"\n[{stamp}Z] {note}").strip()
         self._x("update tasks set progress=? where id=?", (log[-8000:], tid))
 
+    def _lease_until(self, claimed_at: float | None) -> float:
+        """A lease from now, but never past MAX_RUN after the run began: a request proves the copy is alive, not
+        that its CLI is still getting anywhere, and a wedged CLI next to a live heartbeat held its task for ever."""
+        until = _now() + self.lease_seconds
+        return min(until, claimed_at + self.max_run) if claimed_at else until
+
     def renew_lease(self, tid: int, agent: str, instance: str | None = None, note: str | None = None) -> dict:
         t = self.require_task(tid)
         if t["claimed_by"] != agent:
             raise StoreError(f"task {tid} is held by {t['claimed_by']}, not {agent}", 409)
         fields: dict[str, Any] = {}
         if t["status"] == "claimed":
-            fields["lease_expires"] = _now() + self.lease_seconds
+            fresh = bool(instance) and instance != t["claimed_instance"]     # another copy takes it up: a new run
+            started = _now() if fresh or not t.get("claimed_at") else t["claimed_at"]
+            fields["lease_expires"] = self._lease_until(started)
             if instance:
                 fields["claimed_instance"] = instance
+            if started != t.get("claimed_at"):
+                fields["claimed_at"] = started
         if note:
             self.note(tid, f"{agent}: {note}")
         return self.update_task(tid, **fields) if fields else self.require_task(tid)
 
     def renew_instance_leases(self, agent: str, instance: str) -> None:
-        """Any request from an instance proves it is alive: extend the leases of the tasks it holds."""
-        self._x("update tasks set lease_expires=? where status='claimed' and claimed_by=? and claimed_instance=?",
-                (_now() + self.lease_seconds, agent, instance))
+        """Any request from an instance proves it is alive: extend the leases of the tasks it holds, up to MAX_RUN
+        after each one's run began."""
+        until = _now() + self.lease_seconds
+        self._x("update tasks set lease_expires=case when claimed_at is not null and claimed_at+?<? "
+                "then claimed_at+? else ? end where status='claimed' and claimed_by=? and claimed_instance=?",
+                (self.max_run, until, self.max_run, until, agent, instance))
 
     @_atomic
     def expire_leases(self) -> list[dict]:
@@ -1899,7 +1916,7 @@ class Store:
         return dict(r[0])
 
     def update_deployment(self, did: int, **fields) -> dict:
-        allowed = {"status", "url", "detail"}
+        allowed = {"status", "url", "detail", "ref"}
         if set(fields) - allowed:
             raise StoreError("bad deployment fields")
         cols = ", ".join(f"{k}=?" for k in fields)
@@ -2518,9 +2535,11 @@ class Store:
         return [t for t in (_row(r) for r in rows) if self._deps_done(t)]
 
     def unfinished(self, workspace: str) -> int:
-        """How many of a project's tasks are not done yet, whatever holds them up."""
-        return self._q("select count(*) as n from tasks where workspace=? and status not in ('done', 'merged')",
-                       (workspace,))[0]["n"]
+        """How many of a project's tasks an agent could still move: not settled, and not failed (a failed task
+        waits for a person). Counting those kept a supervising lead running, and spending, on an empty board."""
+        ended = (*SETTLED, "failed")
+        return self._q(f"select count(*) as n from tasks where workspace=? and status not in "  # noqa: S608 # nosec B608 (fixed names)
+                       f"({','.join('?' * len(ended))})", (workspace, *ended))[0]["n"]
 
     def why_not(self, task: dict, agent: dict) -> str | None:
         """Why this agent cannot take the task; None when it can."""
@@ -2619,6 +2638,46 @@ class Store:
             "update approvals set status=?, decided_by=?, reason=?, decided_at=? where id=?",
             ("approved" if approve else "rejected", by, reason, _now(), aid),
         )
+        return self.get_approval(aid)
+
+    def sweep(self, now: float | None = None, keep_days: float | None = None) -> dict[str, int]:
+        """What the hub no longer needs, so the database does not grow for ever. Always: the stored patch of a
+        task that ended a week ago, and the hub's own notes about tasks and approvals that are over (merge tries,
+        who was told). With keep_days (AGENTCOLLAB_RETENTION_DAYS): also the audit log, room messages, decided
+        approvals and run records older than that. Nothing of a task that is still going is touched."""
+        now = now or _now()
+        ended = (*SETTLED, "failed")
+        marks = ",".join("?" * len(ended))
+        out: dict[str, int] = {}
+        with self.transaction():
+            out["patches"] = self._x(
+                f"delete from patches where task_id in (select id from tasks where status in ({marks}) "  # noqa: S608 # nosec B608 (fixed names)
+                "and updated_at<?)", (*ended, now - 7 * 86400))
+            over_tasks = {r["id"] for r in self._q(f"select id from tasks where status in ({marks})", ended)}  # noqa: S608 # nosec B608
+            over_asks = {r["id"] for r in self._q("select id from approvals where status!='pending'")}
+            gone = 0
+            for r in self._q("select key from memory where agent='agentcollab' and updated_at<?", (now - 86400,)):
+                kind, _, ident = r["key"].partition(":")
+                done = (kind in ("merge-tries", "merge-refused", "open-said", "conflict-seen") and ident.isdigit()
+                        and int(ident) in over_tasks) or (kind == "to-people" and ident.isdigit()
+                                                         and int(ident) in over_asks)
+                if done:
+                    gone += self._x("delete from memory where agent='agentcollab' and key=?", (r["key"],))
+            out["notes"] = gone
+            if keep_days:
+                cut = now - keep_days * 86400
+                out["audit"] = self._x("delete from audit where created_at<?", (cut,))
+                out["messages"] = self._x("delete from messages where created_at<?", (cut,))
+                out["approvals"] = self._x("delete from approvals where status!='pending' and "
+                                           "coalesce(decided_at, created_at)<?", (cut,))
+                out["runs"] = self._x(f"delete from task_runs where task_id in (select id from tasks where status "  # noqa: S608 # nosec B608
+                                      f"in ({marks}) and updated_at<?)", (*ended, cut))
+        return out
+
+    def reopen_approval(self, aid: int) -> dict:
+        """An approval whose effect could not be saved: pending again, to be answered again."""
+        self._x("update approvals set status='pending', decided_by=null, reason='', decided_at=null where id=?",
+                (aid,))
         return self.get_approval(aid)
 
     # ---------- memory ----------

@@ -64,6 +64,13 @@ def check_config(cfg: dict) -> dict:
         raise StoreError("sandbox.service must be the name of a service in the compose file")
     if service:
         out["service"] = service
+    elif test:
+        # without a service the command runs on the machine itself, in the branch's checkout, with that machine's
+        # files and network: say so on purpose. Settings saved before this keep working as they were.
+        if not cfg.get("on_host"):
+            raise StoreError("sandbox.test runs inside a service of the compose file: set sandbox.service (as the "
+                             "starters do), or set sandbox.on_host to true to run it on the machine itself")
+        out["on_host"] = True
     out["required"] = bool(cfg.get("required", False))   # the author's worker must record a passing run
     out["verify"] = bool(cfg.get("verify", False))       # the reviewing agent must run the change itself, too
     for key, default, low, high in (("timeout", 900, 10, 7200), ("up_timeout", 300, 10, 3600)):
