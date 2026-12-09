@@ -238,3 +238,12 @@ def test_the_server_starts_the_platform_when_a_domain_is_set(tmp_path, monkeypat
     monkeypatch.setenv("AGENTCOLLAB_PLATFORM_KEY", "short")
     with pytest.raises(RuntimeError, match="at least 32"):
         plat.from_env()
+
+
+def test_a_proxy_is_told_which_addresses_may_have_certificates(made):
+    p, browser, sign_in, space, enter = made
+    sign_in("mahi@example.com")
+    acme = space("acme")
+    ok = lambda d: browser.get("/tls/allowed", params={"domain": d}).status_code == 200  # noqa: E731
+    assert ok(DOMAIN) and ok(f"app.{DOMAIN}") and ok(f"www.{DOMAIN}") and ok(f"{acme}.{DOMAIN}")
+    assert not ok(f"nobody.{DOMAIN}") and not ok(f"a.{acme}.{DOMAIN}") and not ok("example.org") and not ok("")

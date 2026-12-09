@@ -545,6 +545,19 @@ class Platform:
         async def healthz():
             return {"ok": True, "platform": me.domain, "workspaces": len(me.tenants()), "running": len(me.hubs)}
 
+        @app.get("/tls/allowed", include_in_schema=False)
+        async def tls_allowed(domain: str = ""):
+            """For a proxy that gets HTTPS certificates as addresses are first visited (Caddy's on-demand TLS):
+            yes for the platform's own addresses and for workspaces that exist, no for anything else, so nobody
+            can make the server ask for certificates of names that are not ours."""
+            host = domain.lower().rstrip(".")
+            if host in (me.domain, f"app.{me.domain}", f"www.{me.domain}"):
+                return {"ok": True}
+            slug = me.slug_of(host)
+            if slug and "." not in slug and me.tenant(slug):
+                return {"ok": True}
+            return JSONResponse({"ok": False}, status_code=404)
+
         @app.get("/", response_class=HTMLResponse)
         async def landing(request: Request, error: str = ""):
             email = me.who(request)

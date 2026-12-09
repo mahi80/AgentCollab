@@ -55,7 +55,7 @@ jobs:
     # stand-in docker. Real containers and the agent CLIs themselves are Linux business here (see README: Platforms).
     name: tests on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30        # Windows takes 16 to 20 minutes on a busy day
     strategy:
       fail-fast: false
       matrix:
@@ -171,6 +171,34 @@ jobs:
         working-directory: deploy/public
         env:
           DOMAIN: localhost
+        run: |
+          docker compose logs --no-color --tail 80 || true
+          docker compose down -v
+
+      - name: "platform stack: the hosted platform behind Caddy, a certificate per address only for its own"
+        working-directory: deploy/platform
+        run: |
+          cp .env.example .env
+          sed -i -e 's/^DOMAIN=.*/DOMAIN=localhost/' -e 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=ci-postgres-password/' \
+                 -e 's/^AGENTCOLLAB_PLATFORM_KEY=.*/AGENTCOLLAB_PLATFORM_KEY=ci-platform-key-0123456789abcdef/' .env
+          echo "TLS_ISSUER=internal" >> .env       # Caddy's own CA: no Let's Encrypt in CI
+          docker compose up -d --build --wait
+          at() { curl -ksf --resolve "$1:443:127.0.0.1" "https://$1$2"; }
+          healthy() { at app.localhost /healthz 2>/dev/null | grep -q '"platform":"localhost"'; }
+          for i in $(seq 1 40); do healthy && break; sleep 2; done; healthy
+          at localhost /healthz | grep -q '"ok":true'
+          at app.localhost /pricing | grep -q "Plans that refill"
+          # an address that is not the platform's and no workspace's gets no certificate at all
+          if curl -ks --max-time 10 --resolve nobody.localhost:443:127.0.0.1 https://nobody.localhost/ -o /dev/null; then
+            echo "a certificate was issued for an address that is not ours"; exit 1; fi
+          if curl -s --max-time 3 http://127.0.0.1:8765/healthz; then echo "the platform must not be published"; exit 1; fi
+          if (exec 3<>/dev/tcp/127.0.0.1/5432) 2>/dev/null; then echo "PostgreSQL must not be published"; exit 1; fi
+          docker compose exec -T backup sh /backup.sh now
+          ls -l backups; ls backups/vajra-*.dump backups/files-*.tar.gz
+
+      - name: "platform stack: logs, then remove it"
+        if: always()
+        working-directory: deploy/platform
         run: |
           docker compose logs --no-color --tail 80 || true
           docker compose down -v

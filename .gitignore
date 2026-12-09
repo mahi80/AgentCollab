@@ -11,3 +11,4 @@ venv/
 agentcollab-files/
 coverage.xml
 .coverage
+deploy/platform/backups/

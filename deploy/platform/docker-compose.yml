@@ -1,0 +1,90 @@
+# The hosted platform (Vajra) on one server of your own: AWS Lightsail or EC2, an Azure VM, or any Linux box with
+# Docker. Caddy answers on 80 and 443 for the domain, app.<domain> and every workspace's <name>.<domain>, getting each
+# address its HTTPS certificate the first time it is visited, and only for addresses the platform says are its own.
+# The platform and PostgreSQL sit on a private network with no published ports; backups run every night.
+#   cp .env.example .env      # fill it in (README.md says where each value comes from)
+#   docker compose up -d --build
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: vajra
+      POSTGRES_DB: vajra
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_INITDB_ARGS: --encoding=UTF8
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U vajra -d vajra"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  platform:
+    build: ../..
+    image: vajra-platform:latest
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file: .env                  # the platform's own settings: domain, key, Google, models, GitHub App, PhonePe
+    environment:                    # these are the stack's, whatever .env says
+      AGENTCOLLAB_PLATFORM_DOMAIN: ${DOMAIN:?set DOMAIN, e.g. vajra.ink}
+      AGENTCOLLAB_DATABASE_URL: postgresql://vajra@postgres:5432/vajra
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}   # kept out of the URL: no URL-encoding needed
+      AGENTCOLLAB_FILES: /data/files
+      AGENTCOLLAB_TRUSTED_PROXIES: "*"   # only Caddy can reach it (no published ports)
+      AGENTCOLLAB_HOST: 0.0.0.0
+      AGENTCOLLAB_PORT: "8765"
+    volumes:
+      - platform-files:/data
+    networks: [internal]
+    expose: ["8765"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8765/healthz')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      platform:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+      TLS_ISSUER: ${TLS_ISSUER:-}    # empty: Let's Encrypt; "internal": Caddy's own CA (tests, a server with no DNS)
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    networks: [internal]
+
+  backup:                           # every night: the database and the files, 14 days kept, in ./backups
+    image: postgres:18
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./backups:/backups
+      - platform-files:/data:ro
+      - ./backup.sh:/backup.sh:ro
+    entrypoint: ["sh", "/backup.sh"]
+    networks: [internal]
+
+networks:
+  internal: {}
+volumes:
+  postgres-data:
+  platform-files:
+  caddy-data:

@@ -1,0 +1,27 @@
+{
+	# a certificate is asked for only when the platform says the address is its own: the domain, app., www.
+	# and workspaces that exist (GET /tls/allowed?domain=...)
+	on_demand_tls {
+		ask http://platform:8765/tls/allowed
+	}
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN}, *.{$DOMAIN} {
+	tls {$TLS_ISSUER} {
+		on_demand
+	}
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	# live updates (server-sent events) and the model gateway's streams must not be buffered
+	@stream path /ui/events /api/events* /llm/*
+	reverse_proxy @stream platform:8765 {
+		flush_interval -1
+	}
+	reverse_proxy platform:8765
+}
