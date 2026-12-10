@@ -83,7 +83,7 @@ class FakeClient:
     url = "https://acme.x"
 
     def machine_projects(self, name):
-        return [{"name": "shop", "repo": "o/shop"}]
+        return [{"name": "shop", "repo": "o/shop"}, {"name": "advice", "repo": "local/advice"}]
 
 
 def test_a_worker_without_docker_has_its_own_home_and_clone(tmp_path):
@@ -102,6 +102,7 @@ def test_a_worker_without_docker_has_its_own_home_and_clone(tmp_path):
         d = runner.ProcessDaemon(FakeClient(), {}, name="hosted-render", workspace=ws, image_clis=("claude",),
                                  log_dir=tmp_path / "logs", work_dir=tmp_path / "work", log=lambda *_: None)
         d.refresh(force=True)
+        assert list(d.repos) == ["shop"]                          # the hub's own work is not served here
         r = Running(agent="shop-backend", workspace="shop", want=("claude", 1, False))
         d._starting = r
         argv = d.argv({"preset": "claude", "parallel": 1, "ask_permission": False}, "shop")

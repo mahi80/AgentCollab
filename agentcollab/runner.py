@@ -237,7 +237,9 @@ class HostedDaemon(Daemon):
         if not force and now - self._looked < REFRESH:
             return
         self._looked = now
-        projects = {p["name"]: p["repo"] for p in self.client.machine_projects(self.name) if p.get("repo")}
+        # a project with no repository on GitHub (local/<name>: consulting, decks) is the hub's own work
+        projects = {p["name"]: p["repo"] for p in self.client.machine_projects(self.name)
+                    if p.get("repo") and not p["repo"].startswith("local/")}
         self.clones = projects
         self.repos = {p: f"{WORK}/{p}" for p in projects}
 
