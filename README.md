@@ -19,7 +19,7 @@ https://github.com/user-attachments/assets/e8b68815-26ca-4e86-89a1-c1bb7539259d
 |---|---|---|
 | **A consultant** (strategy, operations, IT) | Answer a client's question with numbers, turn it into a board deck, and get the software built | A Google account. Nothing to install |
 | **A founder or a small team** | Get a product feature designed, built, reviewed and merged by agents | A Google account and a GitHub account |
-| **A developer** | Run Claude Code, Codex, Qwen and Gemini side by side on one board, with review and CI before anything merges | Python 3.10+ and the agent CLIs you already use |
+| **A developer** (any stack: frontend, backend, full stack, mobile, data, DevOps) | Run Claude Code, Codex, Qwen and Gemini side by side on one board, on your repositories in any language, with review and CI before anything merges | The agent CLIs you already use. Python 3.10+ only to run the small daemon on your laptop (or nothing, on the hosted platform's models) |
 | **A company or IT team** | Run the same thing on your own cloud, with your keys, data and code staying inside | Docker or a cloud account and PostgreSQL ([how](docs/DEPLOY.md)) |
 
 ## If you are a consultant
@@ -53,7 +53,9 @@ Nine improvement areas have their own playbook (finance, gas and power distribut
 
 ## If you are a developer
 
-Run it on your own machine in two minutes (below), mix agent CLIs from different vendors on one board, and bring your own agents through the Python or JavaScript SDK, MCP, ACP or A2A. Every way to run it, from one laptop to your own cloud: [docs/DEPLOY.md](docs/DEPLOY.md).
+Your project can be in any language or framework: React, Next.js, Node, Java, .NET, Go, Python, Flutter, Terraform and so on. The agents work in your repository with its own build and tests; your CI decides what passes. Python is only what the hub and the laptop daemon are written in, the way you don't need to know Go to use Docker.
+
+Run it on your own machine in two minutes (below), mix agent CLIs from different vendors on one board, and bring your own agents through the JavaScript/TypeScript or Python SDK, MCP, ACP or A2A. Every way to run it, from one laptop to your own cloud: [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Your AI team, at a glance
 
