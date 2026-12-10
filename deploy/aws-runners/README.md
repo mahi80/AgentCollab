@@ -37,6 +37,14 @@ On top of that come the 60 GB gp3 disk while a VM exists, and the Lambda and log
 
 ## Set it up
 
+From WSL (Ubuntu), all of it in one go, pausing for the browser sign-in and for typing `apply`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mahi80/AgentCollab/main/deploy/aws-runners/wsl-setup.sh | bash
+```
+
+Or step by step:
+
 You need the AWS CLI signed in to the account (`aws login --region ap-southeast-2 --profile vajra`, then `export AWS_PROFILE=vajra`), and Terraform 1.5 or later.
 
 1. **The runner key, into SSM.** It's the same value as the platform's `AGENTCOLLAB_RUNNER_KEY` (Render → Environment Groups → vajra-runner). Terraform never sees it, so it isn't in Terraform state. Run this yourself and paste the key when asked:
