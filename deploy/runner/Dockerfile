@@ -36,7 +36,7 @@ RUN if [ -n "${HERMES_VERSION}" ]; then \
       pip install --no-cache-dir uv \
       && git clone --quiet --depth 1 --branch "${HERMES_VERSION}" https://github.com/NousResearch/hermes-agent \
            /opt/hermes/src \
-      && uv venv --quiet --python 3.14 /opt/hermes \
+      && uv venv --quiet --allow-existing --python 3.14 /opt/hermes \
       && (cd /opt/hermes/src && uv export --frozen --extra acp --no-emit-project --no-hashes --python 3.14 \
             -o /tmp/hermes-req.txt) \
       && uv pip install --quiet --no-cache --python /opt/hermes/bin/python -r /tmp/hermes-req.txt \
