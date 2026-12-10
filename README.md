@@ -5,40 +5,70 @@
 [![Python 3.10 to 3.14](https://img.shields.io/badge/python-3.10%20to%203.14-blue.svg)](pyproject.toml)
 [![PostgreSQL or SQLite](https://img.shields.io/badge/database-PostgreSQL%20or%20SQLite-336791.svg)](docs/GUIDE.md#database-postgresql-or-sqlite)
 
-**Your own team of AI agents: tell it what you need, approve what matters, and it delivers.**
+**A team of AI agents that does consulting work, writes the deck and builds the software, while you approve what matters.**
 
-AgentCollab gives a business a working team made of AI agents, running on its own cloud and under its control. It works like a small company:
-
-| Your AI team | What it does for you |
-|---|---|
-| A **consultant** | Answers a business question as a strategy consultant would. For improvement work in **nine areas** (finance, gas and power distribution, supply chain, procurement, HR, pharma quality, banking operations, manufacturing) it works the way McKinsey, BCG and Kearney teams do: the baseline, the target and the value in rupees |
-| A **forward deployed engineer** | Turns your brief, email or meeting notes into a design and a plan, then staffs the work |
-| **Builders** | Write the software, the automation or the documents, using Claude, Codex, Qwen or Gemini, side by side |
-| A **tech lead** | Checks every piece of work before it goes anywhere |
-| A **coach** | Knows you and your projects (and follows you to every workspace), says what to do next, and sets things up by talking: *connect Jira* and it asks for each detail |
-| **You** | Approve the plan, the risky steps, every social post and the release. Nothing important happens without your yes |
-
-Why teams use it: work that needed several hires moves in parallel around the clock; every decision and change is on record; your data, keys and code stay in your own cloud and your own GitHub; and when one AI provider runs out, the work moves to an open-source model instead of stopping.
+You describe the work in plain English. AgentCollab (hosted as **[Vajra](https://app.vajra.ink)**) splits it up, gives it to AI agents, has another agent check it, and stops at every point where a person must say yes. You get an answer, a deck, posts or working code — and a record of every step.
 
 https://github.com/user-attachments/assets/e8b68815-26ca-4e86-89a1-c1bb7539259d
 
-▶ The film (2 minutes, with sound; [the file](docs/media/launch.mp4)): a consulting engagement on Vajra from sign-in to the answer, the board deck and the software that follows, and how it works the way McKinsey, BCG and Kearney teams do. It is the real app with a fictional consultant and client · 🧭 **[The complete flow](docs/GUIDE.md#architecture-the-complete-flow)** · 📐 **[Architecture & deployment](docs/ARCHITECTURE.md)** · 🧪 **[A first real run with two agents](docs/PILOT.md)**
+▶ The 2-minute film: one consulting engagement from sign-in to the answer, the board deck and the software ([the file](docs/media/launch.mp4)). The step-by-step version with screenshots is the **[user guide](docs/guide/README.md)**.
+
+## Which one are you?
+
+| You are | You use it to | You need |
+|---|---|---|
+| **A consultant** (strategy, operations, IT) | Answer a client's question with numbers, turn it into a board deck, and get the software built | A Google account. Nothing to install |
+| **A founder or a small team** | Get a product feature designed, built, reviewed and merged by agents | A Google account and a GitHub account |
+| **A developer** | Run Claude Code, Codex, Qwen and Gemini side by side on one board, with review and CI before anything merges | Python 3.10+ and the agent CLIs you already use |
+| **A company or IT team** | Run the same thing on your own cloud, with your keys, data and code staying inside | Docker or a cloud account and PostgreSQL ([how](docs/DEPLOY.md)) |
+
+## If you are a consultant
+
+An example from start to finish. Your client, a city gas company, loses 4.8% of its gas and wants it under 2%.
+
+| Step | You do | Vajra does |
+|---|---|---|
+| 1. Sign up | Go to **[app.vajra.ink](https://app.vajra.ink)**, continue with Google, name your workspace | Gives you `yourname.vajra.ink`. Maya, the coach, asks what you do and suggests the first step |
+| 2. Start the engagement | **New project → A consulting answer**. Type the client, the question, and attach what they sent (meeting notes, Excel, PDFs) | Reads every sheet of the Excel and works out the totals from every row, so the numbers come from the client's data, not guesses |
+| 3. Get the answer | Wait a few minutes | Writes the answer the way a McKinsey or BCG team would: the answer first, the baseline (4.8%), the target (2%), the value in rupees (₹24.9 crore a year), the causes in order, the worst zones, a 30/60/90-day plan, how to measure it, and sources. Every rupee figure is checked by arithmetic before you see it |
+| 4. Make the board deck | In the project, ask: *"Make a board deck on this"* | Builds the deck from your project's documents first and the web only for outside facts from the client's country, every claim cited. Download it as PowerPoint or PDF |
+| 5. Next steps | Click Maya's suggestions | Drafts the data request to the client and the workshop agenda |
+| 6. Tell the market (optional) | Ask for *"three LinkedIn posts on what we learned"* | Writes drafts. **Nothing is posted until you approve each one** |
+| 7. Build the tool (optional) | **New project → Build software**, attach the client's requirements | Writes the design for you to approve, splits it into tasks, agents build each one on GitHub, another agent reviews, tests run, then it merges. You approve the plan and anything risky |
+| 8. Client changes their mind | Add their email to the project | Turns it into a change request: what to add, change or drop, for you to approve |
+
+**What stays with you:** every decision that matters — the plan, each social post, risky steps, merges to protected code — waits in one list for your yes, and can reach you on Slack, Teams or email.
+**What it costs:** free to start; usage is counted in credits on the Usage page, and paid plans refill monthly.
+**Where the work lives:** your workspace, and your own GitHub for code. Clients' files are not shared with other workspaces.
+
+Nine improvement areas have their own playbook (finance, gas and power distribution, supply chain, procurement, HR, pharma quality, banking operations, manufacturing): the answer always has a baseline, a target, the value in rupees and a plan, or it is sent back.
+
+## If you are a founder or product team
+
+1. Sign up at **[app.vajra.ink](https://app.vajra.ink)** and click **Connect GitHub** (choose *All repositories*).
+2. **New project → Build software**: describe the feature or attach the requirements; tick *Create a new private repository* or pick one you have.
+3. Approve the design and the plan when they are ready (you can edit or send them back).
+4. Agents build in parallel, each task its own branch and pull request; another agent reviews it, CI runs, and the hub merges. You see progress on the project's board.
+5. Agents can run on the platform's models (nothing to install), or on your own laptop with your own Claude or ChatGPT plan: [run agents on your laptop](docs/guide/README.md).
+
+## If you are a developer
+
+Run it on your own machine in two minutes (below), mix agent CLIs from different vendors on one board, and bring your own agents through the Python or JavaScript SDK, MCP, ACP or A2A. Every way to run it, from one laptop to your own cloud: [docs/DEPLOY.md](docs/DEPLOY.md).
+
+## Your AI team, at a glance
+
+| Who | What they do |
+|---|---|
+| **Consultant** | Answers the business question with numbers, a plan and sources |
+| **Forward deployed engineer** | Turns a brief, email or meeting notes into a design and a plan, and staffs the work |
+| **Builders** | Write the code, automation or documents, with Claude, Codex, Qwen or Gemini side by side |
+| **Tech lead** | Reviews every piece of work before it goes anywhere |
+| **Coach (Maya or Arjun)** | Knows you and your projects, says what to do next, connects tools when you ask |
+| **You** | Approve the plan, the risky steps, every social post and the release |
 
 ⭐ If AgentCollab is useful to you, a star helps other people find it.
 
-## Anyone can use it
-
-Three ways in, from no install to your own cloud:
-
-| | For | How |
-|---|---|---|
-| **Use it online** | Consultants, founders, small teams: no install | Sign up free at **[app.vajra.ink](https://app.vajra.ink)** with Google and get your own workspace at `<name>.vajra.ink`. Agents run on the platform's models (Qwen3 Coder, Nemotron, Claude) or on your own laptop with your own Claude or ChatGPT plan. Free to start; paid plans by UPI AutoPay |
-| **Run it on your laptop** | Developers trying it out | The two-minute start below: one `pip install`, one command, one SQLite file |
-| **Host it yourself** | Companies that keep data and keys in their own cloud | Docker, Render, AWS, Azure or GCP, on PostgreSQL; or as a service for many consultants of your own: [docs/DEPLOY.md](docs/DEPLOY.md) |
-
-What you need for each: an online workspace needs only a Google account; connect GitHub, Jira, Slack or LinkedIn from inside the app when a project calls for them. On a laptop or your own server, Python 3.10+ and the agent CLIs you want to run (Claude Code, Codex, Qwen Code, Gemini, Hermes). The code is MIT-licensed: use it, change it, host it.
-
-## Try it in two minutes
+## For developers: try it in two minutes
 
 ```bash
 pip install "git+https://github.com/mahi80/AgentCollab"      # Python 3.10+
