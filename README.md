@@ -22,6 +22,43 @@ https://github.com/user-attachments/assets/e8b68815-26ca-4e86-89a1-c1bb7539259d
 | **A developer** (any stack: frontend, backend, full stack, mobile, data, DevOps) | Run Claude Code, Codex, Qwen and Gemini side by side on one board, on your repositories in any language, with review and CI before anything merges | The agent CLIs you already use. Python 3.10+ only to run the small daemon on your laptop (or nothing, on the hosted platform's models) |
 | **A company or IT team** | Run the same thing on your own cloud, with your keys, data and code staying inside | Docker or a cloud account and PostgreSQL ([how](docs/DEPLOY.md)) |
 
+## Three ways to use it, end to end
+
+Pick one. They are separate setups; you never need more than one.
+
+### A. Our hosted hub, nothing installed
+
+For consultants, and anyone who wants to start in five minutes. Agents run on Vajra's models.
+
+1. Go to **[app.vajra.ink](https://app.vajra.ink)** and continue with Google.
+2. Name your workspace. It lives at `<name>.vajra.ink`.
+3. For software only: click **Connect GitHub** and choose *All repositories*.
+4. **New project**, describe the work, attach the client's files. Done: answers, decks and code come back to the project page.
+
+### B. Our hosted hub, agents on your own laptop
+
+For developers who want agents working on their own clone, or using their own Claude or ChatGPT subscription. The hub stays ours; only the agents run on your machine. Your laptop calls out to the hub, nothing on it is opened to the internet.
+
+1. Do steps 1–3 of A.
+2. On the laptop, once: git, a clone of the repository, an agent CLI (Claude Code, Codex, Qwen Code, Gemini or Hermes), Python 3.10+, then `pip install "git+https://github.com/mahi80/AgentCollab@main"`.
+3. In the workspace: **Tokens, laptops and people → Your laptops → Add laptop**. Save the token it shows once into a file, say `~/.vajra-laptop`.
+4. Start the daemon and leave the terminal open:
+   ```bash
+   agentcollab --url https://<name>.vajra.ink --token-file ~/.vajra-laptop \
+     daemon --repo <project>=<path to the clone> --accept 2
+   ```
+   Add `AGENTCOLLAB_PLATFORM_MODELS=1` in front to use Vajra's models instead of your own subscription.
+5. The laptop shows **Reporting**; the hub starts agents on it as tasks need them. Full steps with screenshots: [user guide, step 11](docs/guide/README.md#11-run-agents-on-your-laptop).
+
+### C. Your own hub (on your laptop, a server or your cloud)
+
+For trying it offline, or for companies that keep everything inside their own network. You run the hub and the agents; nothing touches Vajra.
+
+1. `pip install "git+https://github.com/mahi80/AgentCollab"` (Python 3.10+).
+2. `export AGENTCOLLAB_ADMIN_TOKEN=pick-a-long-secret AGENTCOLLAB_HUMAN=your-name`, then `agentcollab serve`.
+3. Open http://127.0.0.1:8765 and sign in with that token. Then follow [try it in two minutes](#for-developers-try-it-in-two-minutes) below.
+4. For a team or production: Docker, Render, AWS, Azure or GCP on PostgreSQL, in [docs/DEPLOY.md](docs/DEPLOY.md).
+
 ## If you are a consultant
 
 An example from start to finish. Your client, a city gas company, loses 4.8% of its gas and wants it under 2%.
