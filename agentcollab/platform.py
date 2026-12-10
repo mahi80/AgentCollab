@@ -1638,15 +1638,72 @@ their workspaces page; agents' coach says it too. You get a daily summary when p
                                        "/console?tab=settings'>Back</a></p>", 400)
             return RedirectResponse(base(request) + "/console?tab=settings", 303)
 
-        @app.post("/runner/enrol")
-        async def runner_enrol(request: Request, authorization: str | None = Header(default=None)):
-            """A hosted runner asks which workspaces it should serve that it does not serve yet: each active one gets
-            a runner token for the machine the runner names (hosted: it opens the three calls a daemon makes there
-            and nothing else). The runner holds the platform's runner key; without that key set, there is nothing."""
+        def runner_only(authorization: str | None) -> None:
+            """The platform's runners and their scaler hold the runner key; without that key set, there is nothing."""
             key = me.runner_key
             given = (authorization or "").removeprefix("Bearer ").strip()
             if not key or not given or not hmac.compare_digest(given, key):
                 raise HTTPException(404, "Not Found")
+
+        @app.get("/runner/demand")
+        async def runner_demand(authorization: str | None = Header(default=None)):
+            """For whatever scales the runners (deploy/aws-runners): how many of the hubs' own agents are asked to run,
+            how many of them wait for a place on a runner, and each runner with how many it runs now. Counts only:
+            no names of workspaces, agents or tasks."""
+            runner_only(authorization)
+            wanted = waiting = 0
+            runners: dict[str, dict] = {}
+            for t in me.tenants():
+                if t["status"] != "active":
+                    continue
+                view = (await me.hub(t["slug"])).state.store.fleet_view()
+                for m in view["machines"]:
+                    if m.get("hosted"):
+                        r = runners.setdefault(m["name"], {"online": False, "busy": 0, "last_seen": 0})
+                        r["online"] = r["online"] or bool(m["online"])
+                        r["last_seen"] = max(r["last_seen"], int(m["last_seen"] or 0))
+                for f in view["agents"]:
+                    if not f["managed"] or f["desired"] != "run":
+                        continue
+                    wanted += 1
+                    if f["state"] in ("waiting for a machine", "waiting for the machine"):
+                        waiting += 1
+                    elif f["machine"] in runners:
+                        runners[f["machine"]]["busy"] += 1
+            return {"wanted": wanted, "waiting": waiting, "runners": runners}
+
+        @app.post("/runner/retire")
+        async def runner_retire(request: Request, authorization: str | None = Header(default=None)):
+            """A runner that was shut down (scaled in) is forgotten in every workspace: its tokens stop working and
+            the agents it ran are placed again on the runners that are there. Refused while it still reports."""
+            runner_only(authorization)
+            try:
+                name = str((await request.json()).get("name") or "").strip()
+            except (ValueError, AttributeError) as e:
+                raise HTTPException(400, "expected {name}") from e
+            if not name.startswith("hosted-"):
+                raise HTTPException(400, "a hosted runner's name starts with hosted-")
+            gone = 0
+            for t in me.tenants():
+                if t["status"] != "active":
+                    continue
+                store = (await me.hub(t["slug"])).state.store
+                m = store.get_machine(name)
+                if not m or not m.get("hosted"):
+                    continue
+                if next(x for x in store.list_machines() if x["name"] == name)["online"]:
+                    raise HTTPException(409, f"{name} still reports: stop it first")
+                store.remove_machine(name)
+                store.audit("platform", "runner.retire", name, {"by": "scaler"})
+                gone += 1
+            return {"retired": name, "workspaces": gone}
+
+        @app.post("/runner/enrol")
+        async def runner_enrol(request: Request, authorization: str | None = Header(default=None)):
+            """A hosted runner asks which workspaces it should serve that it does not serve yet: each active one gets
+            a runner token for the machine the runner names (hosted: it opens the three calls a daemon makes there
+            and nothing else)."""
+            runner_only(authorization)
             try:
                 body = await request.json()
                 name = str(body.get("name") or "").strip()

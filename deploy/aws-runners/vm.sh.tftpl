@@ -1,0 +1,91 @@
+#!/bin/bash
+# A Vajra runner VM (Amazon Linux 2023), started by the Auto Scaling Group. It names itself hosted-aws-<instance id>,
+# enrols in the platform's workspaces with the runner key from SSM, and runs each agent in its own container.
+set -euo pipefail
+exec > >(tee -a /var/log/vajra-runner-boot.log) 2>&1
+
+dnf install -y -q docker git python3.11 python3.11-pip
+systemctl enable --now docker
+
+TOKEN=$(curl -sX PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+IID=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
+
+useradd --system --home-dir /var/lib/agentcollab-runner --create-home --shell /sbin/nologin agentcollab-runner || true
+usermod -aG docker agentcollab-runner
+mkdir -p /var/lib/agentcollab-runner/work /var/lib/agentcollab-runner/logs /etc/agentcollab
+chown -R agentcollab-runner: /var/lib/agentcollab-runner
+
+python3.11 -m venv /opt/agentcollab-runner
+/opt/agentcollab-runner/bin/pip install -q --upgrade pip
+/opt/agentcollab-runner/bin/pip install -q "git+https://github.com/mahi80/AgentCollab@${agentcollab_ref}"
+
+docker pull -q "${agent_image}"
+
+# The key: read here from SSM, kept in a root-only file the unit reads; never printed or logged.
+KEY=$(aws ssm get-parameter --region "${region}" --name "${runner_key_parameter}" --with-decryption \
+      --query Parameter.Value --output text)
+umask 077
+cat > /etc/agentcollab/runner.env <<ENV
+AGENTCOLLAB_RUNNER_PLATFORM=${platform_url}
+AGENTCOLLAB_RUNNER_KEY=$KEY
+AGENTCOLLAB_RUNNER_MODE=docker
+AGENTCOLLAB_RUNNER_NAME=hosted-aws-$IID
+AGENTCOLLAB_RUNNER_IMAGE=${agent_image}
+AGENTCOLLAB_RUNNER_ACCEPT=${agents_per_vm}
+AGENTCOLLAB_RUNNER_WORK=/var/lib/agentcollab-runner/work
+AGENTCOLLAB_RUNNER_LOGS=/var/lib/agentcollab-runner/logs
+PYTHONUNBUFFERED=1
+ENV
+unset KEY
+umask 022
+
+cat > /etc/systemd/system/agentcollab-runner.service <<'UNIT'
+[Unit]
+Description=Vajra hosted runner
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+User=agentcollab-runner
+Group=agentcollab-runner
+SupplementaryGroups=docker
+EnvironmentFile=/etc/agentcollab/runner.env
+WorkingDirectory=/var/lib/agentcollab-runner
+ExecStart=/opt/agentcollab-runner/bin/agentcollab runner --config -
+# On scale-in or a spot notice the VM shuts down: SIGTERM, and every agent container is stopped first
+KillMode=mixed
+TimeoutStopSec=110
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/agentcollab-runner
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+# Old stopped containers and dangling layers, daily (the agents' image itself stays)
+cat > /etc/systemd/system/vajra-prune.service <<'UNIT'
+[Unit]
+Description=Prune stopped containers and dangling images
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker container prune -f --filter until=12h
+ExecStart=/usr/bin/docker image prune -f
+UNIT
+cat > /etc/systemd/system/vajra-prune.timer <<'UNIT'
+[Unit]
+Description=Daily Docker prune
+[Timer]
+OnCalendar=daily
+Persistent=true
+[Install]
+WantedBy=timers.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now agentcollab-runner vajra-prune.timer
+echo "runner hosted-aws-$IID started"

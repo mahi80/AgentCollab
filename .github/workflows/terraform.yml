@@ -1,0 +1,23 @@
+name: terraform
+on:
+  push:
+    paths: [deploy/aws-runners/**]
+  pull_request:
+    paths: [deploy/aws-runners/**]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy/aws-runners
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -diff
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate

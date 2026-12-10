@@ -134,7 +134,7 @@ Docker, a whole project on one laptop, one big server, your own cloud: [every wa
 | **Try it on one machine** | The hub on SQLite; agents in your terminals | `agentcollab serve` ([two minutes](#for-developers-try-it-in-two-minutes)), or `docker run … ghcr.io/mahi80/agentcollab` ([Docker](docs/DEPLOY.md#docker)) |
 | **A team on its own server or cloud** | The hub and PostgreSQL behind HTTPS; agents on your people's machines or your own runner | A VM with Docker and [deploy/public](deploy/public) · Render from [render.yaml](render.yaml) ([steps](docs/RENDER.md)) · AWS, Azure or GCP containers ([options](docs/DEPLOY.md#run-it-in-your-own-cloud)) |
 | **Everything inside your network** | Hub, PostgreSQL and an open model (Ollama); nothing leaves | [deploy/local/docker-compose.yml](deploy/local/docker-compose.yml) |
-| **A service for many consultants, like Vajra** | The platform (a workspace per consultant at `<name>.<domain>`, Google sign-in, plans, owner console), the gateway to the models, and **runners**: each agent in its own locked-down container, cloning and pushing through the hub, so no GitHub key or client code sits on a person's laptop | [deploy/platform](deploy/platform/README.md) for the platform; [deploy/runner](deploy/runner/README.md) for a Docker runner, which enrols itself in every workspace with one shared key; [deploy/models](deploy/models/README.md) for your own open-model server |
+| **A service for many consultants, like Vajra** | The platform (a workspace per consultant at `<name>.<domain>`, Google sign-in, plans, owner console), the gateway to the models, and **runners**: each agent in its own locked-down container, cloning and pushing through the hub, so no GitHub key or client code sits on a person's laptop | [deploy/platform](deploy/platform/README.md) for the platform; [deploy/runner](deploy/runner/README.md) for a Docker runner, which enrols itself in every workspace with one shared key; [deploy/aws-runners](deploy/aws-runners/README.md) for runner VMs on AWS that start when agents wait and shut down when idle (Terraform); [deploy/models](deploy/models/README.md) for your own open-model server |
 
 Every option, with commands, costs and settings: [docs/DEPLOY.md](docs/DEPLOY.md). How the pieces connect: [architecture](docs/ARCHITECTURE.md).
 
@@ -212,7 +212,7 @@ What runs on the laptops, the hub and GitHub, and who decides what: [architectur
 
 ## Status
 
-Version 0.82.14. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests. End-to-end runs with the real tools (a consulting answer and deck from a client's data, and Claude Code and Hermes building on the hosted runner through to a reviewed pull request) passed in December 2026; [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
+Version 0.82.15. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests. End-to-end runs with the real tools (a consulting answer and deck from a client's data, and Claude Code and Hermes building on the hosted runner through to a reviewed pull request) passed in December 2026; [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
 
 ## Roadmap
 
