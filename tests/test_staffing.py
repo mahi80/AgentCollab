@@ -638,3 +638,27 @@ def test_the_platform_can_turn_laptops_back_on(tmp_path, monkeypatch):
     assert c.post("/api/machines", json={"name": "my-laptop"}, headers=h).status_code == 200
     monkeypatch.delenv("AGENTCOLLAB_LAPTOPS")
     assert c.post("/api/machines", json={"name": "other"}, headers=h).status_code == 403
+
+
+def test_on_the_platform_a_project_pinned_to_a_laptop_goes_to_the_runner(tmp_path):
+    """0.82.10 re-test R1: ufg-ci's agents were qwen agents pinned to e2e-laptop; with laptops off the task waited
+    with "No Vajra runner is free". On the platform they move to its runner, with a CLI the runner has."""
+    from agentcollab.store import Store
+    store = Store(str(tmp_path / "h.db"))
+    store.register_agent("owner", "human", [], "human", access="admin")
+    store.create_workspace("ufg-ci", "mahi80/ufg-ci")
+    store.machine_seen("e2e-laptop", "x", __version__, {"ufg-ci": "/c"}, [], clis=["qwen"], owner="owner", accept=4)
+    st = staffing.Staffing(store, hosted=lambda: True)
+    st.configure("ufg-ci", max_agents=2, machine="e2e-laptop")
+    store.register_agent("ufg-ci-backend-2", "qwen-code", ["code"], workspaces=["ufg-ci"], roles=["backend"],
+                         owner=staffing.HUB)
+    store.set_fleet("ufg-ci-backend-2", "e2e-laptop", "qwen", staffing.HUB, desired="run", managed=True)
+    store._x("update machines set last_seen=0 where name='e2e-laptop'")              # the laptop is gone
+    store.claim_machine("hosted-laptop2", "owner", hosted=True)
+    store.machine_seen("hosted-laptop2", "y", __version__, {"ufg-ci": "/work/ufg-ci"}, [],
+                       clis=["claude", "codex", "hermes"], owner="owner", accept=2)
+    store.create_task("ufg-ci", "Add docs/runner-check.txt", "", "owner", requires=["code"], workspace="ufg-ci")
+    st.round("ufg-ci")
+    f = store.get_fleet("ufg-ci-backend-2")
+    assert (f["machine"], f["preset"], f["desired"]) == ("hosted-laptop2", "claude", "run")
+    assert not [a for a in st.view("ufg-ci")["attention"] if "No Vajra runner is free" in a["text"]]

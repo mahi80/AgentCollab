@@ -243,8 +243,13 @@ class Staffing:
         by_name = {a["name"]: a for a in members}
         view = store.fleet_view()
         fleet = {f["agent"]: f for f in view["agents"]}
+        pin = cfg["machine"]
+        if self._hosted():      # the platform's runners only: a project pinned to a laptop goes to them instead
+            hosted = {m["name"] for m in view["machines"] if m.get("hosted")}
+            pin = pin if pin in hosted else ""
+            view = {**view, "machines": [m for m in view["machines"] if m["name"] in hosted]}
         machines = [m for m in view["machines"] if m["online"] and ws_name in m["repos"]
-                    and (not cfg["machine"] or m["name"] == cfg["machine"])]
+                    and (not pin or m["name"] == pin)]
         working, held = store.working_agents(), store.held_by()
         # A laptop takes agents the hub starts only as far as its owner said (daemon --accept N): it is their
         # machine and their subscription. Workers that are busy keep their place first when there are too many.
