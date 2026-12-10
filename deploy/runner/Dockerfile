@@ -38,8 +38,8 @@ RUN if [ -n "${HERMES_VERSION}" ]; then \
            /opt/hermes/src \
       && uv venv --quiet --allow-existing --python 3.14 /opt/hermes \
       && (cd /opt/hermes/src && uv export --frozen --extra acp --no-emit-project --no-hashes --python 3.14 \
-            -o /tmp/hermes-req.txt) \
-      && uv pip install --quiet --no-cache --python /opt/hermes/bin/python -r /tmp/hermes-req.txt \
+            -o /tmp/hermes-req.txt >/dev/null) \
+      && uv pip install --quiet --no-cache --no-deps --python /opt/hermes/bin/python -r /tmp/hermes-req.txt \
       && uv pip install --quiet --no-cache --no-deps --python /opt/hermes/bin/python -e /opt/hermes/src \
       && rm -f /tmp/hermes-req.txt \
       && for cmd in "hermes --help" "python -c 'import acp_adapter.entry'"; do \
