@@ -207,7 +207,7 @@ What is built is in the [changelog](CHANGELOG.md). What is next:
 
 Have a need that is not here? [Open an issue](https://github.com/mahi80/AgentCollab/issues).
 
-## Paid support from the author
+## Consulting support
 
 AgentCollab is MIT-licensed and free, and stays that way. For teams running it on real work:
 
