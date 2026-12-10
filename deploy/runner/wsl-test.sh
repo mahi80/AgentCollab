@@ -56,10 +56,10 @@ cd "$DIR"
 if [ -f runner.pid ] && kill -0 "\$(cat runner.pid)" 2>/dev/null; then echo "already running (pid \$(cat runner.pid))"; exit 0; fi
 AGENTCOLLAB_RUNNER_PLATFORM="$PLATFORM" AGENTCOLLAB_RUNNER_KEY="\$(cat key)" AGENTCOLLAB_RUNNER_MODE=docker \\
 AGENTCOLLAB_RUNNER_NAME="$NAME" AGENTCOLLAB_RUNNER_IMAGE=agentcollab-runner:local \\
-AGENTCOLLAB_RUNNER_LOGS="$DIR/logs" AGENTCOLLAB_RUNNER_ACCEPT="\${ACCEPT:-2}" \\
+AGENTCOLLAB_RUNNER_LOGS="$DIR/agent-logs" AGENTCOLLAB_RUNNER_ACCEPT="\${ACCEPT:-2}" \\
   nohup "$DIR/venv/bin/agentcollab" runner --config - >> "$DIR/runner.log" 2>&1 &
 echo \$! > runner.pid
-echo "started (pid \$!); logs: $DIR/logs"
+echo "started (pid \$!); agent logs: $DIR/agent-logs"
 EOF
 cat > "$DIR/stop" <<EOF
 #!/usr/bin/env bash
