@@ -27,17 +27,28 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && npm cache clean --force
 
 # Hermes in a venv of its own: its dependencies are not AgentCollab's. It refuses to be built as a wheel, so it is
-# the pinned tag's source, installed in place.
+# the pinned tag's source, installed in place. Its pins are declared for Python 3.14 only (on 3.13 none of them
+# install: dotenv, rich, … missing at start), so its venv gets a Python 3.14 of its own through uv, filled from Hermes's own lockfile (its pins do not resolve
+# afresh: pillow). The build fails
+# if Hermes or its ACP entry point still misses a module, so a broken image is never published.
+ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python
 RUN if [ -n "${HERMES_VERSION}" ]; then \
-      git clone --quiet --depth 1 --branch "${HERMES_VERSION}" https://github.com/NousResearch/hermes-agent \
+      pip install --no-cache-dir uv \
+      && git clone --quiet --depth 1 --branch "${HERMES_VERSION}" https://github.com/NousResearch/hermes-agent \
            /opt/hermes/src \
-      && python -m venv /opt/hermes \
-      && /opt/hermes/bin/pip install --no-cache-dir -e /opt/hermes/src \
-      && /opt/hermes/bin/pip install --no-cache-dir ruamel.yaml python-dotenv \
-      && if (cd /tmp && HOME=/tmp /opt/hermes/bin/hermes --help 2>&1) | grep -q "ModuleNotFoundError"; then \
-           echo "Hermes is missing a module:"; (cd /tmp && HOME=/tmp /opt/hermes/bin/hermes --help 2>&1 | tail -3); exit 1; \
-         fi \
+      && uv venv --quiet --python 3.14 /opt/hermes \
+      && (cd /opt/hermes/src && uv export --frozen --extra acp --no-emit-project --no-hashes --python 3.14 \
+            -o /tmp/hermes-req.txt) \
+      && uv pip install --quiet --no-cache --python /opt/hermes/bin/python -r /tmp/hermes-req.txt \
+      && uv pip install --quiet --no-cache --no-deps --python /opt/hermes/bin/python -e /opt/hermes/src \
+      && rm -f /tmp/hermes-req.txt \
+      && for cmd in "hermes --help" "python -c 'import acp_adapter.entry'"; do \
+           out="$(cd /tmp && HOME=/tmp sh -c "/opt/hermes/bin/$cmd" 2>&1)" || true; \
+           if echo "$out" | grep -q "ModuleNotFoundError"; then \
+             echo "Hermes is missing a module ($cmd):"; echo "$out" | tail -3; exit 1; fi; \
+         done \
       && rm -rf /opt/hermes/src/.git \
+      && chmod -R a+rX /opt/uv-python /opt/hermes \
       && ln -s /opt/hermes/bin/hermes /usr/local/bin/hermes; \
     fi
 
