@@ -155,6 +155,12 @@ def test_the_scaler_sees_demand_and_retires_a_runner_that_is_gone(tmp_path):
         store.set_fleet("app-backend-1", "", "claude", HUB, desired="run", managed=True)    # no runner yet
         got = browser.get("/runner/demand", headers=h).json()
         assert (got["wanted"], got["waiting"]) == (2 - 1, 1)
+        store.create_workspace("deck", "local/deck")        # the hub's own work: no runner takes it
+        store.register_agent("deck-architect", "qwen-code", ["code"], workspaces=["deck"], roles=["architect"],
+                             owner=HUB)
+        store.set_fleet("deck-architect", "", "qwen", HUB, desired="run", managed=True)
+        got = browser.get("/runner/demand", headers=h).json()
+        assert (got["wanted"], got["waiting"]) == (1, 1)    # 0.82.16: it starts no VM that would wait forever
 
         store.claim_machine("hosted-i-0abc", "mahi", hosted=True)
         store.machine_seen("hosted-i-0abc", "ip", __version__, {"app": "/work/app"}, [], clis=["claude"],

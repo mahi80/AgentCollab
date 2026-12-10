@@ -1656,7 +1656,12 @@ their workspaces page; agents' coach says it too. You get a daily summary when p
             for t in me.tenants():
                 if t["status"] != "active":
                     continue
-                view = (await me.hub(t["slug"])).state.store.fleet_view()
+                store = (await me.hub(t["slug"])).state.store
+                view = store.fleet_view()
+                # projects with no GitHub repository (local/…: consulting, decks) are the hub's own work: runners
+                # never take them, so their agents are no reason to start a VM
+                coded = {w["name"] for w in store.list_workspaces()
+                         if w.get("repo") and not str(w["repo"]).startswith("local/")}
                 for m in view["machines"]:
                     if m.get("hosted"):
                         r = runners.setdefault(m["name"], {"online": False, "busy": 0, "last_seen": 0})
@@ -1664,6 +1669,8 @@ their workspaces page; agents' coach says it too. You get a daily summary when p
                         r["last_seen"] = max(r["last_seen"], int(m["last_seen"] or 0))
                 for f in view["agents"]:
                     if not f["managed"] or f["desired"] != "run":
+                        continue
+                    if not set((store.get_agent(f["agent"]) or {}).get("workspaces") or []) & coded:
                         continue
                     wanted += 1
                     if f["state"] in ("waiting for a machine", "waiting for the machine"):
