@@ -41,7 +41,7 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-from fastapi import FastAPI, Form, Request
+from fastapi import FastAPI, Form, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from . import connections as conns
@@ -204,6 +204,8 @@ class Platform:
         self.prices: dict = {}                  # what the models cost, as last read (check_prices)
         self.auto_rates = (billing_env or {}).get("AGENTCOLLAB_GATEWAY_CREDITS_AUTO") == "1"
         self.low_funds = float((billing_env or {}).get("AGENTCOLLAB_GATEWAY_LOW_FUNDS") or 5)
+        # the key a hosted runner enrols with (runner.Enrol); none: no runner enrols by itself
+        self.runner_key = (billing_env or {}).get("AGENTCOLLAB_RUNNER_KEY", "")
         self.swarm_model = swarm_model
         self.research_model = research_model
         self.billing = Billing(self.db, phonepe, PLANS, billing_env or {},
@@ -1631,6 +1633,34 @@ their workspaces page; agents' coach says it too. You get a daily summary when p
                 return page("Console", f"<p class='error'>{html.escape(str(e))}</p><p><a href='{base(request)}"
                                        "/console?tab=settings'>Back</a></p>", 400)
             return RedirectResponse(base(request) + "/console?tab=settings", 303)
+
+        @app.post("/runner/enrol")
+        async def runner_enrol(request: Request, authorization: str | None = Header(default=None)):
+            """A hosted runner asks which workspaces it should serve that it does not serve yet: each active one gets
+            a runner token for the machine the runner names (hosted: it opens the three calls a daemon makes there
+            and nothing else). The runner holds the platform's runner key; without that key set, there is nothing."""
+            key = me.runner_key
+            given = (authorization or "").removeprefix("Bearer ").strip()
+            if not key or not given or not hmac.compare_digest(given, key):
+                raise HTTPException(404, "Not Found")
+            try:
+                body = await request.json()
+                name = str(body.get("name") or "").strip()
+                known = {str(u).rstrip("/") for u in body.get("known") or []}
+            except (ValueError, AttributeError) as e:
+                raise HTTPException(400, "expected {name, known}") from e
+            if not name.startswith("hosted-"):
+                raise HTTPException(400, "a hosted runner's name starts with hosted-")
+            out = []
+            for t in me.tenants():
+                url = f"https://{t['slug']}.{me.domain}"
+                if t["status"] != "active" or url in known:
+                    continue
+                hub = await me.hub(t["slug"])
+                m, secret = hub.state.store.claim_machine(name, t["owner_name"], hosted=True)
+                hub.state.store.audit("platform", "runner.token", m["name"], {"by": "enrol"})
+                out.append({"url": url, "token": secret, "slug": t["slug"]})
+            return {"workspaces": out}
 
         @app.post("/console/{slug}/runner", response_class=HTMLResponse)
         async def console_runner(request: Request, slug: str, name: str = Form("hosted-runner-1"),

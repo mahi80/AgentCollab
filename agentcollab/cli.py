@@ -746,11 +746,11 @@ def cmd_daemon(args) -> None:
 
 def cmd_runner(args) -> None:
     """On a server of the platform's: the workers of hosted workspaces, each in a container of its own."""
-    from .runner import RunnerError, load_config
+    from .runner import RunnerError, config_from_env, load_config
     from .runner import main as run
     try:
         if args.check:      # the config is read and checked; nothing is started and no hub is asked
-            cfg = load_config(args.config)
+            cfg = config_from_env() if args.config == "-" else load_config(args.config)
             print(f"{cfg.name}: {len(cfg.workspaces)} workspace(s) "
                   f"({', '.join(w.url for w in cfg.workspaces)}), image {cfg.image}")
             return
@@ -1419,7 +1419,8 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("runner", help="on a server: run hosted workspaces' agents, each worker in its own container "
                                       "(deploy/runner/README.md)")
     s.add_argument("--config", required=True, metavar="runner.toml",
-                   help="the workspaces to serve (url, machine_token, accept, accept_in) and the containers' limits")
+                   help="the workspaces to serve (url, machine_token, accept, accept_in) and the containers' limits; "
+                        "'-': from the environment (AGENTCOLLAB_RUNNER_*), learning the workspaces from the platform")
     s.add_argument("--check", action="store_true", help="read and check the config, start nothing")
     s.set_defaults(fn=cmd_runner)
     s = sub.add_parser("service", help="start this laptop's daemon by itself at sign-in, and again if it stops "

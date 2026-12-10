@@ -38,8 +38,10 @@ Each worker runs in a container of its own:
    sudo docker build -f deploy/runner/Dockerfile -t agentcollab-runner:local \
      --build-arg CLAUDE_CODE_VERSION=2.1.337 --build-arg CODEX_VERSION=0.174.0 --build-arg HERMES_VERSION=v0.23.6 .
    ```
-5. In each workspace's web UI, under Tokens and laptops, add the laptop `hosted-<host>` (the host name of this VM;
-   `hostname -s`) and keep its token in a file only the runner reads:
+5. Give the runner its tokens. Either let it enrol itself: set `AGENTCOLLAB_RUNNER_KEY` on the platform and the
+   runner, and start it with `--config -` and `AGENTCOLLAB_RUNNER_PLATFORM=https://app.<domain>` (every active
+   workspace is served, new ones within a minute); or, for a hand-kept list, make each workspace's token in the
+   platform's owner console (**Runner** beside the workspace) and keep it in a file only the runner reads:
    ```bash
    sudo install -d -m 700 -o agentcollab-runner /etc/agentcollab
    sudo -u agentcollab-runner bash -c 'umask 077; read -rs T && printf %s "$T" > /etc/agentcollab/acme.token'
@@ -120,3 +122,11 @@ sudo iptables -I DOCKER-USER -i br-acrun -m conntrack --ctstate ESTABLISHED,RELA
 publishes its ranges at `https://api.github.com/meta`). A wildcard like `*.<domain>` cannot be resolved ahead, so
 list the workspaces' hosts, or put the platform behind one address. Persist the rules with
 `iptables-persistent`, or write the same in nftables.
+
+## Without Docker (a Render worker, for testing)
+
+Where Docker cannot run, `AGENTCOLLAB_RUNNER_MODE=process` runs each worker as a process with its own HOME and
+clone (through the hub's git proxy), removed when it stops, and an environment written from nothing as a
+container's is. The workers share the host's user, disk and network, so this is for a platform in testing, not
+for client work. [deploy/render-runner/Dockerfile](../render-runner/Dockerfile) is a Render background worker set
+up this way: give it `AGENTCOLLAB_RUNNER_PLATFORM` and `AGENTCOLLAB_RUNNER_KEY` (the same key as the platform's).

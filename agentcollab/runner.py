@@ -37,9 +37,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import winproc
-from .daemon import KNOWN, Daemon, Running
+from .daemon import KNOWN, Daemon, Running, console_python
 from .sdk import Client, HubError
 from .winproc import NO_WINDOW
+from .worker import PRESETS
 
 LOG = logging.getLogger(__name__)
 IMAGE_CLIS = ("claude", "codex", "hermes")      # what deploy/runner/Dockerfile installs
@@ -93,6 +94,17 @@ class Workspace:
 
 
 @dataclass
+class Enrol:
+    """Where a runner learns its workspaces by itself, instead of a list kept by hand: the platform's
+    /runner/enrol, with the key the platform and the runner share. Each workspace that is active and not yet
+    served gets a runner token from the platform; a workspace made tomorrow is served from then on."""
+    platform: str                   # https://app.<domain>
+    key: str = field(repr=False)
+    accept: int = 2
+    clone: str = "{url}/git/{repo}.git"     # through the hub: no GitHub credential on the runner
+
+
+@dataclass
 class Config:
     workspaces: list[Workspace]
     image: str
@@ -100,6 +112,9 @@ class Config:
     clis: tuple = IMAGE_CLIS
     limits: Limits = field(default_factory=Limits)
     log_dir: Path = field(default_factory=lambda: Path.home() / ".agentcollab" / "runner")
+    mode: str = "docker"            # "process": no containers (a host that cannot run Docker, as Render)
+    work_dir: Path = field(default_factory=lambda: Path.home() / ".agentcollab" / "work")
+    enrol: Enrol | None = None
 
 
 def _toml(path: Path) -> dict:
@@ -356,6 +371,71 @@ class HostedDaemon(Daemon):
 
 
 @dataclass
+class ProcessDaemon(HostedDaemon):
+    """A hosted runner's daemon where Docker cannot run (a Render worker): each worker is a process with a folder
+    of its own (its HOME and its clone, removed with it) and an environment written from nothing, as a
+    container's is. What it lacks is the container's walls: the workers share this host's user, disk and
+    network. For a platform in testing; client work wants the Docker runner (deploy/runner/README.md)."""
+    work_dir: Path = field(default_factory=lambda: Path.home() / ".agentcollab" / "work")
+
+    def clis(self) -> list[str]:
+        return [p for p in super().clis() if shutil.which(PRESETS[p][0])]
+
+    def folder(self, r: Running) -> Path:
+        return self.work_dir / self.container(r)
+
+    def argv(self, want: dict, workspace: str, command: str = "worker") -> list[str]:
+        argv = Daemon.argv(self, want, workspace, command)
+        r = self._starting
+        if r is not None and "--repo" in argv:
+            argv[argv.index("--repo") + 1] = str(self.folder(r) / workspace)
+        return argv
+
+    def spawn(self, argv: list[str], env: dict, log_path: Path) -> subprocess.Popen:
+        r = self._starting
+        name = self.container(r)
+        self.remove(name)
+        home = self.folder(r) / "home"
+        box = {**container_env(self.workspace.url, env["AGENTCOLLAB_TOKEN"], self.name, self.limits.proxy,
+                               self.workspace.hermes_model, self.workspace.hermes_via),
+               "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"), "XDG_CACHE_HOME": str(home / ".cache"),
+               "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "DISABLE_AUTOUPDATER": "1"}
+        clone = self.workspace.clone.format(repo=self.clones[r.workspace], url=self.workspace.url)
+        launch = [console_python(), "-m", "agentcollab.hostedrun", clone, str(self.folder(r) / r.workspace), "--",
+                  *argv]
+        with open(log_path, "ab") as out:
+            # pylint: disable-next=consider-using-with  # the worker outlives this call; stop() reaps it
+            p = subprocess.Popen(launch, env=box, stdout=out, stderr=subprocess.STDOUT,  # noqa: S603 # nosec B603
+                                 stdin=subprocess.DEVNULL, start_new_session=True)
+        self.containers.add(name)
+        return p
+
+    def remove(self, name: str) -> None:
+        """What the worker wrote goes with it: its clone, its HOME, the tokens its git kept."""
+        shutil.rmtree(self.work_dir / name, ignore_errors=True)
+        self.containers.discard(name)
+
+    def stop(self, r: Running, why: str = "stopped") -> None:
+        if r.proc and r.proc.poll() is None:
+            r.proc.terminate()
+            try:
+                r.proc.wait(20)
+            except subprocess.TimeoutExpired:
+                r.proc.kill()
+        name = self.container(r)
+        if name in self.containers:
+            self.remove(name)
+            self.log(f"[{self.name}] stopped {r.agent} in {self.workspace.name}/{r.workspace}")
+        r.proc, r.state = None, why
+
+    def sweep(self) -> None:
+        """Folders an earlier run left for this workspace (it was killed): their names start with its slug."""
+        prefix = NAME_PART.sub("-", f"ac-{self.workspace.name}-")
+        for d in self.work_dir.glob(f"{prefix}*") if self.work_dir.exists() else []:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+@dataclass
 class Runner:
     """One HostedDaemon per workspace, each in a thread of its own."""
     config: Config
@@ -366,6 +446,7 @@ class Runner:
     def __post_init__(self) -> None:
         self.halt = threading.Event()
         self.daemons: dict[str, HostedDaemon] = {}
+        self.threads: list[threading.Thread] = []
         self.errors: dict[str, str] = {}
 
     def daemon_for(self, ws: Workspace) -> HostedDaemon:
@@ -378,6 +459,11 @@ class Runner:
             raise RunnerError(f"{ws.url}: that token is the laptop {here['name']}'s; this runner is "
                               f"{self.config.name} (make a laptop token for {self.config.name}, or set name)")
         cfg = self.config
+        if cfg.mode == "process":
+            return ProcessDaemon(c, {}, name=cfg.name, accept=ws.accept, accept_in=ws.accept_in,
+                                 log_dir=cfg.log_dir / urlsplit(ws.url).hostname, log=self.log, image=cfg.image,
+                                 limits=cfg.limits, workspace=ws, image_clis=cfg.clis,
+                                 work_dir=cfg.work_dir / urlsplit(ws.url).hostname)
         return HostedDaemon(c, {}, name=cfg.name, accept=ws.accept, accept_in=ws.accept_in,
                             log_dir=cfg.log_dir / urlsplit(ws.url).hostname, log=self.log, image=cfg.image,
                             limits=cfg.limits, workspace=ws, image_clis=cfg.clis)
@@ -401,11 +487,43 @@ class Runner:
                 wait = min(300.0, wait * 2)
 
     def start(self) -> list[threading.Thread]:
-        threads = [threading.Thread(target=self.serve, args=(ws,), name=f"runner-{ws.name}", daemon=True)
-                   for ws in self.config.workspaces]
-        for t in threads:
+        self.threads = [self.thread(ws) for ws in self.config.workspaces]
+        if self.config.enrol:
+            t = threading.Thread(target=self.enrolling, name="runner-enrol", daemon=True)
             t.start()
-        return threads
+            self.threads.append(t)
+        return self.threads
+
+    def thread(self, ws: Workspace) -> threading.Thread:
+        t = threading.Thread(target=self.serve, args=(ws,), name=f"runner-{ws.name}", daemon=True)
+        t.start()
+        return t
+
+    def enrol_once(self, post=None) -> list[Workspace]:
+        """Ask the platform for the workspaces this runner does not serve yet, each with a runner token."""
+        import httpx
+        e = self.config.enrol
+        known = sorted({ws.url for ws in self.config.workspaces})
+        post = post or httpx.post
+        r = post(f"{e.platform.rstrip('/')}/runner/enrol", json={"name": self.config.name, "known": known},
+                 headers={"Authorization": f"Bearer {e.key}"}, timeout=60)
+        if r.status_code != 200:
+            raise RunnerError(f"{e.platform}/runner/enrol answered {r.status_code}: {r.text[:200]}")
+        new = [Workspace(url=w["url"], machine_token=w["token"], accept=int(w.get("accept") or e.accept),
+                         clone=e.clone) for w in r.json().get("workspaces", []) if w.get("url") not in known]
+        self.config.workspaces.extend(new)
+        return new
+
+    def enrolling(self, every: float = 60.0) -> None:
+        """New workspaces are served from the round after they are made."""
+        while not self.halt.is_set():
+            try:
+                for ws in self.enrol_once():
+                    self.log(f"[{self.config.name}] now serving {ws.url}")
+                    self.threads.append(self.thread(ws))
+            except Exception as e:  # noqa: BLE001  the platform away: the workspaces served go on
+                self.log(f"[{self.config.name}] could not ask the platform for workspaces: {str(e)[:300]}")
+            self.halt.wait(every)
 
     def stop(self) -> None:
         self.halt.set()
@@ -415,15 +533,14 @@ class Runner:
         import signal
         if threading.current_thread() is threading.main_thread():
             signal.signal(signal.SIGTERM, lambda *_: self.stop())
-        threads = self.start()
+        self.start()
         try:
-            while any(t.is_alive() for t in threads):
-                for t in threads:
-                    t.join(0.5)
+            while not self.halt.is_set() and any(t.is_alive() for t in list(self.threads)):
+                self.halt.wait(0.5)
         except KeyboardInterrupt:
             self.stop()
-            for t in threads:
-                t.join(60)
+        for t in list(self.threads):
+            t.join(60)
 
 
 def check_docker(docker: str | None = None) -> str:
@@ -434,15 +551,43 @@ def check_docker(docker: str | None = None) -> str:
     return ""
 
 
+def config_from_env(env: dict | None = None) -> Config:
+    """A runner set up by its environment alone, as on Render: it learns its workspaces from the platform.
+    AGENTCOLLAB_RUNNER_PLATFORM (https://app.<domain>) and AGENTCOLLAB_RUNNER_KEY are needed; the rest has
+    defaults: AGENTCOLLAB_RUNNER_NAME, _MODE (process), _ACCEPT (2), _CLIS, _WORK, _LOGS."""
+    env = os.environ if env is None else env
+    platform, key = env.get("AGENTCOLLAB_RUNNER_PLATFORM", ""), env.get("AGENTCOLLAB_RUNNER_KEY", "")
+    if not platform or not key:
+        raise RunnerError("set AGENTCOLLAB_RUNNER_PLATFORM (https://app.<domain>) and AGENTCOLLAB_RUNNER_KEY (the "
+                          "key the platform has as the same name)")
+    mode = env.get("AGENTCOLLAB_RUNNER_MODE", "process")
+    if mode not in ("process", "docker"):
+        raise RunnerError("AGENTCOLLAB_RUNNER_MODE: process or docker")
+    clis = tuple(x.strip() for x in env.get("AGENTCOLLAB_RUNNER_CLIS", ",".join(IMAGE_CLIS)).split(",") if x.strip())
+    unknown = sorted(set(clis) - set(KNOWN))
+    if unknown:
+        raise RunnerError(f"AGENTCOLLAB_RUNNER_CLIS: {unknown[0]} is not a CLI the hub knows ({', '.join(KNOWN)})")
+    cfg = Config(workspaces=[], image=env.get("AGENTCOLLAB_RUNNER_IMAGE", "agentcollab-runner:local"), clis=clis,
+                 mode=mode, enrol=Enrol(platform=platform, key=key, accept=int(env.get("AGENTCOLLAB_RUNNER_ACCEPT",
+                                                                                         "2"))))
+    if env.get("AGENTCOLLAB_RUNNER_NAME"):
+        cfg.name = env["AGENTCOLLAB_RUNNER_NAME"]
+    if env.get("AGENTCOLLAB_RUNNER_WORK"):
+        cfg.work_dir = Path(env["AGENTCOLLAB_RUNNER_WORK"])
+    if env.get("AGENTCOLLAB_RUNNER_LOGS"):
+        cfg.log_dir = Path(env["AGENTCOLLAB_RUNNER_LOGS"])
+    return cfg
+
+
 def main(config_path: str, log=print) -> None:
-    cfg = load_config(config_path)
-    why = check_docker()
+    cfg = config_from_env() if config_path == "-" else load_config(config_path)
+    why = check_docker() if cfg.mode == "docker" else ""
     if why:
         raise RunnerError(why)
     cfg.log_dir.mkdir(parents=True, exist_ok=True)
     with winproc.only_one(cfg.log_dir / "runner.lock") as first:
         if not first:
             raise RunnerError(f"a runner is already running here (its lock: {cfg.log_dir / 'runner.lock'})")
-        log(f"[{cfg.name}] hosted runner for {len(cfg.workspaces)} workspace(s), image {cfg.image}; logs in "
-            f"{cfg.log_dir}")
+        log(f"[{cfg.name}] hosted runner ({cfg.mode}) for {len(cfg.workspaces)} workspace(s)"
+            + (f" and those {cfg.enrol.platform} enrols" if cfg.enrol else "") + f"; logs in {cfg.log_dir}")
         Runner(cfg, log=log).run()
