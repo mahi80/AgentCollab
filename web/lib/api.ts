@@ -211,7 +211,7 @@ export const unlock = (resource: string) => change("/app/data/unlock", { resourc
 
 /* ---- what is this person's, and who is here ---- */
 export type Account = {
-  me: { name: string; access: string; admin: boolean }; url: string; access: string[];
+  me: { name: string; access: string; admin: boolean }; url: string; access: string[]; laptops_allowed?: boolean;
   tokens: { id: number; name: string; made: number; used: number | null }[];
   laptops: { name: string; online: boolean; seen: number | null }[];
   people: { name: string; access: string; emails: string[]; agents: number; laptops: string[]; operator: boolean; gone: boolean; waiting?: boolean; projects?: string[] }[];

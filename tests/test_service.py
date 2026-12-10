@@ -219,3 +219,18 @@ def test_the_daemon_reads_its_token_from_the_file(hub, admin, home, capsys):
     out = capsys.readouterr().out
     assert "the token is laptop desk's" in out
     assert Client(hub, laptop).machine_whoami()["name"] == "desk"
+
+
+def test_the_service_keeps_the_platform_models_setting(monkeypatch):
+    """A daemon started at sign-in has none of the shell's variables: a laptop on the platform's models fell back
+    to the CLIs' own sign-in. Only switches and names are carried, never a key."""
+    monkeypatch.setenv("AGENTCOLLAB_PLATFORM_MODELS", "1")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-not-carried")
+    argv = ["python", "-m", "agentcollab.cli", "daemon"]
+    u = service.unit(argv, path="/usr/bin")
+    assert 'Environment="AGENTCOLLAB_PLATFORM_MODELS=1"' in u and "sk-not-carried" not in u
+    assert "<key>AGENTCOLLAB_PLATFORM_MODELS</key><string>1</string>" in service.plist(argv, service.Path("logs"))
+    wsl = service.with_path(argv, "/usr/bin")
+    assert wsl[:3] == ["/usr/bin/env", "PATH=/usr/bin", "AGENTCOLLAB_PLATFORM_MODELS=1"]
+    monkeypatch.delenv("AGENTCOLLAB_PLATFORM_MODELS")
+    assert "AGENTCOLLAB_PLATFORM_MODELS" not in service.unit(argv, path="/usr/bin")

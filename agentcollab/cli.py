@@ -771,6 +771,8 @@ def cmd_service(args) -> None:
     url = args.url or os.environ.get("AGENTCOLLAB_URL")
     if not url:
         sys.exit("say which hub: agentcollab --url https://... service install ...")
+    if args.platform_models:
+        os.environ["AGENTCOLLAB_PLATFORM_MODELS"] = "1"
     token = None
     if args.new_token or not service.token_path().exists():
         token = args.token or os.environ.get("AGENTCOLLAB_TOKEN") or getpass.getpass(
@@ -1428,6 +1430,9 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--accept", type=int, default=0, metavar="N", help="as for daemon")
     s.add_argument("--accept-in", action="append", metavar="PROJECT", help="as for daemon (repeatable)")
     s.add_argument("--self-update", action="store_true", help="as for daemon: it keeps itself on the hub's version")
+    s.add_argument("--platform-models", action="store_true",
+                   help="its agents use the hosted platform's models (as AGENTCOLLAB_PLATFORM_MODELS=1), kept in the "
+                        "service")
     s.add_argument("--new-token", action="store_true", help="paste a new laptop token even if one is kept")
     s.add_argument("--dry-run", action="store_true", help="say what it would do, change nothing")
     s.set_defaults(fn=cmd_service)

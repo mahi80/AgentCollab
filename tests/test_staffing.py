@@ -605,3 +605,36 @@ def test_a_hosts_403_is_not_taken_for_a_sign_out(machine, admin, hub_app):
     assert not [s for s in said if "is not signed in" in s]
     assert [s for s in said if "turned away by the hub's host" in s and "not a sign-in problem" in s]
     assert hub_app.state.store.get_machine("laptop")["signed_out"] == {}
+
+
+def test_a_hosted_workspace_takes_no_laptops(tmp_path):
+    """Option B is gone from the platform: client code stays off laptops nobody manages. The platform's own
+    runners still report; a self-hosted hub keeps its laptops."""
+    from fastapi.testclient import TestClient
+
+    from agentcollab.hub import create_app
+    app = create_app(str(tmp_path / "h.db"), "admin-secret", "mahi", hosted=True, env={})
+    c = TestClient(app)
+    h = {"Authorization": "Bearer admin-secret"}
+    r = c.post("/api/machines", json={"name": "my-laptop"}, headers=h)
+    assert r.status_code == 403 and "Vajra runs agents on its own servers" in r.json()["detail"]
+    r = c.post("/api/machines/my-laptop/heartbeat", json={"host": "x", "version": "0.82.8"}, headers=h)
+    assert r.status_code == 403
+    m, token = app.state.store.claim_machine("runner-1", "mahi", hosted=True)
+    r = c.post("/api/machines/runner-1/heartbeat", json={"host": "x", "version": "0.82.8"},
+               headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 200
+    own = TestClient(create_app(str(tmp_path / "o.db"), "admin-secret", "mahi", env={}))
+    assert own.post("/api/machines", json={"name": "my-laptop"}, headers=h).status_code == 200
+
+
+def test_the_platform_can_turn_laptops_back_on(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from agentcollab.hub import create_app
+    c = TestClient(create_app(str(tmp_path / "h.db"), "admin-secret", "mahi", hosted=True, env={}))
+    h = {"Authorization": "Bearer admin-secret"}
+    monkeypatch.setenv("AGENTCOLLAB_LAPTOPS", "on")
+    assert c.post("/api/machines", json={"name": "my-laptop"}, headers=h).status_code == 200
+    monkeypatch.delenv("AGENTCOLLAB_LAPTOPS")
+    assert c.post("/api/machines", json={"name": "other"}, headers=h).status_code == 403

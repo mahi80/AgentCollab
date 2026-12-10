@@ -72,17 +72,31 @@ def daemon_argv(url: str, token_file: Path, daemon_args: list[str]) -> list[str]
             *daemon_args]
 
 
+# what the daemon's workers read from the environment, carried into the service: started at sign-in, the daemon
+# does not get the shell's variables, and a laptop on the platform's models would fall back to the CLIs' own sign-in
+CARRY = ("AGENTCOLLAB_PLATFORM_MODELS", "AGENTCOLLAB_GIT_NAME", "AGENTCOLLAB_GIT_EMAIL", "AGENTCOLLAB_FALLBACK",
+         "AGENTCOLLAB_HERMES_VIA", "AGENTCOLLAB_ACP_START")
+
+
+def carried(env: dict | None = None) -> dict[str, str]:
+    """The settings of `CARRY` this was installed with. Names and switches only, never a key or a token."""
+    env = os.environ if env is None else env
+    return {k: env[k] for k in CARRY if env.get(k)}
+
+
 def with_path(argv: list[str], path: str | None = None) -> list[str]:
     """Started by launchd, systemd or Windows, the daemon does not get the PATH of your shell, and the agent
     CLIs (claude, qodercli, codex, … often in ~/.local/bin, npm's or Homebrew's folder) are not found. It runs
     with the PATH this was installed from."""
     path = path if path is not None else os.environ.get("PATH", "")
-    return ["/usr/bin/env", f"PATH={path}", *argv] if path else argv
+    more = [f"{k}={v}" for k, v in carried().items()]
+    return ["/usr/bin/env", *([f"PATH={path}"] if path else []), *more, *argv] if path or more else argv
 
 
 def plist(argv: list[str], logs: Path, path: str | None = None) -> str:
     args = "\n".join(f"    <string>{_xml(a)}</string>" for a in argv)
     path = path if path is not None else os.environ.get("PATH", "")
+    more = "".join(f"<key>{k}</key><string>{_xml(v)}</string>" for k, v in carried().items())
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -93,7 +107,7 @@ def plist(argv: list[str], logs: Path, path: str | None = None) -> str:
 {args}
   </array>
   <key>EnvironmentVariables</key>
-  <dict><key>PATH</key><string>{_xml(path)}</string></dict>
+  <dict><key>PATH</key><string>{_xml(path)}</string>{more}</dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>30</integer>
@@ -107,6 +121,7 @@ def plist(argv: list[str], logs: Path, path: str | None = None) -> str:
 
 def unit(argv: list[str], path: str | None = None) -> str:
     path = (path if path is not None else os.environ.get("PATH", "")).replace('"', "")
+    more = "".join(f'Environment="{k}={v}"\n' for k, v in carried().items())
     return f"""[Unit]
 Description=AgentCollab daemon: runs the agents the hub asks this laptop for
 After=network-online.target
@@ -118,7 +133,7 @@ Restart=always
 RestartSec=30
 Environment=PYTHONUNBUFFERED=1
 Environment="PATH={path}"
-
+{more}
 [Install]
 WantedBy=default.target
 """
@@ -286,6 +301,9 @@ def install(url: str, daemon_args: list[str], token: str | None, dry_run: bool =
                                      os.environ.get("USER", ""), _to_windows(cmd_path))
         else:
             cmd_path, cmd, vbs = None, "", windows_launcher(argv)
+            said.append("on Windows, agents run best in WSL (Ubuntu): Windows refuses some programs a prompt and "
+                        "restarts nothing that stops. In WSL: pip install AgentCollab there, then run this same "
+                        "`service install` command; it starts at sign-in and keeps WSL running")
         said.append(f"wrote {_to_windows(vbs_path)}" + (f" and {_to_windows(cmd_path)}" if cmd_path else ""))
         left: list[int] = []
         if dry_run:

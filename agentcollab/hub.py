@@ -58,6 +58,10 @@ AGENT_HOPS = 6        # agents answer each other this many times with no person 
 SIGNED_OUT = re.compile(r"not logged in|please run /login|not signed in|please sign in|login required|"
                         r"run `?\w+ login`?|invalid api key|authentication_error|oauth token has expired|"
                         r"failed to authenticate|oauth session expired|token has been revoked", re.I)
+# On the hosted platform agents run on the platform's own servers, never on a person's laptop: client code and data
+# stay off machines nobody manages, and every step of the work stays on the record
+NO_LAPTOPS = ("Vajra runs agents on its own servers: a laptop cannot be added to a hosted workspace or report to it. "
+              "To run agents on your own machines, host your own hub (docs/DEPLOY.md)")
 # A model request the hub's host (its CDN or firewall) turned away: "403 Blocked", a Cloudflare page. The CLI then
 # says it "failed to authenticate", but no sign-in is wrong and none would help: the same request may pass next time
 HOST_REFUSED = re.compile(r"\b403\b\W{0,3}(?:blocked|forbidden)|cloudflare|cf-ray|attention required", re.I)
@@ -795,7 +799,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                   lease_seconds or float(os.environ.get("AGENTCOLLAB_LEASE_SECONDS", LEASE_SECONDS)),
                   max_attempts or int(os.environ.get("AGENTCOLLAB_MAX_ATTEMPTS", MAX_ATTEMPTS)))
     events = Events()
-    staffing = Staffing(store)      # who a project's team is, and which of its workers should be running
+    staffing = Staffing(store, hosted=lambda: no_laptops())   # who a project's team is, which of its workers run
 
     def limit(given: int | None, variable: str, default: int) -> int:
         return int(given if given is not None else os.environ.get(variable, default))
@@ -1380,6 +1384,13 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             return may_decide(me, a)
         return may_decide(me, a, store.get_agent(a["requester"]), laptop_of(a["requester"]))
 
+    def no_laptops() -> bool:
+        """A hosted workspace takes no laptops, unless the platform turns them on (AGENTCOLLAB_LAPTOPS=on in the
+        platform's own settings, read each time, so the switch needs no new deploy)."""
+        return hosted and os.environ.get("AGENTCOLLAB_LAPTOPS", "").lower() != "on"
+
+    app.state.no_laptops = no_laptops
+
     def machine_of(name: str, request: Request, authorization: str | None = Header(default=None),
                    x_agent_token: str | None = Header(default=None)) -> dict:
         """Who reports as this laptop: its own token, or a person whose laptop it is (or now becomes). A
@@ -1388,6 +1399,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         may_try(address)
         check_name(name, "machine name")
         m = store.machine_by_token(token)
+        if no_laptops() and not (m and m.get("hosted")):
+            raise HTTPException(403, NO_LAPTOPS)
         if m:
             owner = store.get_agent(m["owner"])
             if m["name"] != name:
@@ -5761,6 +5774,8 @@ jobs:
     async def add_machine(body: MachineNewIn, me: dict = Depends(human)):
         """A token for the daemon on one of your laptops. It can report as that laptop and get the tokens of
         the agents asked to run there, and nothing else. Shown once; asking again replaces it."""
+        if no_laptops() and not body.hosted:
+            raise HTTPException(403, NO_LAPTOPS)
         if body.hosted and (hosted or not is_admin(me)):
             raise HTTPException(403, "the platform makes its own runners" if hosted else
                                 "only an admin adds a hosted runner")
@@ -6826,6 +6841,14 @@ jobs:
         await say(decided["room"], f"🔐 Permission #{aid} {verdict} by {me['name']} @{decided['requester']}: "
                                    f"{body.reason.strip()[:300]}", sender=me["name"])
         await close_permission_task(aid, f"{'allowed' if body.allow else 'denied'}: {body.reason.strip()[:300]}")
+        if body.allow:
+            for r in store.learn_rule(aid, f"{me['name']} (allowed {store.LEARN_AFTER} times)"):
+                await log(me["name"], "permission.learned", f"rule:{r['id']}", {"pattern": r["pattern"],
+                                                                                 "room": r["room"]})
+                await say(decided["room"], f"📌 From now on `{r['pattern'] or r['tool']}` is allowed for every agent "
+                                           f"in this project without asking: it was allowed {store.LEARN_AFTER} "
+                                           f"times and never denied. A person can remove it under Permissions → "
+                                           f"standing answers (rule #{r['id']}).", sender=me["name"])
         return decided
 
     async def close_permission_task(aid: int, result: str) -> None:

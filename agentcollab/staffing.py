@@ -123,7 +123,8 @@ def how_long(seconds: float) -> str:
 
 
 class Staffing:
-    def __init__(self, store: Store, clock=time.time):
+    def __init__(self, store: Store, clock=time.time, hosted=lambda: False):
+        self._hosted = hosted     # the platform's runners run the agents: nobody is told to start a daemon
         self.store, self.clock = store, clock
 
     # ----- what a project is set to -----
@@ -554,7 +555,10 @@ class Staffing:
         if cfg["max_agents"] and (nowhere or (stuck and full)):
             only = f" named {cfg['machine']}" if cfg["machine"] else ""
             how = f"agentcollab daemon --repo {ws_name}=/path/to/clone --accept {cfg['max_agents']}"
-            if not s["machines"]:
+            if self._hosted():
+                text = (f"No Vajra runner is free to take {ws_name}'s agents yet, so its code work waits. Answers, "
+                        f"decks and campaigns are not affected; nothing on your side needs starting.")
+            elif not s["machines"]:
                 text = (f"No laptop{only} with a clone of {ws_name} is running the daemon, so nothing can be "
                         f"started. On the laptop with the code: {how}")
             elif not s["accepting"]:
@@ -566,7 +570,8 @@ class Staffing:
                         + "), so the rest wait. An owner can raise --accept, or another laptop can join.")
             attention.append({"kind": "machine", "key": "machine", "text": text})
         apart = [p["name"] for p in people if p["managed"] and p["trusted"] and p["state"].startswith("waiting for")]
-        if apart and s["accepting"] and not any(m["leads"] and m["room"] > 0 for m in s["accepting"]):
+        if apart and not self._hosted() and s["accepting"] \
+                and not any(m["leads"] and m["room"] > 0 for m in s["accepting"]):
             attention.append({"kind": "machine", "key": "machine:lead", "text": (
                 f"{' and '.join(apart)} can decide for {ws_name} (plan, hand out work, deploy), so "
                 f"{'it runs' if len(apart) == 1 else 'they run'} only on a lead's or an admin's laptop, and none "

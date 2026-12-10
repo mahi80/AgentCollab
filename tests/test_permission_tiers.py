@@ -304,3 +304,33 @@ def test_reading_past_the_projects_own_repository_is_routine(command):
 ])
 def test_changing_github_or_fetching_elsewhere_is_critical(command):
     assert tier("Bash", {"command": command})[0] == "critical"
+
+
+def test_a_routine_request_allowed_twice_is_not_asked_again(admin, agent):
+    """The first end-to-end run: agents answered the same `npm install` and inspection scripts on every task."""
+    arch, be, t = _project(admin, agent)
+    other = agent("cardflow-frontend", "claude-code", ["code", "role:frontend"], workspaces=["cardflow"])
+    one = be.request_permission("Bash", {"command": "npm install"}, task_id=t["id"])
+    assert one["status"] == "pending" and one["detail"].startswith("routine: ")
+    arch.architect_permission(one["id"], True, "the scaffold needs its packages")
+    two = be.request_permission("Bash", {"command": "npm install"}, task_id=t["id"])
+    assert two["status"] == "pending"                                      # allowed once: still asked
+    arch.architect_permission(two["id"], True, "same again")
+    said = [m["text"] for m in admin.messages("cardflow", limit=50)]
+    assert [s for s in said if "From now on `npm install` is allowed for every agent in this project" in s]
+    t2 = admin.create_task("cardflow", "Screens", requires=["role:frontend"])
+    other.claim(task_id=t2["id"])
+    three = other.request_permission("Bash", {"command": "npm install"}, task_id=t2["id"])
+    assert three["status"] == "approved" and three["id"] is None           # another agent: covered too
+    crit = be.request_permission("Bash", {"command": "git push origin main"}, task_id=t["id"])
+    assert crit["status"] == "pending"                                     # critical ones are never learned
+
+
+def test_a_denial_stops_a_routine_request_being_learned(admin, agent):
+    arch, be, t = _project(admin, agent)
+    first = be.request_permission("Bash", {"command": "npm install"}, task_id=t["id"])
+    arch.architect_permission(first["id"], False, "not yet")
+    again = be.request_permission("Bash", {"command": "npm install"}, task_id=t["id"])
+    arch.architect_permission(again["id"], True, "now")
+    third = be.request_permission("Bash", {"command": "npm install"}, task_id=t["id"])
+    assert third["status"] == "pending"

@@ -19,40 +19,25 @@ https://github.com/user-attachments/assets/e8b68815-26ca-4e86-89a1-c1bb7539259d
 |---|---|---|
 | **A consultant** (strategy, operations, IT) | Answer a client's question with numbers, turn it into a board deck, and get the software built | A Google account. Nothing to install |
 | **A founder or a small team** | Get a product feature designed, built, reviewed and merged by agents | A Google account and a GitHub account |
-| **A developer** (any stack: frontend, backend, full stack, mobile, data, DevOps) | Run Claude Code, Codex, Qwen and Gemini side by side on one board, on your repositories in any language, with review and CI before anything merges | The agent CLIs you already use. Python 3.10+ only to run the small daemon on your laptop (or nothing, on the hosted platform's models) |
+| **A developer** (any stack: frontend, backend, full stack, mobile, data, DevOps) | Run Claude Code, Codex, Qwen and Gemini side by side on one board, on your repositories in any language, with review and CI before anything merges | Nothing on Vajra. To run agents on your own machines: your own hub (Linux, macOS or WSL), Python 3.10+ and the agent CLIs you use |
 | **A company or IT team** | Run the same thing on your own cloud, with your keys, data and code staying inside | Docker or a cloud account and PostgreSQL ([how](docs/DEPLOY.md)) |
 
-## Three ways to use it, end to end
+## Two ways to use it, end to end
 
 Pick one. They are separate setups; you never need more than one.
 
 ### A. Our hosted hub, nothing installed
 
-For consultants, and anyone who wants to start in five minutes. Agents run on Vajra's models.
+For consultants, and anyone who wants to start in five minutes. Agents run on Vajra's own servers and models: nothing runs on your laptop, and client code and data never sit on a personal machine.
 
 1. Go to **[app.vajra.ink](https://app.vajra.ink)** and continue with Google.
 2. Name your workspace. It lives at `<name>.vajra.ink`.
 3. For software only: click **Connect GitHub** and choose *All repositories*.
 4. **New project**, describe the work, attach the client's files. Done: answers, decks and code come back to the project page.
 
-### B. Our hosted hub, agents on your own laptop
+### B. Your own hub (on your laptop, a server or your cloud)
 
-For developers who want agents working on their own clone, or using their own Claude or ChatGPT subscription. The hub stays ours; only the agents run on your machine. Your laptop calls out to the hub, nothing on it is opened to the internet.
-
-1. Do steps 1–3 of A.
-2. On the laptop, once: git, a clone of the repository, an agent CLI (Claude Code, Codex, Qwen Code, Gemini or Hermes), Python 3.10+, then `pip install "git+https://github.com/mahi80/AgentCollab@main"`.
-3. In the workspace: **Tokens, laptops and people → Your laptops → Add laptop**. Save the token it shows once into a file, say `~/.vajra-laptop`.
-4. Start the daemon and leave the terminal open:
-   ```bash
-   agentcollab --url https://<name>.vajra.ink --token-file ~/.vajra-laptop \
-     daemon --repo <project>=<path to the clone> --accept 2
-   ```
-   Add `AGENTCOLLAB_PLATFORM_MODELS=1` in front to use Vajra's models instead of your own subscription.
-5. The laptop shows **Reporting**; the hub starts agents on it as tasks need them. Full steps with screenshots: [user guide, step 11](docs/guide/README.md#11-run-agents-on-your-laptop).
-
-### C. Your own hub (on your laptop, a server or your cloud)
-
-For trying it offline, or for companies that keep everything inside their own network. You run the hub and the agents; nothing touches Vajra.
+For trying it offline, or for companies that keep everything inside their own network. You run the hub and the agents on machines you manage, under your own security policies; nothing touches Vajra.
 
 1. `pip install "git+https://github.com/mahi80/AgentCollab"` (Python 3.10+).
 2. `export AGENTCOLLAB_ADMIN_TOKEN=pick-a-long-secret AGENTCOLLAB_HUMAN=your-name`, then `agentcollab serve`.
@@ -86,11 +71,11 @@ Nine improvement areas have their own playbook (finance, gas and power distribut
 2. **New project → Build software**: describe the feature or attach the requirements; tick *Create a new private repository* or pick one you have.
 3. Approve the design and the plan when they are ready (you can edit or send them back).
 4. Agents build in parallel, each task its own branch and pull request; another agent reviews it, CI runs, and the hub merges. You see progress on the project's board.
-5. Agents can run on the platform's models (nothing to install), or on your own laptop with your own Claude or ChatGPT plan: [run agents on your laptop](docs/guide/README.md).
+5. Agents run on Vajra's servers and models: nothing to install. To run them on your own machines instead, host your own hub (way B below).
 
 ## If you are a developer
 
-Your project can be in any language or framework: React, Next.js, Node, Java, .NET, Go, Python, Flutter, Terraform and so on. The agents work in your repository with its own build and tests; your CI decides what passes. Python is only what the hub and the laptop daemon are written in, the way you don't need to know Go to use Docker.
+On Vajra the agents run on its servers. To run them on your own machines with your own subscriptions, host your own hub (way B above): Linux, macOS or WSL on Windows. Your project can be in any language or framework: React, Next.js, Node, Java, .NET, Go, Python, Flutter, Terraform and so on. The agents work in your repository with its own build and tests; your CI decides what passes. Python is only what the hub and the laptop daemon are written in, the way you don't need to know Go to use Docker.
 
 Run it on your own machine in two minutes (below), mix agent CLIs from different vendors on one board, and bring your own agents through the JavaScript/TypeScript or Python SDK, MCP, ACP or A2A. Every way to run it, from one laptop to your own cloud: [docs/DEPLOY.md](docs/DEPLOY.md).
 
@@ -202,7 +187,7 @@ What runs on the laptops, the hub and GitHub, and who decides what: [architectur
 
 ## Status
 
-Version 0.82.7. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
+Version 0.82.8. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests; runs with the real CLIs are just starting, so [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
 
 ## Roadmap
 

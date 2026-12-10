@@ -52,7 +52,7 @@ export default function AccountSheet({ onClose }: { onClose: () => void }) {
       {!a && !note && <p className="quiet">One moment…</p>}
       {a && (<div className="account">
         <div className="seg" role="tablist" aria-label="Yours or everyone's">
-          <button role="tab" aria-selected={part === "yours"} className={part === "yours" ? "on" : ""} onClick={() => setPart("yours")}>Tokens and laptops</button>
+          <button role="tab" aria-selected={part === "yours"} className={part === "yours" ? "on" : ""} onClick={() => setPart("yours")}>{a?.laptops_allowed === false ? "Tokens" : "Tokens and laptops"}</button>
           <button role="tab" aria-selected={part === "social"} className={part === "social" ? "on" : ""} onClick={() => setPart("social")}>Your social accounts</button>
           <button role="tab" aria-selected={part === "people"} className={part === "people" ? "on" : ""} onClick={() => setPart("people")}>People</button>
           {a.me.admin && <button role="tab" aria-selected={part === "tools"} className={part === "tools" ? "on" : ""} onClick={() => setPart("tools")}>Connections</button>}
@@ -86,7 +86,7 @@ export default function AccountSheet({ onClose }: { onClose: () => void }) {
               <input id="tname" value={tname} onChange={(e) => setTname(e.target.value)} placeholder="A name, as in work laptop terminal" disabled={busy} />
               <button className="go" disabled={busy}>New token</button></form>
           </section>
-          <section>
+          {a.laptops_allowed !== false && <section>
             <h3>Your laptops</h3>
             <p className="quiet">A laptop runs agents for you: it has the code and the agent CLIs.</p>
             <ul className="rows">{a.laptops.map((m) => (
@@ -98,7 +98,7 @@ export default function AccountSheet({ onClose }: { onClose: () => void }) {
               <label className="sr" htmlFor="lname">A name for the laptop</label>
               <input id="lname" value={lname} onChange={(e) => setLname(e.target.value.replace(/\s+/g, "-"))} placeholder="A name, as in office-mac" required disabled={busy} autoCapitalize="none" />
               <button className="go" disabled={busy || !lname}>Add laptop</button></form>
-          </section>
+          </section>}
         </>)}
 
         {part === "people" && (<>

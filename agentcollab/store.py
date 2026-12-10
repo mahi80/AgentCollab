@@ -2583,7 +2583,8 @@ class Store:
         of several commands is allowed when standing allows cover each of its risky parts (its kinds: `git rm`),
         so a look-around that differs in one flag does not ask again."""
         rows = [_row(r) for r in self._q(
-            "select * from permission_rules where agent=? and room=? and tool=? order by id", (agent, room, tool))]
+            "select * from permission_rules where agent in (?, '*') and room=? and tool=? order by id",
+            (agent, room, tool))]
         for behavior, covers in (("deny", denies), ("allow", allows)):
             for r in rows:
                 if r["behavior"] == behavior and covers(r["pattern"], command):
@@ -2630,6 +2631,32 @@ class Store:
         self._x("update approvals set status=?, decided_by=?, reason=?, decided_at=? where id=?",
                 ("approved" if allow else "rejected", by, message.strip() or SAID[decision], _now(), aid))
         return self.get_approval(aid), rule
+
+    LEARN_AFTER = 2     # a routine request the project's agents allowed this many times stops being asked
+
+    def learn_rule(self, aid: int, by: str) -> list[dict]:
+        """After an agent of the project allows a routine request (never a guarded or critical one), the same kind
+        of request allowed before in the room, and never denied there, becomes a standing answer for every agent
+        in the room: `npm install` is asked about twice, not on every task. A person removes it like any other."""
+        a = self.get_approval(aid)
+        if not a or a["status"] != "approved" or not (a["detail"] or "").startswith("routine: "):
+            return []
+        same = [x for x in (_row(r) for r in self._q(
+            "select * from approvals where kind='permission' and room=? and ref=? and id<>? and "
+            "status in ('approved','rejected')", (a["room"], a["ref"] or "", aid)))
+                if (x["options"] or [""]) == (a["options"] or [""]) and (x["detail"] or "").startswith("routine: ")]
+        if any(x["status"] == "rejected" for x in same) or len(same) + 1 < self.LEARN_AFTER:
+            return []
+        made = []
+        for pattern in a["options"] or [""]:
+            if self._q("select 1 from permission_rules where agent='*' and room=? and tool=? and pattern=?",
+                       (a["room"], a["ref"] or "", pattern)):
+                continue
+            rid = self._insert(
+                "insert into permission_rules(agent, room, tool, pattern, behavior, created_by, created_at)"
+                " values(?,?,?,?,?,?,?)", ("*", a["room"], a["ref"] or "", pattern, "allow", by, _now()))
+            made.append(_row(self._q("select * from permission_rules where id=?", (rid,))[0]))
+        return made
 
     def pending_merge_approval(self, task_id: int) -> dict | None:
         r = self._q("select * from approvals where kind='merge' and task_id=? and status='pending'", (task_id,))

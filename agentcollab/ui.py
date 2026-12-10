@@ -1158,7 +1158,7 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
         told = (await api(request, "GET", "/api/alerts"))[1] if me.get("admin") else None
         return {
             "me": {"name": me["name"], "access": me.get("access") or "", "admin": bool(me.get("admin"))},
-            "url": public_url(request), "access": list(ACCESS),
+            "url": public_url(request), "access": list(ACCESS), "laptops_allowed": not request.app.state.no_laptops(),
             "tokens": [{"id": t["id"], "name": t.get("name") or "", "made": t["created_at"], "used": t.get("last_used")}
                        for t in (store.list_person_tokens(me["name"]) if person else [])],
             "laptops": [{"name": m["name"], "online": bool(m["online"]), "seen": m.get("last_seen")}
