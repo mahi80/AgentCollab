@@ -246,6 +246,9 @@ def money_problems(text: str, more: str = "") -> list[str]:
 _WORST = re.compile(r"\b(worst|highest|largest|biggest|most|top|leading|heaviest|greatest|contribut\w*|account\w*"
                     r"|concentrat\w*|bulk|majority|hot ?spots?|drive|driv\w+|focus|priority|priorit\w+)\b|%", re.I)
 EARLIER = ("Consulting", "Deck", "Simulation")
+# a ranking is checked against the sums only where the line is about what they measure (gas lost), not about
+# something else counted by the same groups ("Central 83 leaks, 269 hours of repair")
+_OTHER_MEASURE = re.compile(r"\b(leaks?|hours?|repairs?|complaints?|connections?|customers?|meters? read)\b", re.I)
 
 
 def group_problems(text: str, groups: list[dict]) -> list[str]:
@@ -274,7 +277,8 @@ def group_problems(text: str, groups: list[dict]) -> list[str]:
                 if real and abs(said / real - 1) > 0.05:
                     out.append(f"{key} in {g['column']}: the data gives {real / 1e6:,.2f} million SCM "
                                f"({g['measure']}), the line says {v.group(0)}: \"{line.strip()[:160]}\"")
-            if len(names) >= 2 and _WORST.search(line) and set(names) != set(order[:len(names)]):
+            if len(names) >= 2 and _WORST.search(line) and not _OTHER_MEASURE.search(line) \
+                    and set(names) != set(order[:len(names)]):
                 top = ", ".join(f"{k} {g['sums'][k] / 1e6:,.2f} million SCM" for k in order[:len(names) + 1])
                 out.append(f"By {g['column']} the data's largest ({g['measure']}) are {top}; the line names "
                            f"{', '.join(names)}: \"{line.strip()[:160]}\"")

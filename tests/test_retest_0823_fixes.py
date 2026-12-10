@@ -158,3 +158,14 @@ def test_a_line_saying_which_zones_hold_the_loss_is_checked_too():
     assert len(wrong) == 1 and "North 2.93 million SCM, West 2.74 million SCM, Industrial Belt" in wrong[0]
     assert research.group_problems("North and West contribute most of the loss.", big) == []
     assert research.group_problems("We met the North and Central teams.", big) == []
+
+
+def test_a_ranking_of_something_else_by_zone_is_not_judged_by_the_gas_lost():
+    """0.82.13 re-test: "Central 83 leaks (269 hours), North 72 leaks (241 hours) - these two zones = 66% of repair
+    hours" is right about leaks and was flagged against the ranking by gas lost."""
+    zones = next(g for g in extract.group_sums(SHEET) if g["column"] == "Zone")
+    big = [{**zones, "sums": {"North": 2.93e6, "West": 2.74e6, "Industrial Belt": 2.63e6, "Central": 2.53e6}}]
+    leaks = ("- By zone: Central 83 leaks (269 hours), North 72 leaks (241 hours) - these two zones = 66% of "
+             "repair hours")
+    assert research.group_problems(leaks, big) == []
+    assert research.group_problems("North and Central zones hold most of the UFG loss", big)

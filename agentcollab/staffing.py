@@ -134,7 +134,7 @@ class Staffing:
                 "team": list(cfg.get("team") or []), "team_by": str(cfg.get("team_by") or ""),
                 "team_why": str(cfg.get("team_why") or ""), "supervise": bool(cfg.get("supervise")),
                 "idle_minutes": int(cfg.get("idle_minutes") or IDLE_MINUTES),
-                "declined": int(cfg.get("declined") or 0)}
+                "declined": int(cfg.get("declined") or 0), "review": bool(ws.get("review_required", True))}
 
     def configure(self, ws_name: str, max_agents: int | None = None, machine: str | None = None,
                   supervise: bool | None = None, idle_minutes: int | None = None,
@@ -232,6 +232,26 @@ class Staffing:
                 added.append(name)
                 managed += 1
         return added
+
+    def enlist_reviewer(self, ws_name: str, s: dict) -> list[str]:
+        """A review waits and nobody on the team can take it (a team set by hand with no reviewer, or the one
+        agent that reviews wrote the change itself): the hub adds a reviewer, as it adds any member it staffs."""
+        cfg = s["cfg"]
+        if not cfg["max_agents"] or not any(w["why"] == "nobody" and "review" in str(w["needs"])
+                                            for w in s["waiting"]):
+            return []
+        members = self.members(ws_name)
+        fleet = {f["agent"]: f for f in self.store.list_fleet()}
+        if sum(1 for a in members if (fleet.get(a["name"]) or {}).get("managed")) >= MAX_TEAM:
+            return []
+        team = [dict(e) for e in cfg["team"]]
+        entry = next((e for e in team if e["role"] == "reviewer"), None)
+        if entry:
+            entry["count"] += 1
+        else:
+            team.append({"role": "reviewer", "count": 1, "preset": ""})
+        self.set_team(ws_name, team, HUB, "a review waited with nobody to take it")
+        return self.enlist(ws_name)
 
     # ----- one look at the project: who does what, what waits and why, what the hub would change -----
     def survey(self, ws_name: str) -> dict:
@@ -385,6 +405,10 @@ class Staffing:
         store = self.store
         added = self.enlist(ws_name)
         s = self.survey(ws_name)
+        more = self.enlist_reviewer(ws_name, s)
+        if more:
+            added += more
+            s = self.survey(ws_name)
         cfg = s["cfg"]
         online = {m["name"]: m for m in s["accepting"]}
         takes = {m["name"]: m["accept"] for m in s["accepting"]}

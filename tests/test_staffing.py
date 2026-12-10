@@ -662,3 +662,21 @@ def test_on_the_platform_a_project_pinned_to_a_laptop_goes_to_the_runner(tmp_pat
     f = store.get_fleet("ufg-ci-backend-2")
     assert (f["machine"], f["preset"], f["desired"], f["managed"]) == ("hosted-laptop2", "claude", "run", True)
     assert not [a for a in st.view("ufg-ci")["attention"] if "No Vajra runner is free" in a["text"]]
+
+
+def test_a_review_nobody_can_take_brings_a_reviewer(tmp_path):
+    """0.82.13 re-test: PR #3 waited on review task #242: "Nobody on the team can take review work"."""
+    from agentcollab.store import Store
+    store = Store(str(tmp_path / "h.db"))
+    store.register_agent("owner", "human", [], "human", access="admin")
+    store.create_workspace("ufg-ci", "mahi80/ufg-ci")
+    st = staffing.Staffing(store)
+    st.configure("ufg-ci", max_agents=4)
+    st.set_team("ufg-ci", [{"role": "backend", "count": 1, "preset": "hermes"}], "owner")
+    st.round("ufg-ci")
+    assert not [a for a in st.members("ufg-ci") if "reviewer" in a["roles"]]       # no review waits yet
+    store.create_task("ufg-ci", "Review PR #3", "", "owner", requires=["review"], workspace="ufg-ci",
+                      exclude_agent="ufg-ci-architect")      # the one agent that reviews wrote it
+    out = st.round("ufg-ci")
+    assert [a for a in st.members("ufg-ci") if "reviewer" in a["roles"]], out
+    assert st.config(store.require_workspace("ufg-ci"))["team"][-1]["role"] == "reviewer"
