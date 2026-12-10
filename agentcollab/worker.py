@@ -813,8 +813,8 @@ class Worker:
         if code != 0:
             # keep partial work: push a WIP commit so the next attempt (any tool) continues from it
             try:
-                gitutil.commit_and_push(wt, t["branch"], f"WIP #{t['id']}: checkpoint after failed attempt")
-                note = f"partial work pushed to {t['branch']}"
+                kept = gitutil.commit_and_push(wt, t["branch"], f"WIP #{t['id']}: checkpoint after failed attempt")
+                note = f"partial work pushed to {t['branch']}" if kept else "no partial work to keep"
             except Exception as e:
                 note = f"could not push partial work: {e}"
             self.report(t["id"], f"exit {code}; {note}\n{out[-3000:]}", "open")
