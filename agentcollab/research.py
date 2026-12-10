@@ -241,12 +241,56 @@ def money_problems(text: str, more: str = "") -> list[str]:
     return out
 
 
+_WORST = re.compile(r"\b(worst|highest|largest|biggest|most|top|leading|heaviest|greatest)\b", re.I)
+EARLIER = ("Consulting", "Deck", "Simulation")
+
+
+def group_problems(text: str, groups: list[dict]) -> list[str]:
+    """What a draft says about groups (zones, stations…) that the sums from every row of the client's data do not
+    bear out: a group's volume more than 5% off its sum, or "the worst zones" naming others than the largest. The
+    sums are arithmetic; a model's sample, or an earlier answer it copied, is not."""
+    out: list[str] = []
+    for g in groups:
+        if g["unit"].upper() != "SCM" or len(g["sums"]) < 2:
+            continue
+        keys = sorted(g["sums"], key=len, reverse=True)
+        find = re.compile("|".join(rf"(?<!\w){re.escape(k)}(?!\w)" for k in keys), re.I)
+        order = list(g["sums"])
+        for line in text.splitlines():
+            named = [(mt.group(0), mt.end()) for mt in find.finditer(line)]
+            if not named:
+                continue
+            names = list(dict.fromkeys(next(k for k in keys if k.lower() == n.lower()) for n, _ in named))
+            for (_, end), key in zip(named, (next(k for k in keys if k.lower() == n.lower()) for n, _ in named),
+                                     strict=True):
+                v = _VOL.match(line[end:end + 40].lstrip(" :–-—(|"))
+                if not v:
+                    continue
+                said = _n(v.group(1)) * SCALE[" ".join(v.group(2).lower().split())]
+                real = g["sums"][key]
+                if real and abs(said / real - 1) > 0.05:
+                    out.append(f"{key} in {g['column']}: the data gives {real / 1e6:,.2f} million SCM "
+                               f"({g['measure']}), the line says {v.group(0)}: \"{line.strip()[:160]}\"")
+            if len(names) >= 2 and _WORST.search(line) and set(names) != set(order[:len(names)]):
+                top = ", ".join(f"{k} {g['sums'][k] / 1e6:,.2f} million SCM" for k in order[:len(names) + 1])
+                out.append(f"By {g['column']} the data's largest ({g['measure']}) are {top}; the line names "
+                           f"{', '.join(names)}: \"{line.strip()[:160]}\"")
+    return list(dict.fromkeys(out))
+
+
 def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
            project: list[tuple[str, str]] | None = None) -> str:
     """Research on the web and write the deck, on the hub's model, from the project's own documents first.
     Raises when nothing could be found."""
     from . import extract
-    project = [(n, extract.table_summary(t) + t) for n, t in (project or []) if t.strip()]
+    project = [(n, t) for n, t in (project or []) if t.strip()]
+    groups = [g for _, t in project for g in extract.group_sums(t)]
+    # the client's data first, with its sums; what the client wrote next; earlier answers last, and marked: an
+    # earlier answer's figures are a model's, and copied forward they outlive the data they got wrong
+    project = sorted(((n, extract.table_summary(t) + t) if not n.startswith(EARLIER) else
+                      (f"{n}, an earlier answer: where its figures differ from the sums of the client's data, the "
+                       f"sums are right", t) for n, t in project),
+                     key=lambda d: (d[0].startswith(EARLIER), "--- Sums computed" not in d[1][:80]))
     home = client_country(question, project)
     keep_abroad = abroad(question)
     headers = {"Authorization": f"Bearer {cfg['key']}"} if cfg.get("key") else {}
@@ -295,9 +339,10 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
             max_tokens=8000)
         text = (msg.get("content") or "").strip()
         own_text = "\n".join(b for _, b in project)
-        wrong = money_problems(text, own_text) + ([f"About {home}'s client, this line writes about another country: "
-                                                   f"\"{ln[:160]}\"" for ln in _foreign_lines(text, home)]
-                                                  if not keep_abroad else [])
+        wrong = money_problems(text, own_text) + group_problems(text, groups)
+        if not keep_abroad:
+            wrong += [f"About {home}'s client, this line writes about another country: \"{ln[:160]}\""
+                      for ln in _foreign_lines(text, home)]
         if wrong:       # one more go with what is wrong named; arithmetic and the country are checked, not trusted
             if alive:
                 alive(f"correcting {len(wrong)} figure(s) or line(s) the checks found")
@@ -305,14 +350,15 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                 {"role": "system", "content": "You correct a consulting document. Return the whole document in "
                  "Markdown, with only what is listed below changed: each wrong figure put right, and every figure "
                  "worked out from it recomputed (1 MMSCM = 10^6 SCM; 1 crore = 10^7 rupees, so MMSCM × ₹ per SCM "
-                 "÷ 10 = ₹ crore); each line about another country removed, and nothing put in its place that is "
+                 "÷ 10 = ₹ crore); each figure or ranking of a zone, station or other group set to the data's "
+                 "as given; each line about another country removed, and nothing put in its place that is "
                  "not in the project's documents. Keep its citations."},
                 {"role": "user", "content": "What is wrong:\n- " + "\n- ".join(wrong) + "\n\nThe document:\n\n"
                  + text}], max_tokens=8000)
             text = (fixed.get("content") or "").strip() or text
     if not keep_abroad:
         text = "\n".join(ln for ln in text.splitlines() if not _foreign_lines(ln, home))
-    still = money_problems(text, own_text)
+    still = money_problems(text, own_text) + group_problems(text, groups)
     if still:
         text += ("\n\n> **Figures to check.** The arithmetic of these did not hold when checked: "
                  + "; ".join(still) + "\n")

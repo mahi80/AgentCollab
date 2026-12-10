@@ -131,7 +131,16 @@ def _fmt(x: float) -> str:
     return f"{x:,.0f}" if abs(x) >= 100 else f"{x:,.2f}"
 
 
-def table_summary(text: str) -> str:
+def group_sums(text: str) -> list[dict]:
+    """The by-group sums `table_summary` writes, as data, for checking what a model says about the groups:
+    {"sheet", "column", "unit", "measure", "sums": {group: value}} with the measure the groups are ranked by (the
+    difference of a same-unit pair when the sheet has one, else its first total). Groupings of 30 or fewer only."""
+    got: list[dict] = []
+    table_summary(text, got)
+    return got
+
+
+def table_summary(text: str, collect: list | None = None) -> str:
     """Totals computed from every row of each sheet in an extracted workbook (the text `_xlsx` makes): column
     totals, the difference of two columns in the same unit, and those by each grouping column. A model given only
     the first rows of a long sheet invents its sums; these are the sums. Empty when the text holds no sheets."""
@@ -183,8 +192,12 @@ def table_summary(text: str) -> str:
                 if key:
                     by[key] = [a + b for a, b in zip(by.get(key, [0.0] * len(names)), values(r), strict=True)]
                     many[key] = many.get(key, 0) + 1
-            rank = len(names) - 1         # by the difference when there is one, else the first total
+            rank = len(names) - 1 if pair else 0   # by the difference when there is one, else the first total
             order = sorted(by.items(), key=lambda kv: -kv[1][rank])
+            if collect is not None and len(order) <= 30:
+                u = _UNIT.search(head[pair[0] if pair else sums[0]])
+                collect.append({"sheet": m.group(1), "column": head[g], "unit": u.group(1) if u else "",
+                                "measure": names[rank], "sums": {k: v[rank] for k, v in order}})
             top = order if len(order) <= 30 else order[:10]
             lines.append(f"By {head[g]}" + (f" (the {len(top)} largest of {len(order)} by {names[rank]})"
                                             if len(top) < len(order) else f", largest {names[rank]} first")

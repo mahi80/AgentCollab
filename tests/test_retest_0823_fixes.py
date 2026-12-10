@@ -116,3 +116,35 @@ def test_claude_code_is_given_only_anthropics_address_and_key(agent):
     assert not [k for k in env if k.startswith(("OPENAI_", "OPENROUTER_"))]
     qwen = Worker(client=a, name="coder", command=["qwen"], platform_models=True)._env()
     assert "OPENAI_API_KEY" in qwen and "ANTHROPIC_AUTH_TOKEN" not in qwen
+
+
+def test_zone_figures_are_checked_against_the_sums_of_every_row():
+    """0.82.6 re-test: the answer copied "North 3.1, Central 2.8, West 2.0 MMSCM" from an earlier answer; the data
+    gives North and West as the worst."""
+    groups = extract.group_sums(SHEET)
+    zones = next(g for g in groups if g["column"] == "Zone")
+    assert list(zones["sums"]) == ["North", "West", "Central"] and zones["unit"] == "SCM"
+    big = [{**zones, "sums": {k: v * 10_000 for k, v in zones["sums"].items()}}]     # 1.9, 1.5, 0.7 million SCM
+    wrong = research.group_problems("| Central | 2.8 MMSCM |\nThe worst zones are North and Central.\n"
+                                    "| North | 1.9 MMSCM |", big)
+    assert len(wrong) == 2 and "Central in Zone: the data gives 0.70 million SCM" in wrong[0]
+    assert "largest (difference) are North 1.90 million SCM, West 1.50 million SCM" in wrong[1]
+    assert research.group_problems("The worst zones are North and West, 1.9 MMSCM in North.", big) == []
+
+
+def test_earlier_answers_come_after_the_data_and_are_marked():
+    seen = []
+
+    def net(r: httpx.Request) -> httpx.Response:
+        body = json.loads(r.content)
+        seen.append(body)
+        if body.get("plugins"):
+            return httpx.Response(200, json={"choices": [{"message": {"content": "- nothing", "annotations": []}}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "# UFG\n\n- North leads [P1]\n"}}]})
+    cfg = {"url": "https://models.example.com/v1", "model": "m", "key": "k", "searxng": ""}
+    research.on_hub(cfg, "Board deck on UFG", {"audience": "Board", "sources": 10, "slides": 5, "out": "Both"},
+                    httpx.MockTransport(net), project=[("Consulting #211 - UFG (doc)", "North 3.1 MMSCM"),
+                                                       ("Northgate data (data)", SHEET)])
+    sent = json.dumps(seen[-1])
+    assert sent.index("Northgate data") < sent.index("Consulting #211")
+    assert "an earlier answer: where its figures differ from the sums of the client" in sent
