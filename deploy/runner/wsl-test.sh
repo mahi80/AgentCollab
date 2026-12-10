@@ -64,7 +64,12 @@ EOF
 cat > "$DIR/stop" <<EOF
 #!/usr/bin/env bash
 # Stops the runner; it stops and removes every agent container it started.
-cd "$DIR" && [ -f runner.pid ] && kill "\$(cat runner.pid)" 2>/dev/null && rm -f runner.pid && echo stopped || echo "not running"
+# It waits until the runner has gone (it stops its containers first), so a start right after it is not refused.
+cd "$DIR" || exit 1
+P="\$(cat runner.pid 2>/dev/null)"
+if [ -z "\$P" ] || ! kill "\$P" 2>/dev/null; then echo "not running"; rm -f runner.pid; exit 0; fi
+for _ in \$(seq 90); do kill -0 "\$P" 2>/dev/null || break; sleep 1; done
+rm -f runner.pid; echo stopped
 EOF
 cat > "$DIR/logs" <<EOF
 #!/usr/bin/env bash
