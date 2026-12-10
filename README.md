@@ -18,7 +18,7 @@ https://github.com/user-attachments/assets/e8b68815-26ca-4e86-89a1-c1bb7539259d
 | You are | You use it to | You need |
 |---|---|---|
 | **A consultant** (strategy, operations, IT) | Answer a client's question with numbers, turn it into a board deck, and get the software built | A Google account. Nothing to install |
-| **A consultant building software for a client** | Get the client's software designed, built, reviewed and merged by agents | A Google account and a GitHub account |
+| **A consulting firm serving companies** | Take on more client work with the same team: the analysis, the board deck and the software the recommendation needs | A Google account and a GitHub account |
 | **A developer** (any stack: frontend, backend, full stack, mobile, data, DevOps) | Run Claude Code, Codex, Qwen and Gemini side by side on one board, on your repositories in any language, with review and CI before anything merges | Nothing on Vajra. To run agents on your own machines: your own hub (Linux, macOS or WSL), Python 3.10+ and the agent CLIs you use |
 | **A company or IT team** | Run the same thing on your own cloud, with your keys, data and code staying inside | Docker or a cloud account and PostgreSQL ([how](docs/DEPLOY.md)) |
 
@@ -65,13 +65,26 @@ An example from start to finish. Your client, a city gas company, loses 4.8% of 
 
 Nine improvement areas have their own playbook (finance, gas and power distribution, supply chain, procurement, HR, pharma quality, banking operations, manufacturing): the answer always has a baseline, a target, the value in rupees and a plan, or it is sent back.
 
-## If you are a consultant building software for a client
+## If you are a consulting firm serving companies
 
-1. Sign up at **[app.vajra.ink](https://app.vajra.ink)** and click **Connect GitHub** (choose *All repositories*).
-2. **New project → Build software**: describe the feature or attach the requirements; tick *Create a new private repository* or pick one you have.
-3. Approve the design and the plan when they are ready (you can edit or send them back).
-4. Agents build in parallel, each task its own branch and pull request; another agent reviews it, CI runs, and the hub merges. You see progress on the project's board.
-5. Agents run on Vajra's servers and models: nothing to install. To run them on your own machines instead, host your own hub (way B below).
+**How it helps your practice**
+
+| Today | With Vajra |
+|---|---|
+| A small team can run only a few engagements at once | Agents do the first draft of the analysis, the deck and the code; your consultants review and decide, so the same team carries more clients |
+| Numbers are worked by hand from the client's Excel, and mistakes slip through | Every sheet is read and totalled from all its rows; each rupee figure and ranking is checked by arithmetic before the client sees it |
+| The recommendation ends in a deck, and the software it needs is a separate project with a separate vendor | The same engagement goes on to build it: design, plan, code, review and tests, in the client's or your GitHub |
+| Scope changes arrive as emails and get lost | Drop the client's email into the project: it becomes a change request with what to add, change or drop |
+| Hard to show the client what was done and who approved it | Every step, review and approval is on the record, and the plan, risky steps and merges wait for your yes |
+
+**How you use it on an engagement**
+
+1. Sign up at **[app.vajra.ink](https://app.vajra.ink)**, name your workspace (one per firm, a project per client).
+2. **New project → A consulting answer**: the client, their question, and the files they sent. You get the answer, then *"make a board deck on this"* for the deck (PowerPoint or PDF).
+3. When the recommendation needs software: **Connect GitHub** (choose *All repositories*), then **New project → Build software** with the client's requirements; tick *Create a new private repository* or pick the client's.
+4. Approve the design and the plan when they are ready, or send them back with a note.
+5. Agents build in parallel, each task on its own branch and pull request; another agent reviews it, CI runs, and the hub merges. You and the client follow it on the project's board.
+6. Nothing to install: agents run on Vajra's servers and models. A client that needs everything inside its own network gets its own hub (way B below).
 
 ## If you are a developer
 
