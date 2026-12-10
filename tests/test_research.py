@@ -129,3 +129,30 @@ def test_an_agent_writes_the_deck_and_fixes_a_missing_source(admin, agent, tmp_p
     assert done["status"] == "done" and done["result"].startswith("The market triples by 2030")
     doc = next(a for a in admin.artifacts("shop") if a["name"].startswith(f"Deck #{t['id']}"))
     assert admin.artifact_text(doc["id"])["text"].startswith("# GLP-1 in India")
+
+
+def test_a_deck_stopped_by_the_model_allowance_runs_again_on_the_hub(database, tmp_path):
+    """0.82.10 re-test R3: deck #238 hit the allowance, went back open "for an agent" and never ran again."""
+    calls: list = []
+    full = {"n": True}
+
+    def net(request):
+        if full["n"]:
+            said = ("this workspace has used this five-hour model allowance; it frees up in about 0 h 1 min, "
+                    "or a paid plan carries on")
+            return httpx.Response(429, json={"error": {"type": "gateway", "message": said}})
+        return openrouter(calls).handle_request(request)
+    with TestClient(hub_with_model(database, tmp_path)) as c:
+        c.app.state.http_transport = httpx.MockTransport(net)
+        c.post("/api/workspaces", headers=H, json={"name": "shop", "repo": "acme/shop"})
+        t = c.post("/api/workspaces/shop/consult", headers=H, json={"question": ASK}).json()
+        for _ in range(100):
+            waits = c.get(f"/api/tasks/{t['id']}", headers=H).json()
+            if waits["status"] == "blocked":
+                break
+            time.sleep(0.05)
+        assert waits["status"] == "blocked" and "[hub job: research]" in waits["result"], waits
+        full["n"] = False
+        c.portal.call(c.app.state.retry_env_blocked, time.time() + 600)
+        done = wait_done(c, t["id"])
+        assert done["status"] == "done" and done["plan"]["doc"]["deck"], done

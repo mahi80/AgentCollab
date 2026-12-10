@@ -248,6 +248,10 @@ class Staffing:
             hosted = {m["name"] for m in view["machines"] if m.get("hosted")}
             pin = pin if pin in hosted else ""
             view = {**view, "machines": [m for m in view["machines"] if m["name"] in hosted]}
+            # an agent a person put on a laptop: there are no laptops here, so the hub runs it on a runner
+            for name in [n for n, f in fleet.items() if not f["managed"] and f["machine"] not in hosted]:
+                store.update_fleet(name, HUB, managed=True)
+                fleet[name] = {**fleet[name], "managed": True}
         machines = [m for m in view["machines"] if m["online"] and ws_name in m["repos"]
                     and (not pin or m["name"] == pin)]
         working, held = store.working_agents(), store.held_by()

@@ -102,7 +102,8 @@ def _ask(client: httpx.Client, cfg: dict, messages: list, web: int = 0, max_toke
     if web:
         body["plugins"] = [{"id": "web", "max_results": min(web, 20)}]
     r = client.post(cfg["url"] + "/chat/completions", json=body)
-    r.raise_for_status()
+    if r.status_code >= 400:     # what the gateway said (the model allowance and when it frees up), not just a code
+        raise RuntimeError(f"HTTP {r.status_code}: {r.text[:400]}")
     return r.json()["choices"][0]["message"]
 
 
@@ -241,7 +242,9 @@ def money_problems(text: str, more: str = "") -> list[str]:
     return out
 
 
-_WORST = re.compile(r"\b(worst|highest|largest|biggest|most|top|leading|heaviest|greatest)\b", re.I)
+# a line that ranks groups, or says which of them hold the problem ("North, Central and West contribute 45%")
+_WORST = re.compile(r"\b(worst|highest|largest|biggest|most|top|leading|heaviest|greatest|contribut\w*|account\w*"
+                    r"|concentrat\w*|bulk|majority|hot ?spots?|drive|driv\w+|focus|priority|priorit\w+)\b|%", re.I)
 EARLIER = ("Consulting", "Deck", "Simulation")
 
 

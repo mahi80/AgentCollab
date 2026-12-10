@@ -2407,7 +2407,7 @@ class Store:
 
     def update_fleet(self, agent: str, by: str, **fields) -> dict:
         """Change part of what is wanted of a worker; the hub's staffing does, as the project's work changes."""
-        bad = set(fields) - {"machine", "preset", "desired", "supervise", "idle_since", "ask_permission"}
+        bad = set(fields) - {"machine", "preset", "desired", "supervise", "idle_since", "ask_permission", "managed"}
         if bad:
             raise StoreError(f"cannot change {sorted(bad)}")
         fields = {k: int(v) if isinstance(v, bool) else v for k, v in fields.items()}

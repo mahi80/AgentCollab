@@ -148,3 +148,13 @@ def test_earlier_answers_come_after_the_data_and_are_marked():
     sent = json.dumps(seen[-1])
     assert sent.index("Northgate data") < sent.index("Consulting #211")
     assert "an earlier answer: where its figures differ from the sums of the client" in sent
+
+
+def test_a_line_saying_which_zones_hold_the_loss_is_checked_too():
+    """0.82.10 re-test R3: "15 DRSs across North, Central and West zones contribute 45% of total UFG"."""
+    zones = next(g for g in extract.group_sums(SHEET) if g["column"] == "Zone")
+    big = [{**zones, "sums": {"North": 2.93e6, "West": 2.74e6, "Industrial Belt": 2.63e6, "Central": 2.53e6}}]
+    wrong = research.group_problems("15 DRSs across North, Central and West zones contribute 45% of total UFG", big)
+    assert len(wrong) == 1 and "North 2.93 million SCM, West 2.74 million SCM, Industrial Belt" in wrong[0]
+    assert research.group_problems("North and West contribute most of the loss.", big) == []
+    assert research.group_problems("We met the North and Central teams.", big) == []

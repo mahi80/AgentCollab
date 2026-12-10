@@ -48,7 +48,7 @@ from .people import decides, is_admin, is_person, may_decide, may_run, owns, tru
 from .signin import OIDC, Google
 from .staffing import MAX_RUNNING, Staffing, check_team, team_for
 from .staffing import words as team_words
-from .store import ALLOWANCE_UNTIL, IN_PROGRESS, MAX_BUDGET, SETTLED, Store, StoreError, check_name
+from .store import ALLOWANCE_UNTIL, IN_PROGRESS, MAX_BUDGET, SETTLED, Store, StoreError, allowance_wait, check_name
 from .twin import Twin, check_config
 
 STATIC = Path(__file__).parent / "static"
@@ -62,6 +62,8 @@ SIGNED_OUT = re.compile(r"not logged in|please run /login|not signed in|please s
 # stay off machines nobody manages, and every step of the work stays on the record
 NO_LAPTOPS = ("Vajra runs agents on its own servers: a laptop cannot be added to a hosted workspace or report to it. "
               "To run agents on your own machines, host your own hub (docs/DEPLOY.md)")
+# a task the hub runs itself (a researched deck or answer, a campaign) that waits for the model allowance
+HUB_JOB = re.compile(r"\s*\[hub job: (research|campaign)\]")
 # A model request the hub's host (its CDN or firewall) turned away: "403 Blocked", a Cloudflare page. The CLI then
 # says it "failed to authenticate", but no sign-in is wrong and none would help: the same request may pass next time
 HOST_REFUSED = re.compile(r"\b403\b\W{0,3}(?:blocked|forbidden)|cloudflare|cf-ray|attention required", re.I)
@@ -883,6 +885,12 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             if waits and t["id"] not in paused:     # the model allowance frees up at a known time: go again then
                 if now < int(waits.group(1)):
                     continue
+                if await rerun_on_hub(t):
+                    store.note(t["id"], "hub: the model allowance has freed up, so the hub runs it again")
+                    await say(t["room"], f"🔁 Task #{t['id']} {t['title']}: the model allowance has freed up, so "
+                                         f"the hub is doing it now.")
+                    out.append(store.require_task(t["id"]))
+                    continue
                 u = store.update_task(t["id"], status="open", claimed_by=None, claimed_instance=None,
                                       lease_expires=None, result=ALLOWANCE_UNTIL.sub("[allowance freed up]",
                                                                                      t["result"]))
@@ -1390,6 +1398,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         return hosted and os.environ.get("AGENTCOLLAB_LAPTOPS", "").lower() != "on"
 
     app.state.no_laptops = no_laptops
+    app.state.retry_env_blocked = retry_env_blocked
 
     def machine_of(name: str, request: Request, authorization: str | None = Header(default=None),
                    x_agent_token: str | None = Header(default=None)) -> dict:
@@ -4254,8 +4263,40 @@ jobs:
                                            project_documents(t["workspace"]))
             await consult_answered(store.require_task(tid), text, research.summary(text), "", HUB)
         except Exception as e:  # noqa: BLE001  any failure hands the work to an agent instead
+            if await wait_for_allowance(tid, e, "research"):
+                return
             store.note(tid, f"the hub could not research it ({str(e)[:200] or type(e).__name__}): an agent takes it")
             await task_changed(store.update_task(tid, status="open", claimed_by=None, lease_expires=None))
+
+    async def wait_for_allowance(tid: int, e: Exception, job: str) -> bool:
+        """The workspace's model allowance stopped the hub's own run: no agent could do better (it would use the
+        same allowance), so the task waits and the hub runs it again by itself when the allowance frees up."""
+        wait = allowance_wait(str(e))
+        if not wait:
+            return False
+        store.note(tid, "the hub's run stopped at the model allowance: it runs again when that frees up")
+        await task_changed(store.update_task(tid, status="blocked", claimed_by=None, lease_expires=None,
+                                             result=f"{wait} [hub job: {job}]"))
+        return True
+
+    async def rerun_on_hub(t: dict) -> bool:
+        """A task the hub ran itself and that waited for the model allowance: the hub runs it again."""
+        m = HUB_JOB.search(t["result"] or "")
+        if not m:
+            return False
+        cfg = await asyncio.to_thread(hub_swarm if m.group(1) == "campaign" else research_here)
+        if not cfg:
+            return False
+        mode = store.require_workspace(t["workspace"]).get("model") or credits.DEFAULT_MODE
+        if mode != credits.DEFAULT_MODE and "openrouter" in cfg["url"]:
+            cfg = {**cfg, "model": credits.MODES[mode]["open"]}
+        u = store.update_task(t["id"], status="claimed", claimed_by=HUB, lease_expires=time.time() + 3600,
+                              result=HUB_JOB.sub("", ALLOWANCE_UNTIL.sub("[allowance freed up]", t["result"])))
+        await task_changed(u)
+        run = asyncio.create_task((campaign_on_hub if m.group(1) == "campaign" else research_on_hub)(t["id"], cfg))
+        background.add(run)
+        run.add_done_callback(background.discard)
+        return True
 
     async def campaign_on_hub(tid: int, cfg: dict) -> None:
         """Draft a campaign on the hub's model; if it fails, the task goes back open for an agent."""
@@ -4270,6 +4311,8 @@ jobs:
             await submit_campaign(tid, CampaignIn(plan=plan, posts=[PostDraft(**d) for d in drafts]),
                                   {"name": HUB, "kind": "agent", "admin": True})
         except Exception as e:  # noqa: BLE001  any failure hands the work to an agent instead
+            if await wait_for_allowance(tid, e, "campaign"):
+                return
             store.note(tid, f"the hub could not draft it ({str(e)[:200] or type(e).__name__}): an agent takes it")
             await task_changed(store.update_task(tid, status="open", claimed_by=None, lease_expires=None))
 

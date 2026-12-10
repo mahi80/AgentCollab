@@ -269,7 +269,8 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None) -> str:
             "model": cfg.get("model"), "max_tokens": 8000, "temperature": 0.7,
             "messages": [{"role": "system", "content": rules(scope, first_day())},
                          {"role": "user", "content": question[:6000]}]})
-        r.raise_for_status()
+        if r.status_code >= 400:
+            raise RuntimeError(f"HTTP {r.status_code}: {r.text[:400]}")
         return r.json()["choices"][0]["message"]["content"] or ""
 
 
