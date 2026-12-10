@@ -56,8 +56,9 @@ resource "aws_lambda_function" "scaler" {
   timeout          = 50
   memory_size      = 128
 
-  # one at a time: two runs at once could both add VMs
-  reserved_concurrent_executions = 1
+  # -1: no reservation. New accounts allow 10 concurrent Lambdas in all and keep 10 unreserved, so reserving even
+  # one fails there. A run takes seconds and starts once a minute, so two never overlap in practice.
+  reserved_concurrent_executions = var.scaler_reserved_concurrency
 
   environment {
     variables = {

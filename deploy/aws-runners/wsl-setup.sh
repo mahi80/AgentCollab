@@ -16,6 +16,15 @@ PARAM="/vajra/runner-key"
 DIR="$HOME/vajra-aws"
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 export PATH="$HOME/.local/bin:$PATH"
+# Terraform cannot read an `aws login` session from the profile: it gets the session's short-lived keys as
+# environment variables, fresh before each Terraform step (never printed)
+creds() {
+  local out
+  out="$(aws configure export-credentials --profile "$PROFILE" --format env 2>/dev/null)" || {
+    echo "The AWS sign-in has expired. Sign in again:"; aws login --region "$REGION" --profile "$PROFILE" </dev/tty
+    out="$(aws configure export-credentials --profile "$PROFILE" --format env)"; }
+  eval "$out"
+}
 
 say "1/8 AWS CLI"
 if ! command -v aws >/dev/null; then
@@ -71,6 +80,7 @@ if [ -d "$DIR/src/.git" ]; then git -C "$DIR/src" pull -q --ff-only; else
   mkdir -p "$DIR" && git clone -q --depth 1 https://github.com/mahi80/AgentCollab "$DIR/src"; fi
 cd "$DIR/src/deploy/aws-runners"
 [ -f terraform.tfvars ] || sed "s/^region .*/region        = \"$REGION\"/" example.tfvars > terraform.tfvars
+creds
 terraform init -input=false -no-color | tail -1
 terraform plan -input=false -no-color -out=tfplan | tail -25
 
@@ -79,10 +89,12 @@ echo "This creates: a VPC, a security group with no inbound rule, an Auto Scalin
 echo "a Lambda that runs every minute, and IAM roles. VMs cost money only while they run (spot, about \$0.08/hour)."
 read -rp 'Type "apply" to create them, anything else to stop here: ' OK </dev/tty
 if [ "$OK" != "apply" ]; then echo "stopped; nothing created. Run this again to apply."; exit 0; fi
+creds
 terraform apply -input=false -no-color tfplan | tail -8
 
 say "8/8 Check"
 sleep 75
+creds
 terraform output -raw asg_name; echo
 aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$(terraform output -raw asg_name)" \
   --query 'AutoScalingGroups[0].{Min:MinSize,Max:MaxSize,Desired:DesiredCapacity,VMs:length(Instances)}' --output table

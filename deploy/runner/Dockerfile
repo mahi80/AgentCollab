@@ -33,8 +33,10 @@ RUN if [ -n "${HERMES_VERSION}" ]; then \
            /opt/hermes/src \
       && python -m venv /opt/hermes \
       && /opt/hermes/bin/pip install --no-cache-dir -e /opt/hermes/src \
-      && /opt/hermes/bin/pip install --no-cache-dir ruamel.yaml \
-      && { (cd /opt/hermes/src && /opt/hermes/bin/python -c "import hermes_yaml") || echo "WARNING: Hermes does not import"; } \
+      && /opt/hermes/bin/pip install --no-cache-dir ruamel.yaml python-dotenv \
+      && if (cd /tmp && HOME=/tmp /opt/hermes/bin/hermes --help 2>&1) | grep -q "ModuleNotFoundError"; then \
+           echo "Hermes is missing a module:"; (cd /tmp && HOME=/tmp /opt/hermes/bin/hermes --help 2>&1 | tail -3); exit 1; \
+         fi \
       && rm -rf /opt/hermes/src/.git \
       && ln -s /opt/hermes/bin/hermes /usr/local/bin/hermes; \
     fi

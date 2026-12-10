@@ -35,9 +35,9 @@ variable "max_size" {
 }
 
 variable "agents_per_vm" {
-  description = "Agents one VM takes per workspace (AGENTCOLLAB_RUNNER_ACCEPT); also how the scaler sizes up."
+  description = "Agents one VM takes per workspace (AGENTCOLLAB_RUNNER_ACCEPT); also how the scaler sizes up. About 4 GB of memory each: 2 on an 8 GB VM, 3 on 16 GB."
   type        = number
-  default     = 3
+  default     = 2
 }
 
 variable "idle_minutes" {
@@ -53,9 +53,15 @@ variable "boot_minutes" {
 }
 
 variable "instance_types" {
-  description = "Instance types the Group may use, in order of preference (x86_64: the agents' image is amd64)."
+  description = "Instance types the Group may use, in order of preference (x86_64: the agents' image is amd64). An account on the AWS free plan may launch only free-tier types: m7i-flex.large, c7i-flex.large."
   type        = list(string)
-  default     = ["m6i.xlarge", "m6a.xlarge", "m5.xlarge"]
+  default     = ["m7i-flex.large", "c7i-flex.large"]
+}
+
+variable "scaler_reserved_concurrency" {
+  description = "Reserved concurrency for the scaler Lambda: -1 (none) works on every account; 1 on accounts whose limit is above 10."
+  type        = number
+  default     = -1
 }
 
 variable "use_spot" {

@@ -24,16 +24,19 @@ Terraform for runner VMs in AWS Sydney (`ap-southeast-2`, the region of the AWS 
 | A VM is replaced | It started but hasn't reported to the platform within `boot_minutes` |
 | The platform forgets a runner | Its VM is gone and it has stopped reporting. Its agents are placed again on the remaining runners. |
 
-The defaults are 0 to 3 VMs, 3 agents per VM per workspace, idle shutdown after 10 minutes, and spot `m6i.xlarge` (4 vCPU, 16 GB).
+The defaults are 0 to 3 VMs, 2 agents per VM per workspace, idle shutdown after 10 minutes, and spot `m7i-flex.large` (2 vCPU, 8 GB), which an account on the AWS free plan may launch. On a paid plan, `m6i.xlarge` (4 vCPU, 16 GB) with 3 agents a VM is set in `example.tfvars`.
+
+Only projects with a GitHub repository start VMs. A project kept on the hub (`local/…`: consulting, decks) is the hub's own work, and runners never take it.
 
 ## Cost (Sydney, approximate)
 
 | | Per VM-hour | 3 VMs for 8 h a day, 22 days |
 |---|---|---|
-| Spot (default) | about $0.08 | about $42 a month |
-| On demand (`use_spot = false`) | about $0.24 | about $127 a month |
+| `m7i-flex.large` spot (default) | about $0.04 | about $21 a month |
+| `m7i-flex.large` on demand | about $0.12 | about $63 a month |
+| `m6i.xlarge` spot (paid plan) | about $0.08 | about $42 a month |
 
-On top of that come the 60 GB gp3 disk while a VM exists, and the Lambda and logs (pennies). With nothing to do there are no VMs and no VM cost. A spot VM can be taken back by AWS with 2 minutes' notice. Its runner stops its containers, the agents are placed again, and their work-in-progress is pushed when it can be.
+On the free plan, usage comes out of the plan's credits until they run out. On top of that come the 60 GB gp3 disk while a VM exists, and the Lambda and logs (pennies). With nothing to do there are no VMs and no VM cost. A spot VM can be taken back by AWS with 2 minutes' notice. Its runner stops its containers, the agents are placed again, and their work-in-progress is pushed when it can be.
 
 ## Set it up
 
@@ -45,7 +48,7 @@ curl -fsSL https://raw.githubusercontent.com/mahi80/AgentCollab/main/deploy/aws-
 
 Or step by step:
 
-You need the AWS CLI signed in to the account (`aws login --region ap-southeast-2 --profile vajra`, then `export AWS_PROFILE=vajra`), and Terraform 1.5 or later.
+You need the AWS CLI signed in to the account (`aws login --region ap-southeast-2 --profile vajra`) and Terraform 1.5 or later. Terraform can't read an `aws login` session from the profile, so give it the session's keys before each `terraform` command: `eval "$(aws configure export-credentials --profile vajra --format env)"`. The script does this for you, and signs in again when the session has expired.
 
 1. **The runner key, into SSM.** It's the same value as the platform's `AGENTCOLLAB_RUNNER_KEY` (Render → Environment Groups → vajra-runner). Terraform never sees it, so it isn't in Terraform state. Run this yourself and paste the key when asked:
 
@@ -61,6 +64,7 @@ You need the AWS CLI signed in to the account (`aws login --region ap-southeast-
    ```bash
    cd deploy/aws-runners
    cp example.tfvars terraform.tfvars    # change what you need
+   eval "$(aws configure export-credentials --profile vajra --format env)"
    terraform init
    terraform plan
    terraform apply
@@ -86,6 +90,6 @@ You need the AWS CLI signed in to the account (`aws login --region ap-southeast-
 
 ## Change or remove
 
-- **A warm VM so the first task starts at once:** set `min_size = 1` (about $60 a month on spot).
+- **A warm VM so the first task starts at once:** set `min_size = 1` (about $30 a month on spot m7i-flex.large).
 - **More room:** raise `max_size` or `agents_per_vm`.
 - **Remove it all:** `terraform destroy`, then delete the SSM parameter yourself if you no longer need it.
