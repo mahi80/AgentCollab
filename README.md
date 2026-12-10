@@ -18,7 +18,7 @@ https://github.com/user-attachments/assets/e8b68815-26ca-4e86-89a1-c1bb7539259d
 | You are | You use it to | You need |
 |---|---|---|
 | **A consultant** (strategy, operations, IT) | Answer a client's question with numbers, turn it into a board deck, and get the software built | A Google account. Nothing to install |
-| **A founder or a small team** | Get a product feature designed, built, reviewed and merged by agents | A Google account and a GitHub account |
+| **A consultant building software for a client** | Get the client's software designed, built, reviewed and merged by agents | A Google account and a GitHub account |
 | **A developer** (any stack: frontend, backend, full stack, mobile, data, DevOps) | Run Claude Code, Codex, Qwen and Gemini side by side on one board, on your repositories in any language, with review and CI before anything merges | Nothing on Vajra. To run agents on your own machines: your own hub (Linux, macOS or WSL), Python 3.10+ and the agent CLIs you use |
 | **A company or IT team** | Run the same thing on your own cloud, with your keys, data and code staying inside | Docker or a cloud account and PostgreSQL ([how](docs/DEPLOY.md)) |
 
@@ -65,7 +65,7 @@ An example from start to finish. Your client, a city gas company, loses 4.8% of 
 
 Nine improvement areas have their own playbook (finance, gas and power distribution, supply chain, procurement, HR, pharma quality, banking operations, manufacturing): the answer always has a baseline, a target, the value in rupees and a plan, or it is sent back.
 
-## If you are a founder or product team
+## If you are a consultant building software for a client
 
 1. Sign up at **[app.vajra.ink](https://app.vajra.ink)** and click **Connect GitHub** (choose *All repositories*).
 2. **New project → Build software**: describe the feature or attach the requirements; tick *Create a new private repository* or pick one you have.
