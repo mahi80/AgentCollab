@@ -69,6 +69,10 @@ PLANS: dict[str, dict[str, int | None]] = {
     "team": {"projects": None, "agents": None, "people": None, "window": 2_000_000, "week": 8_000_000,
              "tokens": 32_000_000},
 }
+# Only the owner sets it, from the console, and it is never offered, priced or billed: the owner's own and test
+# workspaces, with no model allowance. Every token is still real spend at the model provider.
+INTERNAL = {"projects": None, "agents": None, "people": None, "window": None, "week": None, "tokens": None}
+OWNER_PLANS: dict[str, dict[str, int | None]] = {**PLANS, "internal": INTERNAL}
 RESERVED = {"app", "www", "api", "admin", "console", "platform", "mail", "smtp", "status", "docs", "help", "support",
             "static", "auth", "login", "signup", "billing", "dashboard", "hub", "agentcollab", "blog", "cdn", "ns1",
             "ns2", "test", "dev", "staging", "gateway", "runner", "runners", "pilot"}
@@ -328,8 +332,8 @@ class Platform:
         self.db.execute("update tenants set status=? where slug=?", (status, slug))
 
     def set_plan(self, slug: str, plan: str) -> None:
-        if plan not in PLANS:
-            raise ValueError(f"plan: {', '.join(PLANS)}")
+        if plan not in OWNER_PLANS:
+            raise ValueError(f"plan: {', '.join(OWNER_PLANS)}")
         self.db.execute("update tenants set plan=? where slug=?", (plan, slug))
 
     def settings(self, t: dict) -> dict[str, str]:
@@ -376,7 +380,7 @@ class Platform:
               if self.github_app and inst else None)    # None: it may connect its own
         app = self.make_hub(self.target(slug), self.admin_token(slug), t["owner_name"], github=gh,
                             files_dir=str(self.files_root / slug), env=self.settings(t), hosted=True,
-                            limits={**PLANS.get(t["plan"], PLANS["free"]), "plan": t["plan"],
+                            limits={**OWNER_PLANS.get(t["plan"], PLANS["free"]), "plan": t["plan"],
                                     "extra_rate": self.billing.rate if t["plan"] != "free" else None},
                             secret_key=hmac.new(self.key, b"connections:" + slug.encode(), hashlib.sha256).hexdigest(),
                             handoff=lambda code, s=slug: self.check_handoff(code, s), profiles=Profiles(self),
@@ -631,7 +635,7 @@ class Platform:
                 f":{request.url.port}" if request.url.port and request.url.port not in (80, 443) else "")
 
         def options(current: str) -> str:
-            return "".join(f"<option{' selected' if p == current else ''}>{p}</option>" for p in PLANS)
+            return "".join(f"<option{' selected' if p == current else ''}>{p}</option>" for p in OWNER_PLANS)
 
         def device(request: Request, resp, mark: str = "") -> str:
             """This browser's mark: kept for two years, random, nothing about the machine itself."""

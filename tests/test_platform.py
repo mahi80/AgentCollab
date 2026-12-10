@@ -212,6 +212,12 @@ def test_addresses_names_and_the_owner_console(made):
     assert browser.get(f"{at(slug)}/api/me").status_code == 403
     browser.post(f"/console/{slug}", data={"status": "active", "plan": "pro", "csrf": t})
     assert p.tenant(slug)["plan"] == "pro" and p.tenant(slug)["status"] == "active"
+    # the owner's own plan for test workspaces: no model allowance, never offered or priced
+    browser.post(f"/console/{slug}", data={"status": "active", "plan": "internal", "csrf": t})
+    assert p.tenant(slug)["plan"] == "internal"
+    stand = p.gateway.limits_now(slug, p.limits(slug, "internal"))
+    assert stand["window"] is None and stand["week_cap"] is None and not stand["over"]
+    assert "internal" not in browser.get("/pricing").text.lower()
 
 
 def test_the_pages_carry_the_platforms_brand(made, monkeypatch):
