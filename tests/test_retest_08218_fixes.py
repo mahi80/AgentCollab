@@ -296,7 +296,10 @@ def test_what_could_not_be_put_right_is_said_above_the_sources():
     assert text.count("## Sources") == 1 and "x.example" not in text
     assert "> **Figures to check.** These did not hold when checked against the client's data: The 5 largest" in text
     assert text.index("Figures to check") < text.index("## Sources")
-    assert notes[-1] == "the correction came back unchanged"        # it answered: asking again gets the same
+    # it answered: asking again gets the same. What is left is said to the person, in the progress and the result
+    assert notes[-2:] == ["the correction came back unchanged",
+                          "left for the reader under Figures to check: 1 figure(s) against the client's data, "
+                          "0 line(s) of the document's own working"]
 
 
 def test_arithmetic_goes_first_and_the_model_is_asked_only_for_what_is_left():
@@ -379,7 +382,9 @@ def test_when_the_correction_comes_back_empty_arithmetic_has_still_put_the_figur
     text = research.on_hub(CFG, "Where is the gas lost?", SCOPE, model(draft, None), alive=notes.append,
                            project=[("Northgate data (doc)", workbook())], told=told)
     assert "# UFG — ₹22.96 Crore a year" in text and "8.2 MMSCM lost, ₹22.96 Cr/year" in text
-    assert "230" not in text and told == ["2 figure(s) were put right by arithmetic."]
+    assert "230" not in text and told == [
+        "2 figure(s) were put right by arithmetic.",
+        "1 figure could not be settled: see “Figures to check” at the end of the document."]
     assert "the correction came back empty: asking once more" in notes and "the correction came back empty" in notes
     assert any(n.startswith("put right by arithmetic, 2 figure(s): ") and "8.2 MMSCM × ₹28 per SCM = ₹22.96 crore"
                in n for n in notes)

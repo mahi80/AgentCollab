@@ -330,7 +330,9 @@ def test_the_models_own_numbering_follows_its_citations_list_and_never_reaches_t
                      "([the filing](https://co.example/ar.pdf)) [4]\n- see https://not.a.citation.example"],
             "notes": [], "cites": [], "results": []}
     text, pages = research._deep_answer(bare)
-    assert pages == [{"url": "https://www.regulator.example/report-2026", "title": "regulator.example", "content": ""},
+    # a page that comes with no title is known by its file, and failing that by its site
+    assert pages == [{"url": "https://www.regulator.example/report-2026",
+                      "title": "report 2026 (regulator.example)", "content": ""},
                      {"url": "https://co.example/ar.pdf", "title": "co.example", "content": ""}]
     assert bare["from_text"] is True and "[4]" not in text
 

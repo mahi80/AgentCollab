@@ -379,7 +379,9 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   really read. The searches are asked to prefer regulators, official statistics, filings, peer-reviewed work and
   reputable press. A page found under two addresses (`www.` or not, a trailing slash, `http`) is one source, under
   the address it was first found at; a profile on a social network (`linkedin.com/in/…`, a company page) is not a
-  source, and a finding that rests on one is dropped with it. No laptop is needed. If it fails, the task goes
+  source, and a finding that rests on one is dropped with it. A post on a social network stays, listed as *(a
+  social-media post)*, and the writer is told that no figure or assumption rests on one alone. A page that comes
+  with no title but its site's address is listed by its file's name (`PNGRB Automation Book (pngrb.gov.in)`). No laptop is needed. If it fails, the task goes
   back open for an agent.
 - **A research asked for as *Deep***, on a hub whose model is behind OpenRouter, goes to a deep-research model
   instead (default `perplexity/sonar-deep-research`; `AGENTCOLLAB_DEEP_MODEL` on your own hub,
@@ -393,8 +395,9 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   research instead and the task says so: *The deep research did not answer, so this is written from the usual web
   search. Of the 26 pages the web search found, 10 are cited.* That research is kept as `Research #N` in the same
   way, and says at its head that the hub's searches did it; so is the research of a *Deep* asked on a hub with no
-  research model. The research model is asked once: asked again at once, a provider that is not answering costs
-  three more minutes for the same result. A call that got no answer is not charged. On the platform the call is
+  research model. A *Deep* answer is told to build its evidence on the research whoever did it (the first one
+  written from the hub's own 28 pages cited two). The research model is asked once: asked again at once, a
+  provider that is not answering costs three more minutes for the same result. A call that got no answer is not charged. On the platform the call is
   counted at what it cost (OpenRouter reports it), and it is not offered on the free plan. *How deep is the
   research?* is asked of a consulting answer as well as of a deck.
 - **What the hub writes from, and what it checks.** The client's documents come first, all of them. A workbook
@@ -424,7 +427,16 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   then asked about the lines
   still wrong, line by line and with its reasoning off (asked for the whole document, a reasoning model thinks
   its tokens away and answers nothing), and a corrected line is taken only if it leaves less wrong. Anything
-  left is listed under *Figures to check*, above the sources.
+  left is listed under *Figures to check*, above the sources, and the task's result says how many. Stations said
+  to run above a rate are counted and checked against the data's rates (`12 DRS >10%`; `rates above 10% (DRS-018,
+  054, …)`, a list that gives the later names by number alone), and so is a list of "the top 10 by rate".
+  **The answer's own working is worked out** (`figures.working`): a product written out in money or in gas (`69k
+  × 12 × 120 × 0.20 = 1.99 MMSCM`, `₹1.2 crore capex (₹7.5 lakh/station × 156)`), what one of something costs and
+  what so many come to (`₹4,000/unit …; 69k = ₹2.8 cr`), and what each uses in a month against what that is said
+  to come to in a year. A power of ten apart, or otherwise more than a quarter out, it is listed under *Figures to
+  check* in a paragraph of its own, and no model is asked to change it: the data does not say which side is wrong
+  (in one answer it was the 120 SCM a month, not the volume it was said to give), and a model asked makes the line
+  consistent, right or not. An earlier answer whose working does not hold is not built on.
 - **A consulting answer is not a deck.** A question that asks for no deck is answered on the hub to the brief an
   agent gets for it (`consult.RULES`: listen first, one position, a framework of its own or a 2x2, three scenarios,
   the risks, the next steps, the assumptions), from the project's documents and what the research found

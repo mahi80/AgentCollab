@@ -405,6 +405,165 @@ def put_right(text: str, problems: list[dict]) -> tuple[str, list[str]]:
     return "\n".join(lines), done[::-1]
 
 
+# ---------- the working a line shows ----------
+# A consultant's answer shows its own working: "69k × 12 × 120 × 0.20 = 1.99 MMSCM", "₹1.2 crore capex (₹7.5 lakh/
+# station × 156)", "₹16,000/DRS …; 20 DRS = ₹3.2 cr". The model that wrote the answer to #263 did four such sums and
+# every one was a power of ten out (R22); #262 had one. None of it is the client's data, so no check above sees it.
+# Which side is wrong is no matter of arithmetic either: in #263 it was the 120 SCM a month, not the 1.99 MMSCM it
+# was said to give. So nothing here is put right. It is said, for the person whose answer it is to settle.
+_SCALES = {"lakh": 1e5, "lac": 1e5, "crore": 1e7, "cr": 1e7, "million": 1e6, "mn": 1e6, "billion": 1e9, "bn": 1e9}
+# a number as a line of working writes it: "₹7.5 lakh", "69k", "30%", "466 SCM", "318.46 MMSCM", "156". Not the
+# number in a name ("DRS-063", "T4S", "FY26")
+_TOKEN = re.compile(r"(?P<cur>₹|\bRs\.?|\bINR)?\s*(?<![A-Za-z.\d])(?<![A-Za-z]-)(?P<num>\d[\d,]*(?:\.\d+)?)"
+                    r"(?:\s*(?P<pct>%)|(?P<k>k)\b|\s*(?P<scale>lakh|lac|crore|cr|million|mn|billion|bn)\b)?"
+                    r"(?:\s*(?P<vol>MMSCMD?|SCM)\b)?", re.I)
+_TIMES_SIGN = re.compile(r"\s*(?:×|\*)\s*|(?<=[\d%k)])\s+x\s+(?=[₹\d(])", re.I)
+_CHAIN_START = re.compile(r"[.;!?]\s|\||→|=|:\s|\(|—|–\s")
+_RESULT_LEAD = re.compile(r"\s*(?:~|≈|about\s+|around\s+|roughly\s+|approx\.?\s+)*")
+_RANGE = re.compile(r"\d\s*%?\s*(?:[-–—]|\bto\b)\s*(?:₹\s*)?\d")
+# "₹4,000/unit", "₹16,000 per DRS", "₹7.5 lakh/station": what one of something costs. Not a rate over time
+_EACH = re.compile(r"(?:₹|\bRs\.?|\bINR)\s*(?P<num>\d[\d,]*(?:\.\d+)?)\s*(?P<scale>lakh|lac|crore|cr)?\s*"
+                   r"(?:/\s*|\bper\s+)(?P<unit>[A-Za-z]+)", re.I)
+_OVER_TIME = re.compile(r"^(?:y(?:ea)?rs?|annum|mo(?:nth)?s?|days?|weeks?|quarters?|(?:MM)?SCMD?)$", re.I)
+# "20 DRS = ₹3.2 cr", "69k = ₹2.8 cr": so many of them, and what they come to
+_SO_MANY = re.compile(r"(?<![A-Za-z.\d₹])(?<![A-Za-z]-)(?P<n>\d[\d,]*(?:\.\d+)?)(?P<k>k\b)?\s*(?P<unit>[A-Za-z]+)?"
+                      r"\s*=\s*(?P<said>(?:₹|Rs\.?|INR)\s*(?P<t>\d[\d,]*(?:\.\d+)?)\s*"
+                      r"(?P<scale>lakh|lac|crore|cr|million|mn)?)", re.I)
+# "At 120 SCM/mo → 0.69 MMSCM": what each uses, and what that is said to come to in a year
+_USES = re.compile(r"(?<![A-Za-z.\d])(?P<rate>\d[\d,]*(?:\.\d+)?)\s*SCM\s*(?:/\s*|\bper\s+|\ba\s+)"
+                   r"(?P<per>mo|yr|year|annum|day)\w*\b[^\d₹=×|]{0,25}?(?:→|=|:|\bis\b|\bgives?\b|\bmeans?\b)\s*"
+                   r"(?:~|≈|about\s+)*(?P<said>(?P<vol>\d[\d,]*(?:\.\d+)?)\s*MMSCM)\b", re.I)
+# the number of things on a line: "4,823", "69048". Not a share, a volume, a sum of money or a number of hours
+_HOW_MANY = re.compile(r"(?<![A-Za-z.\d₹])(?<![A-Za-z]-)(\d{1,3}(?:,\d{3})+|\d{3,7})(?![\d.,]*\d)"
+                       r"(?!\s*(?:%|SCM|MMSCM|hrs?\b|hours?\b))")
+
+
+def _value(m: re.Match) -> tuple[float, str]:
+    """What a number of a line of working stands for, with its scale, and what it is: "money", a volume in SCM
+    written in "mmscm" or in "scm", or "plain" (a count, a share, a number of months)."""
+    v = _n(m["num"])
+    if m["pct"]:
+        return v / 100, "plain"
+    v *= 1e3 if m["k"] else _SCALES.get((m["scale"] or "").lower(), 1.0)
+    vol = (m["vol"] or "").upper()
+    if vol:
+        return v * (1.0 if vol == "SCM" else 1e6), "scm" if vol == "SCM" else "mmscm"
+    return v, "money" if m["cur"] else "plain"
+
+
+def _apart_by(said: float, comes: float) -> int | None:
+    """0: what a line says and what its working comes to agree, as far as a document rounds; 1, 2, -1, -2: the line
+    says ten or a hundred times more or less, to the digit; None: neither."""
+    if not said or not comes:
+        return None
+    if 0.85 <= said / comes <= 1.15:
+        return 0
+    return next((k for k in (1, -1, 2, -2) if _near(said, comes * 10 ** k, 0.03)), None)
+
+
+def _as_said(x: float, kind: str) -> str:
+    return _rupees(x) if kind == "money" else f"{x / 1e6:,.2f} MMSCM" if x >= 5e3 else f"{x:,.0f} SCM"
+
+
+def working(text: str) -> list[dict]:
+    """The lines whose own working does not come to what they say. A product written out ("a × b × c = d", or "d (a
+    × b)") in money or in gas: said when it is a power of ten out, and when it is otherwise more than a quarter
+    out. What one costs and what so many come to ("₹4,000/unit …; 69k = ₹2.8 cr"), and what each uses in a month
+    and what that comes to in a year for the number on the line ("4,823 … at 120 SCM/mo → 0.69 MMSCM"): said when
+    a power of ten out, to the digit. Gas times its price is the business of `money`, which knows the client's
+    price. Each: {"line", "old", "new": None, "msg"}; nothing here is put right."""
+    out: list[dict] = []
+    lines = text.splitlines()
+
+    def add(i: int, shown: str, comes: float, kind: str, said: str, k: int | None) -> None:
+        how = "" if not k else f": {'ten' if abs(k) == 1 else 'a hundred'} times apart, so one of the two is wrong"
+        msg = (f"{shown} comes to {_as_said(comes, kind)}, and the line says {said}{how}" if k else
+               f"{shown} comes to {_as_said(comes, kind)}; the line says {said}")
+        if not any(o["line"] == i and o["old"] == said for o in out):
+            out.append({"line": i, "old": said, "new": None, "msg": f"{msg}: \"{lines[i].strip()[:160]}\""})
+
+    def product(pieces: list[str], result: re.Match) -> tuple[str, float, str] | None:
+        """What a written-out product comes to, in the terms of its result: (as shown, the amount, the kind)."""
+        said, kind = _value(result)
+        kind = "volume" if kind in ("scm", "mmscm") else kind
+        if kind == "plain" or not said:
+            return None
+        found = []
+        for n, piece in enumerate(pieces):
+            tokens = list(_TOKEN.finditer(piece))
+            # each factor is one number; the first stands at the end of whatever leads up to the sum
+            if not tokens or (n and len(tokens) != 1) or ")" in piece[tokens[-1].end():] \
+                    or _RANGE.search(piece[max(0, tokens[-1].start() - 12):]):
+                return None
+            found.append(tokens[-1])
+        kinds = [_value(m)[1] for m in found]
+        if kind == "money" and ("money" not in kinds or "mmscm" in kinds):
+            return None     # no price among them; or gas by the million and its price, which `money` checks
+        if kind == "volume" and "money" in kinds:
+            return None
+        comes = 1.0
+        for m in found:
+            comes *= _value(m)[0]
+        if kind == "volume" and not {"scm", "mmscm"} & set(kinds) and _apart_by(_n(result["num"]), comes) == 0:
+            comes *= 1e6    # bare numbers, meant in the result's own millions: "15.28 × 0.15 × 0.25 = 0.57 MMSCM"
+        return " × ".join(" ".join(m.group(0).split()) for m in found), comes, kind
+
+    for i, raw in enumerate(lines):
+        # a source's mark is no number of the working, and bold is how the result is often written
+        line = re.sub(r"\[[^\]]*\]", lambda m: " " * len(m.group(0)), raw).replace("*", " ")
+        for eq in re.finditer("=", line):
+            result = _TOKEN.match(line, _RESULT_LEAD.match(line, eq.end()).end())
+            if not result or _TIMES_SIGN.match(line, result.end()):
+                continue        # no figure after it; or one that is a step on the way ("= 8.91 × 2.8 = …")
+            start = max((b.end() for b in _CHAIN_START.finditer(line, 0, eq.start())), default=0)
+            pieces = _TIMES_SIGN.split(line[start:eq.start()])
+            got = product(pieces, result) if len(pieces) > 1 else None
+            if not got:
+                continue
+            shown, comes, kind = got
+            said = _value(result)[0]
+            k = _apart_by(said, comes)
+            if k or (k is None and 0.1 < said / comes < 10 and not 0.75 <= said / comes <= 1.33):
+                add(i, shown, comes, kind, " ".join(result.group(0).split()), k)
+        for br in re.finditer(r"\(([^()=]*(?:×|\*)[^()=]*)\)", line):   # "₹1.2 crore capex (₹7.5 lakh/station × 156)"
+            before = list(_TOKEN.finditer(line, max(0, br.start() - 45), br.start()))
+            if not before or re.search(r"[\d,.;:()]", line[before[-1].end():br.start()]) \
+                    or len(line[before[-1].end():br.start()].split()) > 3:
+                continue
+            got = product(_TIMES_SIGN.split(br.group(1)), before[-1])
+            if got:
+                shown, comes, kind = got
+                said = _value(before[-1])[0]
+                k = _apart_by(said, comes)
+                if k or (k is None and 0.1 < said / comes < 10 and not 0.75 <= said / comes <= 1.33):
+                    add(i, shown, comes, kind, " ".join(before[-1].group(0).split()), k)
+        for each in _EACH.finditer(line):
+            if _OVER_TIME.match(each["unit"]):
+                continue
+            one = _n(each["num"]) * _SCALES.get((each["scale"] or "").lower(), 1.0)
+            for many in _SO_MANY.finditer(line, each.end()):
+                unit = (many["unit"] or "").lower()
+                times = {"m": 1e6, **_SCALES}.get(unit)      # "1M = …", "3.9 lakh = …": a scale, not a thing
+                if unit and not times and unit[:3] != each["unit"].lower()[:3] \
+                        and each["unit"].lower() not in ("unit", "units", "piece", "item", "each", "nos"):
+                    continue    # so many of something else
+                n = _n(many["n"]) * (1e3 if many["k"] else times or 1.0)
+                said = _n(many["t"]) * _SCALES.get((many["scale"] or "").lower(), 1.0)
+                if k := _apart_by(said, n * one):
+                    add(i, f"{' '.join(many.group(0).split('=')[0].split())} at {' '.join(each.group(0).split())}",
+                        n * one, "money", " ".join(many["said"].split()), k)
+        for uses in _USES.finditer(line):
+            who = _HOW_MANY.findall(line[:uses.start()])
+            if len(who) != 1:
+                continue        # which number of the line uses it is not said
+            a_year = _n(who[0]) * _n(uses["rate"]) * {"mo": 12, "day": 365}.get(uses["per"].lower(), 1)
+            if k := _apart_by(_n(uses["vol"]) * 1e6, a_year):
+                per = {"mo": "month", "yr": "year", "annum": "year"}.get(uses["per"].lower(), uses["per"].lower())
+                add(i, f"{who[0]} at {_amount(_n(uses['rate']))} SCM a {per}", a_year, "volume",
+                    " ".join(uses["said"].split()), k)
+    return out
+
+
 # a rate the question sets as its target: "bring it under 2%", "to 2.5%", "<2%"
 _AIM = re.compile(r"\b(?:under|below|to|at most|less than|within)\s+(?:about\s+|just\s+)?(\d+(?:\.\d+)?)\s*%"
                   r"|<\s*(\d+(?:\.\d+)?)\s*%", re.I)
@@ -581,6 +740,51 @@ def _sentences(line: str) -> list[tuple[int, str]]:
     return [*out, (start, line[start:])]
 
 
+# "loss rates above 10%", ">10% rate", "exceeding 10%": a line drawn through a grouping's rates. Not "30% of the loss"
+_ABOVE = re.compile(r"(?P<how>\babove\b|\bover\b|\bexceed(?:s|ing)?\b|\bgreater than\b|\bmore than\b|>=?|≥"
+                    r"|\bat least\b)\s*(?P<x>\d+(?:\.\d+)?)\s*%(?!\s*(?:of|share)\b)", re.I)
+_TOP_N = re.compile(r"\btop[- ]+(\d{1,3})\b", re.I)
+
+
+def _in_full(line: str, keys) -> str:
+    """A line with the members of a grouping it names by number alone given their names: "DRS-018, 054 and 063"
+    is DRS-018, DRS-054 and DRS-063, where every member is that prefix and so many digits."""
+    shape = {(m.group(1), len(m.group(2))) for k in keys if (m := re.fullmatch(r"(\D+)(\d+)", k))}
+    if len(shape) != 1 or len(keys) < 2 or not all(re.fullmatch(r"\D+\d+", k) for k in keys):
+        return line
+    (prefix, width), = shape
+    rest = rf"(?:\s*(?:,|&|/|\band\b|,\s*and\b)\s*\d{{{width}}}(?![\d%]|\.\d))+"
+    return re.sub(rf"(?<!\w){re.escape(prefix)}\d{{{width}}}{rest}",
+                  lambda m: re.sub(rf"(?<![\w-])(\d{{{width}}})(?!\d)", prefix + r"\1", m.group(0)), line, flags=re.I)
+
+
+def _over(i: int, part: str, g: dict, rates: dict, by_rate: list, count, find, lower: dict, add) -> None:
+    """What a sentence says of the members of a long grouping whose rate is above some line: how many there are
+    ("10 DRS >10% rate", where the data has 12), and that each one listed right after as such is one ("loss rates
+    above 10% (DRS-018, 054, 063 …)", where DRS-054 runs at 6.46%). The answer to #263 had both, in its
+    recommendation. Said, not changed: a count may be of some of them only."""
+    for th in _ABOVE.finditer(part):
+        if not (_RATE.search(part) or _LOSS.search(part)):
+            continue
+        x = float(th["x"])
+        over = [k for k in by_rate if (rates[k] >= x if th["how"].lower() in (">=", "≥", "at least") else rates[k] > x)]
+        if not over or len(over) == len(by_rate):
+            continue        # a line through nothing, or under everything: not one drawn through these rates
+        said = [m for m in count.finditer(part, 0, th.start()) if th.start() - m.end() <= 40
+                and not _BREAK.search(part[m.end():th.start()]) and "|" not in part[m.end():th.start()]]
+        the = f"{len(over)} of the {len(by_rate)} in {g['column']} have a rate above {th['x']}% " \
+              f"({g['measure']} as a share): {', '.join(over[:15])}{'…' if len(over) > 15 else ''}"
+        if said and int(said[-1].group(1) or said[-1].group(2)) != len(over):
+            add(i, f"{the}; the line says {said[-1].group(1) or said[-1].group(2)}")
+        # the list given for them: in brackets right after, or after a colon
+        after = re.match(r"[^().;:]{0,30}(?:\(([^()]*)\)|:\s*([^.;]*))", part[th.end():])
+        listed = list(dict.fromkeys(lower[m.group(0).lower()] for m in find.finditer(after.group(1) or after.group(2)
+                                                                                      or ""))) if after else []
+        under = [k for k in listed if k not in over]
+        if under:
+            add(i, f"{the}; the line lists as such {', '.join(f'{k} ({rates[k]:.2f}%)' for k in under)}")
+
+
 def group_checks(text: str, groups: list[dict]) -> list[dict]:
     """What a draft says about groups (zones, stations…) that the sums from every row of the client's data do not
     bear out: a group's volume more than 5% off its sum; a station put in another zone than its own; "the worst
@@ -631,6 +835,11 @@ def group_checks(text: str, groups: list[dict]) -> list[dict]:
                            f"{g['measure']} ({sum(vals[:n]) / 1e6:,.2f} of {total / 1e6:,.2f} million SCM), and no "
                            f"{n} of them can hold more; the line says {share.group(1)}%", share.span(1),
                         f"{most:.1f}".removesuffix(".0"))
+            # a line drawn through the grouping's rates ("12 DRS >10%"): how many are above it, and who
+            if by_rate and not _TIME.match(g["column"]) and _ABOVE.search(line):
+                for _, part in _sentences(_in_full(line, g["sums"])):
+                    if not _OTHER_MEASURE.search(part):
+                        _over(i, part, g, rates, by_rate, count, find, lower, add)
             named = [(lower[mt.group(0).lower()], mt.end()) for mt in find.finditer(line)]
             if not named:
                 continue
@@ -643,12 +852,14 @@ def group_checks(text: str, groups: list[dict]) -> list[dict]:
                         add(i, f"{key} in {g['column']}: the data gives {real / 1e6:,.2f} million SCM "
                                f"({g['measure']}), the line says {v.group(0)}")
                 # "the top 15 stations: …": each one named is among the 15 largest. It takes the count: "the
-                # highest-rate stations: A, B, C" does not say they are the three highest
-                for _, part in _sentences(line):
-                    n = next((int(m.group(1) or m.group(2)) for m in count.finditer(part)), 0)
+                # highest-rate stations: A, B, C" does not say they are the three highest. A list that names the
+                # first in full and the rest by number ("DRS-059, 089, 029") names them all
+                for _, part in _sentences(_in_full(line, g["sums"])):
+                    n = next((int(m.group(1) or m.group(2)) for m in count.finditer(part)), 0) \
+                        or next((int(m.group(1)) for m in _TOP_N.finditer(part)), 0)
                     here = list(dict.fromkeys(lower[mt.group(0).lower()] for mt in find.finditer(part)))
-                    if n < 2 or len(here) < 3 or not _TOP.search(part) or not _LOSS.search(part) \
-                            or _OTHER_MEASURE.search(part):
+                    if n < 2 or len(here) < 3 or not _TOP.search(part) or _OTHER_MEASURE.search(part) \
+                            or not (_LOSS.search(part) or (_RATE.search(part) and by_rate)):
                         continue
                     ranked = by_rate if _RATE.search(part) and by_rate else order
                     out_of = [k for k in here if ranked.index(k) >= max(n, len(here))]

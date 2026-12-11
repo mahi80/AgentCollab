@@ -349,12 +349,13 @@ def test_a_page_found_under_two_addresses_is_one_source_and_a_profile_is_none():
     assert search.startswith(research.SEARCH_ASK) and "Prefer regulators, official statistics" in search
     # the writer is given three pages: the report once, under the address it was first found at, and no profile
     assert "[1] Gas Loss Analysis and Improvement Strategy Report — https://www.pngrb.gov.in" + report in sent
-    assert "[2] Meter Measures" in sent and "[3] Winter Challenge in CGD Networks" in sent and "[4] " not in sent
+    assert "[2] Meter Measures" in sent and "[4] " not in sent
+    assert "[3] Winter Challenge in CGD Networks (a social-media post) — https://www.linkedin.com/posts/" in sent
     assert "rgoel24" not in sent and "Fact 2" not in sent                 # nor what rested on the profile alone
     assert "- Fact 1 [1]" in sent and "- Fact 3 [1]" in sent              # said of the other address: said of it
     assert text.endswith("## Sources\n1. Gas Loss Analysis and Improvement Strategy Report. https://www.pngrb.gov.in"
                          + report + "\n2. Meter Measures. http://indianinfrastructure.com/2017/03/04/meter-measures/"
-                         "\n3. Winter Challenge in CGD Networks. "
+                         "\n3. Winter Challenge in CGD Networks (a social-media post). "
                          "https://www.linkedin.com/posts/sushil-kumar_cgd-activity-7417\n")
     assert told == ["Of the 3 pages the web search found, 3 are cited."]
     assert "and the 3 pages it rests on. The answer cites all of them." in kept["research"]

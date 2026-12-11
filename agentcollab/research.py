@@ -22,6 +22,7 @@ import json
 import re
 import threading
 import time
+from urllib.parse import unquote
 
 import httpx
 
@@ -229,6 +230,29 @@ def _ask(client: httpx.Client, cfg: dict, messages: list, web: int = 0, max_toke
     return {**choice["message"], "cut": choice.get("finish_reason") == "length"}    # cut: it ran out of tokens
 
 
+# a post on a social network: one person's account of something. It stays a source (the night-time pressure cut that
+# the answer to #263 took from a practitioner's post was worth having), and is listed as what it is
+_SOCIAL = re.compile(r"^https?://(?:[\w-]+\.)?(?:linkedin\.com|x\.com|twitter\.com|facebook\.com|instagram\.com"
+                     r"|threads\.net|reddit\.com|quora\.com|youtube\.com|youtu\.be|tiktok\.com)/", re.I)
+A_POST = " (a social-media post)"
+POST_RULE = ("A source marked as a social-media post is one person's account. It can show what a practice looks "
+             "like; no figure, benchmark or assumption of the document rests on it alone.")
+
+
+def _titled(url: str, title: str = "") -> str:
+    """A source's title as a list of sources should show it. A page known only by its site's address ("pngrb.gov.in",
+    for a book of the regulator's) is named by its file; a post on a social network is marked as one."""
+    host = re.sub(r"^https?://(?:www\.)?", "", url).split("/")[0].lower()
+    title = " ".join((title or "").split())
+    if not title or title == url or re.sub(r"^www\.", "", title.lower()) == host:
+        name = unquote(re.sub(r"^https?://[^/]+", "", re.sub(r"[?#].*$", "", url)).rstrip("/").rsplit("/", 1)[-1])
+        name = re.sub(r"\.(?:pdf|html?|aspx?|php|docx?|xlsx?|pptx?)$", "", name, flags=re.I)
+        name = " ".join(re.sub(r"^\d{6,8}(?=[_\- ])", "", name).replace("_", " ").replace("-", " ").split())
+        title = f"{name} ({host})" if re.search(r"[A-Za-z]{3}", name) and name.lower() != host else host
+    title = title[:200]
+    return title + A_POST if _SOCIAL.match(url) and A_POST not in title else title
+
+
 def _cited(a) -> dict | None:
     """A page a model says it read, out of one annotation of its answer (OpenRouter's url_citation, nested or
     flat). `span`: the annotation marks a stretch of the answer's own text."""
@@ -242,7 +266,7 @@ def _cited(a) -> dict | None:
         span = int(c.get("end_index") or 0) > int(c.get("start_index") or 0)
     except (TypeError, ValueError):
         span = False
-    return {"url": url, "title": " ".join(str(c.get("title") or url).split())[:200],
+    return {"url": url, "title": " ".join(str(c.get("title") or "").split())[:200],       # "" when it has none
             "content": " ".join(str(c.get("content") or "").split())[:1200], "span": span}
 
 
@@ -251,7 +275,7 @@ def _found(message: dict) -> list[dict]:
     for a in message.get("annotations") or []:
         c = _cited(a)
         if c:
-            out.append({"url": c["url"], "title": c["title"], "content": c["content"]})
+            out.append({"url": c["url"], "title": _titled(c["url"], c["title"]), "content": c["content"]})
     return out
 
 
@@ -550,7 +574,7 @@ def _deep_answer(got: dict) -> tuple[str, list[dict]]:
 
     def page(url: str, title: str = "", content: str = "") -> None:
         have = pages.setdefault(url, {"url": url, "title": "", "content": ""})
-        have["title"] = have["title"] or (title if title != url else "")
+        have["title"] = have["title"] or (title if title != url else "")      # none yet: a later list may name it
         have["content"] = have["content"] or content
     for u in order:
         page(u)
@@ -570,8 +594,8 @@ def _deep_answer(got: dict) -> tuple[str, list[dict]]:
         for u in re.findall(r"\[(https?://[^\]\s]+)\]|\]\((https?://[^)\s]+)\)", text):
             page(u[0] or u[1])
         got["from_text"] = bool(pages)
-    for p in pages.values():        # a page with no title is known by its site
-        p["title"] = p["title"] or re.sub(r"^https?://(www\.)?", "", p["url"]).split("/")[0]
+    for p in pages.values():        # a page with no title is known by its file, or by its site
+        p["title"] = _titled(p["url"], p["title"])
     return text, list(pages.values())
 
 
@@ -750,8 +774,9 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
         elif len(past) < KEEP_EARLIER:
             # an answer that went out with figures still to check is not one to build on either: its note says
             # so, whatever the checks of today make of its lines (the note on #262 was itself wrong, and the
-            # document under it had three costs written over)
-            if any(wrong_in(t)) or FIGURES_NOTE in t:
+            # document under it had three costs written over). Nor is one whose own working does not come to
+            # what it says (#263, written before that was looked at)
+            if any(wrong_in(t)) or FIGURES_NOTE in t or figures.working(t):
                 out += 1
             else:
                 past.append((n, t))
@@ -840,7 +865,9 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
             {"role": "system", "content": (advice_rules(scope) if advice else rules(scope, given=True))
              + ("\n\n" + PROJECT_RULE if own else "")
              + ("\n\n" + NAMED_RULE if named else "") + ("\n\n" + EARLIER_RULE if past else "")
-             + ("\n\n" + DEEP_RULE if deep_key else "") + "\n\n" + _numbers()},
+             + ("\n\n" + DEEP_RULE if scope.get("deep") and found.strip() else "")
+             + ("\n\n" + POST_RULE if any(A_POST in s_["title"] for s_ in listed) else "")
+             + "\n\n" + _numbers()},
             {"role": "user", "content": f"The subject:\n{question[:4000]}\n\n{mine}What the searches found (the "
              "number in brackets after a fact is its source in the list further down: keep it with the fact):\n"
              + found[:30000] + f"\n\nThe sources, numbered; cite only these, as [n]:\n{numbered}"}]
@@ -921,11 +948,30 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
     for p in bad + off:
         why, _, line = p["msg"].partition(": \"")
         still.setdefault(why, []).append(line.rstrip("\""))
-    if still:
-        text += (f"\n\n> {FIGURES_NOTE} These did not hold when checked against the client's data: "
-                 + "; ".join(f"{why}: \"{lines[0]}\"" + (f" (and {len(lines) - 1} more line(s))"
-                                                          if len(lines) > 1 else "")
-                             for why, lines in still.items()))
+    # the document's own working, where it shows any: what one of something costs and what so many come to, a
+    # product written out. It is the model's estimate, and nothing in the client's data settles which of its
+    # numbers is the wrong one, so it is said and left as written
+    shown = figures.working(text)
+    if still or shown:
+        note = []
+        if still:
+            note.append("These did not hold when checked against the client's data: "
+                        + "; ".join(f"{why}: \"{lines[0]}\"" + (f" (and {len(lines) - 1} more line(s))"
+                                                                 if len(lines) > 1 else "")
+                                    for why, lines in still.items()))
+        if shown:
+            note.append("The working " + ("this line shows does" if len(shown) == 1 else "these lines show does")
+                        + " not come to what " + ("it says" if len(shown) == 1 else "they say")
+                        + ", and the client's data does not say which side is wrong: "
+                        + "; ".join(p["msg"] for p in shown))
+        text += f"\n\n> {FIGURES_NOTE} " + "\n>\n> ".join(note)       # each kind in a paragraph of its own
+        if alive:
+            alive(f"left for the reader under Figures to check: {len(still)} figure(s) against the client's data, "
+                  f"{len(shown)} line(s) of the document's own working")
+        if told is not None:
+            n = len(still) + len(shown)
+            told.append(f"{n} figure{'' if n == 1 else 's'} could not be settled: see “Figures to check” at the "
+                        "end of the document.")
     text = _apart(text)
     used = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text) if 1 <= int(n) <= len(listed)})
     # The sources are the pages the document cites, and no others: a page that was found and not used is not a

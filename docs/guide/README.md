@@ -143,6 +143,12 @@ document, so you know what to look at before it goes to the client. A rupee figu
 where the answer says it is that volume's worth ("9.2 MMSCM = ₹25.8 crore"); what a remedy costs, written beside
 what it recovers, is the model's estimate and is left as written.
 
+Vajra also re-does the sums the answer shows of its own: "69k meters at ₹4,000 = ₹2.8 cr" comes to ₹27.6 crore, and
+is listed under **Figures to check** as ten times apart. It does not change such a line, because it cannot know
+which number the slip is in (the price, the count or the total). You can: it takes a minute, and it is the kind of
+slip a client spots first. The task's result tells you how many figures were left for you. A source that is a post
+on a social network is marked *(a social-media post)* in the list of sources.
+
 ## 6. Read the consulting answer
 
 The answer opens under **Documents**, and it is written the way a senior consultant of a top firm writes:
