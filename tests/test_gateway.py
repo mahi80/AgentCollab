@@ -391,7 +391,7 @@ def test_the_hubs_own_deep_research_goes_through_the_gateway_and_counts_at_its_c
                                           headers={"content-type": r.headers.get("content-type", "")})
             p.hubs[slug][0].state.http_transport = ToThePlatform()
             made = c.post(f"{at(slug)}/api/workspaces/zenova/consult", headers=admin, json={
-                "question": ask, "answers": {"advice": {"depth": "Deep: 30 or more, with citations"}}}).json()
+                "question": ask, "answers": {"advice": {"depth": "Deep: about 20 sources or more"}}}).json()
             for _ in range(200):
                 done = c.get(f"{at(slug)}/api/tasks/{made['id']}", headers=admin).json()
                 if done["status"] in ("done", "open", "blocked"):

@@ -84,6 +84,15 @@ NETWORKS = [("LinkedIn", ["linkedin"]), ("Facebook Page", ["facebook", "fb"]),
             ("Instagram Business", ["instagram", "insta", "ig", "reel", "reels"])]
 
 
+ASK_DEPTH = "How deep is the research?"
+QUICK = "Quick: about 10 sources"
+DEEP = "Deep: about 20 sources or more"
+# How an option read before it was reworded: an answer sent the old way (a script, a page left open) and a task
+# asked before the change still mean what they meant. "30 or more, with citations" promised more than a research
+# model names (19 and 20 sources, the two times it was counted), and a quick research cites its sources too.
+REWORDED = {"Deep: 30 or more, with citations": DEEP}
+
+
 def _depth(text: str) -> dict:
     """How deep the research goes. "Deep" is picked only when the request says so in as many words: where the hub
     has a deep-research model it is the far dearer choice."""
@@ -91,8 +100,7 @@ def _depth(text: str) -> dict:
     said = any(_has(t, w) for w in ("deep research", "deep dive", "deep-dive", "deep analysis", "deep study",
                                     "deep review", "go deep", "dig deep", "in depth", "in-depth", "thorough",
                                     "thoroughly", "exhaustive"))
-    return _q("depth", "How deep is the research?", ["Quick: about 10 sources", "Deep: 30 or more, with citations"],
-              "Deep: 30 or more, with citations" if said else "Quick: about 10 sources")
+    return _q("depth", ASK_DEPTH, [QUICK, DEEP], DEEP if said else QUICK)
 
 
 def questions(kind: str, text: str) -> list[dict]:
@@ -545,15 +553,16 @@ def read(text: str, industry: str = "", kind: str = "", domain: str = "") -> dic
 
 
 def answered(intake: dict, answers: dict, text: str) -> dict:
-    """The intake with the person's answers in place of what was picked (only among the options offered)."""
+    """The intake with the person's answers in place of what was picked (only among the options offered; an
+    option said as it read before it was reworded is that option)."""
     for part in intake["parts"]:
         for q in part["questions"]:
             given = (answers.get(part["kind"]) or {}).get(q["key"])
             if q["many"] and isinstance(given, list):
-                ok = [g for g in given if g in q["options"]]
+                ok = [REWORDED.get(g, g) for g in given if isinstance(g, str) and REWORDED.get(g, g) in q["options"]]
                 q["picked"] = ok or q["picked"]
-            elif isinstance(given, str) and given in q["options"]:
-                q["picked"] = given
+            elif isinstance(given, str) and REWORDED.get(given, given) in q["options"]:
+                q["picked"] = REWORDED.get(given, given)
         picked = {q["key"]: q["picked"] for q in part["questions"]}
         part["needs"] = needs(part["kind"], picked)
         part["sandbox"] = sandbox(part["kind"], text, picked)

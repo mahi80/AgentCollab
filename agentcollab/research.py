@@ -25,12 +25,11 @@ import time
 import httpx
 
 from . import figures
+from .intake import ASK_DEPTH, DEEP, QUICK, REWORDED
 
 MARK = "- Research and a deck:"         # how a task's scope says it wants this (intake.brief)
 
-DEEP = "Deep: 30 or more, with citations"
-DEPTH = {"Quick: about 10 sources": 10, DEEP: 30}
-ASK_DEPTH = "How deep is the research?"
+DEPTH = {QUICK: 10, DEEP: 30}           # the sources a search goes for, and an agent is told to read
 LENGTH = {"5 slides": 5, "10 to 12 slides": 11, "15 to 20 slides": 17}
 
 
@@ -53,9 +52,10 @@ def scope_of(detail: str) -> dict:
     if "depth" not in got:
         said = re.search(r"^\s+- " + re.escape(ASK_DEPTH) + r"[ \t]*(.+)$", detail or "", re.M)
         got["depth"] = said.group(1).strip() if said else ""
-    return {"audience": got.get("audience") or "A client", "sources": DEPTH.get(got["depth"], 10),
+    depth = REWORDED.get(got["depth"], got["depth"])        # a task asked before the option was reworded
+    return {"audience": got.get("audience") or "A client", "sources": DEPTH.get(depth, 10),
             "slides": LENGTH.get(got.get("length", ""), 11), "out": got.get("out") or "Both",
-            "deep": got["depth"] == DEEP}
+            "deep": depth == DEEP}
 
 
 def rules(scope: dict, given: bool = False) -> str:

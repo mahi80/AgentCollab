@@ -348,6 +348,25 @@ def test_the_depth_is_asked_of_a_consulting_answer_too_and_once_with_a_deck():
     assert next(p for p in both["parts"] if p["kind"] == "deck")["questions"][1]["key"] == "depth"
 
 
+def test_deep_no_longer_promises_thirty_sources_and_the_old_wording_is_still_understood():
+    """R17: the option read "Deep: 30 or more, with citations"; the research model named 19 and 20 sources."""
+    depth = next(q for q in intake.read(ASK)["parts"][0]["questions"] if q["key"] == "depth")
+    assert depth["options"] == ["Quick: about 10 sources", "Deep: about 20 sources or more"]
+    assert depth["picked"] == intake.DEEP
+    # a task asked before the option was reworded is still a deep one when it runs again
+    scope = "What mahi asks:\nx\n\nScope, settled with the person at intake:\n- A consulting answer:\n  - "
+    was = research.scope_of(scope + "How deep is the research? Deep: 30 or more, with citations")
+    now = research.scope_of(scope + "How deep is the research? " + intake.DEEP)
+    assert was == now and was["deep"] is True and was["sources"] == 30
+    assert research.scope_of(scope + "How deep is the research? " + intake.QUICK)["deep"] is False
+    # and an answer sent the old way picks the option it became; anything else is not an option
+    asked = intake.read("Which market should we enter first, and what would make that the wrong call?")
+    got = intake.answered(asked, {"advice": {"depth": "Deep: 30 or more, with citations"}}, "")
+    assert next(q for q in got["parts"][0]["questions"] if q["key"] == "depth")["picked"] == intake.DEEP
+    got = intake.answered(intake.read("Which market should we enter first?"), {"advice": {"depth": "Deepest"}}, "")
+    assert next(q for q in got["parts"][0]["questions"] if q["key"] == "depth")["picked"] == intake.QUICK
+
+
 def test_the_hub_does_a_deep_deck_end_to_end_and_says_how(database, tmp_path):
     calls: list = []
     with TestClient(hub_with_model(database, tmp_path, deep="")) as c:
@@ -390,9 +409,17 @@ def test_a_consulting_answer_can_be_researched_in_depth_too(database, tmp_path):
         assert not any(x["model"] == research.DEEP_MODEL for x in calls)        # Quick unless chosen
         calls.clear()
         t = c.post("/api/workspaces/zenova/consult", headers=H, json={
-            "question": ask, "answers": {"advice": {"depth": "Deep: 30 or more, with citations"}}}).json()
+            "question": ask, "answers": {"advice": {"depth": "Deep: about 20 sources or more"}}}).json()
         done = wait_done(c, t["id"])
         assert done["status"] == "done" and calls[0]["model"] == research.DEEP_MODEL, done
+        assert "How deep is the research? Deep: about 20 sources or more" in done["detail"]
+        # the option as it read until 0.82.22 (a tester's script, a page left open) still chooses the deep research
+        calls.clear()
+        old = c.post("/api/workspaces/zenova/consult", headers=H, json={
+            "question": ask, "answers": {"advice": {"depth": "Deep: 30 or more, with citations"}}}).json()
+        done = wait_done(c, old["id"])
+        assert done["status"] == "done" and calls[0]["model"] == research.DEEP_MODEL, done
+        assert "How deep is the research? Deep: about 20 sources or more" in done["detail"]
         assert "Researched in depth" in done["result"] and done["plan"]["doc"]["name"].startswith("Consulting")
         said = " ".join(m["text"] for m in c.get("/api/rooms/zenova/messages", headers=H).json())
         assert "researches it in depth on the web, which takes several minutes, and works it out" in said
