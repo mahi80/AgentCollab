@@ -376,7 +376,11 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
 - **On the hub**, when it has a model behind OpenRouter (self-hosted: `AGENTCOLLAB_SWARM_URL` at OpenRouter and
   `AGENTCOLLAB_RESEARCH_MODEL`; the platform: `OPENROUTER` gateway key and `AGENTCOLLAB_GATEWAY_RESEARCH_MODEL`):
   searches run through OpenRouter's web plugin and the sources are taken from its citations, so every link was
-  really read. No laptop is needed. If it fails, the task goes back open for an agent.
+  really read. The searches are asked to prefer regulators, official statistics, filings, peer-reviewed work and
+  reputable press. A page found under two addresses (`www.` or not, a trailing slash, `http`) is one source, under
+  the address it was first found at; a profile on a social network (`linkedin.com/in/…`, a company page) is not a
+  source, and a finding that rests on one is dropped with it. No laptop is needed. If it fails, the task goes
+  back open for an agent.
 - **A research asked for as *Deep***, on a hub whose model is behind OpenRouter, goes to a deep-research model
   instead (default `perplexity/sonar-deep-research`; `AGENTCOLLAB_DEEP_MODEL` on your own hub,
   `AGENTCOLLAB_GATEWAY_DEEP_MODEL` on the platform; `off` for none). It is one streamed call that searches and

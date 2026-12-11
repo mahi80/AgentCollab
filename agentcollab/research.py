@@ -255,6 +255,51 @@ def _found(message: dict) -> list[dict]:
     return out
 
 
+# What a search is asked. The sources it is asked to prefer are the ones a board will take: the answer written from
+# the hub's own searches on 11 December 2026 cited a LinkedIn profile, and listed one report of the regulator twice
+SEARCH_ASK = ("Find the facts that answer this, with numbers, dates and who says so. Prefer regulators, official "
+              "statistics, company filings, peer-reviewed work and reputable press to blogs and social-media posts. "
+              "Write them as short bullets, each with its source's link in brackets.\n\n")
+# a person's or a company's page on a social network: it says who they are, and is evidence of nothing else
+_PROFILE = re.compile(r"^https?://(?:[\w-]+\.)?(?:linkedin\.com/(?:in|pub|company|school)/"
+                      r"|(?:facebook|instagram|tiktok|pinterest)\.com/|(?:x|twitter)\.com/[^/?#]+/?(?:[?#]|$))", re.I)
+
+
+def _same(url: str) -> str:
+    """What two addresses of one page have in common: no "http" or "https", no "www.", no fragment, no slash at the
+    end, the host in small letters."""
+    m = re.match(r"https?://(?:www\.)?([^/?#]+)([^#]*)", url.strip(), re.I)
+    return m.group(1).lower() + m.group(2).rstrip("/") if m else url
+
+
+def _one_each(sources: dict[str, dict], findings: list[str]) -> tuple[dict[str, dict], list[str]]:
+    """The sources with each page once, and no page that is no source. A page found under two addresses
+    ("www.pngrb.gov.in/…" and "pngrb.gov.in/…") is one source: the first stands, and what the findings say of the
+    other is said of it. A profile on a social network is dropped, with the lines of the findings that rest on it.
+    A page carried over from an answer this one builds on always stands."""
+    first: dict[str, str] = {}
+    twin: dict[str, str] = {}
+    gone: set[str] = set()
+    for u, s_ in sources.items():
+        if s_.get("carried"):
+            first.setdefault(_same(u), u)
+        elif _PROFILE.match(u):
+            gone.add(u)
+        elif _same(u) in first:
+            twin[u] = first[_same(u)]
+        else:
+            first[_same(u)] = u
+    if not twin and not gone:
+        return sources, findings
+
+    def said(text: str) -> str:
+        text = "\n".join(ln for ln in text.splitlines() if not any(u in ln for u in gone))
+        for u in sorted(twin, key=len, reverse=True):       # the longest first: one address may begin another
+            text = re.sub(re.escape(u) + r"(?![\w/%~-]|\.\w)", lambda _m, to=twin[u]: to, text)
+        return text
+    return {u: s_ for u, s_ in sources.items() if u not in twin and u not in gone}, [said(f) for f in findings]
+
+
 def angles(question: str, n: int) -> list[str]:
     """The searches to make: the question itself, then its usual angles, as many as the depth asks for."""
     base = " ".join(question.split())[:300]
@@ -750,12 +795,13 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                 if alive:
                     alive(f"researching: search {k + 1}")
                 msg = _ask(client, {**cfg, "model": cfg.get("search_model") or cfg["model"]},
-                           [{"role": "user", "content":
-                             "Find the facts that answer this, with numbers, dates and who says so. Write them as "
-                             f"short bullets, each with its source's link in brackets.\n\n{q}"}], web=10)
+                           [{"role": "user", "content": SEARCH_ASK + q}], web=10)
                 findings.append(msg.get("content") or "")
                 for s_ in _found(msg):
                     sources.setdefault(s_["url"], s_)
+        sources, findings = _one_each(sources, findings)
+        if deep_key:
+            cited_of = len(sources)
         searched_of = 0 if deep_key else len(sources) - carried     # the pages the hub's own searches found
         if not keep_abroad:      # the client's own country only: another country's page is not about this client
             away = {u for u, s_ in sources.items() if not s_.get("carried") and foreign(s_, home)}

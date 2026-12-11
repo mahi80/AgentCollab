@@ -318,3 +318,63 @@ def test_the_hub_keeps_that_research_in_documents_and_says_where(database, tmp_p
         assert found.startswith(f"# Research for #{t['id']}: ") and "The answer cites 2 of them" in found
         assert "What the hub's own web searches found for this question (they did the research in place of" in found
         assert found.endswith("5. Page 5. https://usual.example/5\n")
+
+
+# ---------- the sources of the hub's own search, as the first dry run of 0.82.30 listed them ----------
+
+def test_a_page_found_under_two_addresses_is_one_source_and_a_profile_is_none():
+    """The dry run on the hosted platform: Sources 1 and 7 were one report of the regulator, at www.pngrb.gov.in
+    and at pngrb.gov.in, and Source 9 was a consultant's LinkedIn profile."""
+    report = "/pdf/press-note/20250407_Statistics.pdf"
+    pages = [("https://www.pngrb.gov.in" + report, "Gas Loss Analysis and Improvement Strategy Report"),
+             ("https://linkedin.com/in/rgoel24", "Rahul Kumar Goel, PMP"),
+             ("https://pngrb.gov.in" + report, "Gas Loss Analysis and Improvement Strategy Report"),
+             ("http://indianinfrastructure.com/2017/03/04/meter-measures/", "Meter Measures"),
+             ("https://www.linkedin.com/posts/sushil-kumar_cgd-activity-7417", "Winter Challenge in CGD Networks")]
+    calls: list = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        calls.append(body)
+        if body.get("plugins"):
+            return httpx.Response(200, json={"choices": [{"message": {
+                "content": "\n".join(f"- Fact {k} [{u}]" for k, (u, _) in enumerate(pages, 1)),
+                "annotations": [{"type": "url_citation", "url_citation": {"url": u, "title": t}} for u, t in pages]}}]})
+        return httpx.Response(200, json={"choices": [{"message": {
+            "content": "# UFG\n\n- Losses fell [1]\n- Meters drift [2]\n- Winter is worse [3]\n"}}]})
+    told, kept = [], {}
+    text = research.on_hub({**DEEP_CFG, "deep": ""}, "UFG in India", {**DEEP_SCOPE, "sources": 10},
+                           httpx.MockTransport(answer), None, None, told, kept)
+    search, sent = calls[0]["messages"][0]["content"], calls[-1]["messages"][1]["content"]
+    assert search.startswith(research.SEARCH_ASK) and "Prefer regulators, official statistics" in search
+    # the writer is given three pages: the report once, under the address it was first found at, and no profile
+    assert "[1] Gas Loss Analysis and Improvement Strategy Report — https://www.pngrb.gov.in" + report in sent
+    assert "[2] Meter Measures" in sent and "[3] Winter Challenge in CGD Networks" in sent and "[4] " not in sent
+    assert "rgoel24" not in sent and "Fact 2" not in sent                 # nor what rested on the profile alone
+    assert "- Fact 1 [1]" in sent and "- Fact 3 [1]" in sent              # said of the other address: said of it
+    assert text.endswith("## Sources\n1. Gas Loss Analysis and Improvement Strategy Report. https://www.pngrb.gov.in"
+                         + report + "\n2. Meter Measures. http://indianinfrastructure.com/2017/03/04/meter-measures/"
+                         "\n3. Winter Challenge in CGD Networks. "
+                         "https://www.linkedin.com/posts/sushil-kumar_cgd-activity-7417\n")
+    assert told == ["Of the 3 pages the web search found, 3 are cited."]
+    assert "and the 3 pages it rests on. The answer cites all of them." in kept["research"]
+
+
+def test_two_addresses_of_one_page_are_told_from_two_pages():
+    same = research._same
+    assert same("https://www.PNGRB.gov.in/pdf/Report.pdf") == same("http://pngrb.gov.in/pdf/Report.pdf/") \
+        == same("https://pngrb.gov.in/pdf/Report.pdf#page=3") == "pngrb.gov.in/pdf/Report.pdf"
+    assert same("https://a.example/x") != same("https://a.example/x.pdf") != same("https://a.example/x?page=2")
+    assert same("https://a.example/Report") != same("https://a.example/report")       # a path is as it is written
+    # a page carried over from the answer this one builds on stands, and a searched twin of it is that page
+    sources = {"https://a.example/x": {"url": "https://a.example/x", "carried": True},
+               "https://www.a.example/x/": {"url": "https://www.a.example/x/"},
+               "https://a.example/x.pdf": {"url": "https://a.example/x.pdf"}}
+    kept, said = research._one_each(sources, ["- one [https://www.a.example/x/], its paper [https://a.example/x.pdf]"])
+    assert list(kept) == ["https://a.example/x", "https://a.example/x.pdf"]
+    assert said == ["- one [https://a.example/x], its paper [https://a.example/x.pdf]"]
+    for url, profile in (("https://www.linkedin.com/in/someone", True), ("https://linkedin.com/company/gail", True),
+                         ("https://www.linkedin.com/pulse/ufg-losses-someone", False),
+                         ("https://x.com/someone", True), ("https://x.com/pngrb/status/1", False),
+                         ("https://www.facebook.com/gailgas", True), ("https://example.com/in/x.com/a", False)):
+        assert bool(research._PROFILE.match(url)) is profile, url
