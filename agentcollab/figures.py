@@ -423,14 +423,15 @@ def put_right(text: str, problems: list[dict]) -> tuple[str, list[str]]:
 # Which side is wrong is no matter of arithmetic either: in #263 it was the 120 SCM a month, not the 1.99 MMSCM it
 # was said to give. So nothing here is put right. It is said, for the person whose answer it is to settle.
 _SCALES = {"lakh": 1e5, "lac": 1e5, "crore": 1e7, "cr": 1e7, "million": 1e6, "mn": 1e6, "billion": 1e9, "bn": 1e9}
-# a number as a line of working writes it: "₹7.5 lakh", "69k", "30%", "466 SCM", "318.46 MMSCM", "156". Not the
-# number in a name ("DRS-063", "T4S", "FY26")
+# a number as a line of working writes it: "₹7.5 lakh", "69k", "5.22M" (a million, as a capital M at the number:
+# read as a bare 5.22, "5.22M × ₹14 = ₹73.1 crore" passed for right), "30%", "466 SCM", "318.46 MMSCM", "156". Not
+# the number in a name ("DRS-063", "T4S", "FY26", "4 M-02 stops")
 # A share is written "30%", and as often in words: "1.8 points × 318.46 MMSCM = 5.73 MMSCM" is 1.8% of it (read as
 # a bare 1.8 it was called a hundred times out, of a line that was right)
 _TOKEN = re.compile(r"(?P<cur>₹|\bRs\.?|\bINR)?\s*(?<![A-Za-z.\d])(?<![A-Za-z]-)(?P<num>\d[\d,]*(?:\.\d+)?)"
                     r"(?:\s*(?P<bps>bps\b|basis\s+points?\b)"
                     r"|\s*(?P<pct>%(?:\s*points?\b)?|percentage\s+points?\b|points?\b|pts?\b|pp\b|per\s?cent\b)"
-                    r"|(?P<k>k)\b|\s*(?P<scale>lakh|lac|crore|cr|million|mn|billion|bn)\b)?"
+                    r"|(?P<k>k)\b|\s?(?P<m>(?-i:M))\b(?![-/]?\d)|\s*(?P<scale>lakh|lac|crore|cr|million|mn|billion|bn)\b)?"
                     r"(?:\s*(?P<vol>MMSCMD?|SCM)\b)?", re.I)
 _TIMES_SIGN = re.compile(r"\s*(?:×|\*)\s*|(?<=[\d%k)])\s+x\s+(?=[₹\d(])", re.I)
 _CHAIN_START = re.compile(r"[.;!?]\s|\||→|=|:\s|\(|—|–\s")
@@ -460,6 +461,12 @@ _PART_OF = re.compile(r"(?<![A-Za-z.\d])(?P<p>\d+(?:\.\d+)?)\s*(?:%|per\s?cent\b
 _IS_THEN = re.compile(r"\s*(?:/\s*(?:yr|year|annum)|a year|per year)?(?:\s+(?!is\b|or\b)[A-Za-z]+){0,2}?\s*"
                       r"(?:=|→|:|\bis\b|\bor\b|\bgives?\b|\bcomes? to\b|\bmeans?\b|\bi\.e\.,?|\()\s*"
                       r"(?:~|≈|about\s+|around\s+|roughly\s+)*", re.I)
+# "the gap falls from 24.48% to 16.20% on ₹254.4 crore of demand (₹6,228 lakh ÷ 24.48%)": a rate that moves, on what
+# it is a rate of, and where that came from. Read as "16.20% of ₹254.4 crore is ₹6,228 lakh", a line that was right
+# was said not to come to what it says (the bank's answer on the Accurate model, 0.82.37)
+_TO_A_RATE = re.compile(r"\bfrom\s+(?:about\s+|~)?\d+(?:\.\d+)?\s*%\s+(?:down\s+|up\s+)?to\s+(?:about\s+|~|under\s+)?$",
+                        re.I)
+_DIVIDED = re.compile(r"\s*(?:÷|/(?=\s*[\d₹(]))")
 # "= 5.8 MMSCM/yr; 50% recoverable → 0.5 MMSCM": an amount, the share of it that can be had, and what that is said
 # to come to. Only of words that say the share is of the amount before it
 _THEN_PART = re.compile(r"\s*(?:/\s*(?:yr|year|annum)|a year|per year)?\s*[;,]\s*(?:of which\s+|at\s+)?"
@@ -494,7 +501,7 @@ def _value(m: re.Match) -> tuple[float, str]:
     v = _n(m["num"])
     if m["pct"] or m["bps"]:
         return v / (100 if m["pct"] else 10000), "plain"
-    v *= 1e3 if m["k"] else _SCALES.get((m["scale"] or "").lower(), 1.0)
+    v *= 1e3 if m["k"] else 1e6 if m["m"] else _SCALES.get((m["scale"] or "").lower(), 1.0)
     vol = (m["vol"] or "").upper()
     if vol:
         return v * (1.0 if vol == "SCM" else 1e6), "scm" if vol == "SCM" else "mmscm"
@@ -548,6 +555,14 @@ _OF_ONE = re.compile(r"\s*(?:/|per\s+|a\s+|each\b)\s*(?!\d|years?\b|yr\b|annum\b
                      r"|quarters?\b|half\b)", re.I)
 
 
+# a cell of a table that is a count and no more ("5.22 million", "~394k", "3,483,600"), and one that is a sum
+_A_COUNT = re.compile(r"(?:about\s+|around\s+|roughly\s+|~|≈|\+)?(?P<n>\d[\d,]*(?:\.\d+)?)\s*"
+                      r"(?:(?P<m>(?-i:M))\b|(?P<scale>k|thousand|lakh|lac|million|mn|crore|cr)\b)?", re.I)
+_A_SUM_CELL = re.compile(r"(?:about\s+|around\s+|roughly\s+|~|≈)?(?:₹|Rs\.?|INR)\s*(?P<t>\d[\d,]*(?:\.\d+)?)\s*"
+                         r"(?P<scale>lakh|lac|crore|cr|million|mn)?(?:\s*(?:a year|per year|/\s*(?:yr|year)|p\.?a\.?"
+                         r"|annuali[sz]ed|(?:over|in)\s+\d+\s+(?:weeks|months)))?", re.I)
+
+
 def _so_many(noun: str) -> re.Pattern:
     """So many of a thing, as a line counts them: "5.2 million good parts", "394k parts", "3,483,600 more parts"."""
     return re.compile(r"(?<![A-Za-z.\d₹/])(?<![A-Za-z]-)(?P<n>\d[\d,]*(?:\.\d+)?)\s*(?P<scale>k|thousand|lakh|lac"
@@ -569,18 +584,19 @@ def working(text: str, valued: dict[str, tuple[float, str]] | None = None) -> li
     out: list[dict] = []
     lines = text.translate(_HYPHENS).splitlines()
 
-    def note(i: int, msg: str, said: str, at: int = 0) -> None:
+    def note(i: int, msg: str, said: str, at: int = 0, apart: int | None = None) -> None:
         quote = lines[i].strip()
         if len(quote) > 160:        # of a long line (a cell of a table with five levers in it), the part that says it
             a, b = _span(lines[i], at)
             quote = lines[i][a:b].strip()
         if not any(o["line"] == i and o["old"] == said for o in out):
-            out.append({"line": i, "old": said, "new": None, "msg": f"{msg}: \"{quote[:200]}\""})
+            out.append({"line": i, "old": said, "new": None, "msg": f"{msg}: \"{quote[:200]}\"", "apart": apart})
 
     def add(i: int, shown: str, comes: float, kind: str, said: str, k: int | None, at: int = 0) -> None:
         how = "" if not k else f": {'ten' if abs(k) == 1 else 'a hundred'} times apart, so one of the two is wrong"
         note(i, f"{shown} comes to {_as_said(comes, kind)}, and the line says {said}{how}" if k else
-             f"{shown} comes to {_as_said(comes, kind)}; the line says {said}", said, at)
+             f"{shown} comes to {_as_said(comes, kind)}; the line says {said}", said, at,
+             k if kind == "money" else None)
 
     def added(terms: list[re.Match], result: re.Match) -> tuple[float, float, float, str] | None:
         """What terms written with plus signs come to, what the line says they do, how far apart rounding alone
@@ -590,7 +606,7 @@ def working(text: str, valued: dict[str, tuple[float, str]] | None = None) -> li
         vals, said = [_value(t) for t in terms], _value(result)
         kinds = {k for _, k in vals}
         shares = {bool(t["pct"] or t["bps"]) for t in terms}
-        if kinds == {"plain"} and len(shares) == 1 and not any(t["k"] or t["scale"] for t in terms):
+        if kinds == {"plain"} and len(shares) == 1 and not any(t["k"] or t["m"] or t["scale"] for t in terms):
             if True in shares and not (result["pct"] or result["bps"]):
                 return None         # shares that add up to something that is no share
             comes = sum(_n(t["num"]) for t in terms)
@@ -699,7 +715,8 @@ def working(text: str, valued: dict[str, tuple[float, str]] | None = None) -> li
                 add(i, f"{who[0]} at {_amount(_n(uses['rate']))} SCM a {per}", a_year, "volume",
                     " ".join(uses["said"].split()), k, uses.start())
         # a share of an amount: "30% of 15.28 MMSCM = 4.58 MMSCM"; and "5.8 MMSCM/yr; 50% recoverable → 0.5 MMSCM"
-        shares = [(part["p"], _TOKEN.match(line, part.end()), None) for part in _PART_OF.finditer(line)]
+        shares = [(part["p"], _TOKEN.match(line, part.end()), None) for part in _PART_OF.finditer(line)
+                  if not _TO_A_RATE.search(line[:part.start()])]
         shares += [(then["p"], base, then) for base in _TOKEN.finditer(line)
                    if (then := _THEN_PART.match(line, base.end()))]
         for p, base, then in shares:
@@ -707,8 +724,9 @@ def working(text: str, valued: dict[str, tuple[float, str]] | None = None) -> li
                 continue
             then = then or _IS_THEN.match(line, base.end())
             result = _TOKEN.match(line, then.end()) if then else None
-            if not result or _TIMES_SIGN.match(line, result.end()) or _RANGE.match(line, result.end() - 1):
-                continue
+            if not result or _TIMES_SIGN.match(line, result.end()) or _RANGE.match(line, result.end() - 1) \
+                    or _DIVIDED.match(line, result.end()):
+                continue        # what follows is no result: it is worked on in its turn ("(₹6,228 lakh ÷ 24.48%)")
             (amount, kind), (said, said_kind) = _value(base), _value(result)
             if said_kind == "plain" or (kind == "money") != (said_kind == "money") or not said:
                 continue        # a share of gas said in money is the business of `money`
@@ -747,6 +765,7 @@ def working(text: str, valued: dict[str, tuple[float, str]] | None = None) -> li
                      " ".join(whole.group(0).split()), whole.start())
         # so many of what the client has put a worth on, and the sum the line ties to them
         for noun, (one, named) in (valued or {}).items():
+            at_each = f"at ₹{_amount(one)} a {named} (the client's figure)"
             for many in _so_many(noun).finditer(line):
                 tie = _TIED_SUM.match(line, many.end())
                 said = _THE_SUM.match(line, tie.end()) if tie else None
@@ -756,8 +775,30 @@ def working(text: str, valued: dict[str, tuple[float, str]] | None = None) -> li
                     (many["scale"] or "").lower(), 1.0)
                 rupees = _n(said["t"]) * _SCALES.get((said["scale"] or "").lower(), 1.0)
                 if k := _apart_by(rupees, n * one):
-                    add(i, f"{' '.join(many.group(0).split())} at ₹{one:g} a {named} (the client's figure)", n * one,
-                        "money", " ".join(said.group(0).split()), k, many.start())
+                    add(i, f"{' '.join(many.group(0).split())} {at_each}", n * one, "money",
+                        " ".join(said.group(0).split()), k, many.start())
+            # and a table's row that is of them by its first cell, so many in one cell and the sum in another, or
+            # both in one: "| Additional good parts (9 months) | 5.22 million | | ₹73.1 crore |"
+            cells = [c.strip().strip("*").strip() for c in line.strip().strip("|").split("|")] \
+                if line.lstrip().startswith("|") else []
+            if len(cells) > 1 and re.search(rf"\b{re.escape(noun)}(?:s|es)?\b", cells[0], re.I) \
+                    and not _THE_SUM.search(cells[0]):
+                pairs = []
+                for cell in cells[1:]:
+                    if (many := _A_COUNT.match(cell)) and (tie := _TIED_SUM.match(cell, many.end())) \
+                            and (said := _THE_SUM.match(cell, tie.end())) and not _OF_ONE.match(cell, said.end()):
+                        pairs.append((many, said))
+                counts = [m for c in cells[1:] if (m := _A_COUNT.fullmatch(c))]
+                sums = [m for c in cells[1:] if (m := _A_SUM_CELL.fullmatch(c))]
+                if not pairs and len(counts) == 1 and len(sums) == 1:
+                    pairs.append((counts[0], sums[0]))
+                for many, said in pairs:
+                    n = _n(many["n"]) * (1e6 if many["m"] else {"k": 1e3, "thousand": 1e3, "million": 1e6, "mn": 1e6,
+                                                               **_SCALES}.get((many["scale"] or "").lower(), 1.0))
+                    rupees = _n(said["t"]) * _SCALES.get((said["scale"] or "").lower(), 1.0)
+                    if k := _apart_by(rupees, n * one):
+                        add(i, f"{cells[0]}: {' '.join(many.group(0).split())} {at_each}", n * one, "money",
+                            " ".join(said.group(0).split()).rstrip("*"), k)
         # a part larger than its whole
         for part in _A_PART.finditer(line):
             a, b = _n(part["a"]), _n(part["b"])
@@ -801,6 +842,23 @@ def working(text: str, valued: dict[str, tuple[float, str]] | None = None) -> li
             if k := _apart_by(said, n * one):
                 add(j, f"{' '.join(many.group(0).split())} at {shown}", n * one, "money",
                     " ".join(cost.group(0).split()), k, many.start())
+    # A sum that is ten times what the line's own working comes to stands elsewhere in the document as often as
+    # not, and in its title first: the plant's "worth ₹73 crore over 9 months" came from "5.22M × ₹14 = ₹73.1
+    # crore" a hundred lines down. Said with the line, so that the reader knows how far it reaches
+    title = next((j for j, ln in enumerate(lines) if ln.strip()), None)
+    for o in out:
+        m = _RS.match(o["old"]) if o.pop("apart", None) else None
+        if not m:
+            continue
+        v, n = _n(m.group(1)) * SCALE[m.group(2).lower().rstrip(".")], _digits(m.group(1))
+        also = {j for j, ln in enumerate(lines) if j != o["line"] for u in _RS.finditer(ln)
+                if (d := min(n, _digits(u.group(1)))) >= 2
+                and _to_digits(_n(u.group(1)) * SCALE[u.group(2).lower().rstrip(".")], d) == _to_digits(v, d)}
+        if also:
+            rest = len(also - {title})
+            o["msg"] += (" The same sum also stands in " + " and ".join(
+                ["the title"] * (title in also and lines[title].lstrip().startswith("#"))
+                + [f"{rest} other line{'' if rest == 1 else 's'}"] * bool(rest)) + ".")
     return out
 
 
@@ -980,15 +1038,16 @@ def worth_of_each(valued: dict[str, tuple[float, str]], totals: list[dict]) -> s
     million parts at ₹14 as "₹73 crore": the product was right in rupees and a nought out in crore."""
     lines = []
     for noun, (one, named) in valued.items():
-        rounds = ((1e5, "1,00,000 (1 lakh)"), (1e6, "1 million (10 lakh)"), (1e7, "10 million (1 crore)"))
-        lines.append(f"The client's figure is ₹{one:g} for each {named}. So "
-                     + "; ".join(f"{many} come to {_rupees(n * one)}" for n, many in rounds) + ".")
+        lines.append(f"The client's figure is ₹{_amount(one)} for each {named}. A million of them come to "
+                     f"{_rupees(1e6 * one)}, so millions × {one / 10:g} = ₹ crore (a crore is 10 million rupees, not "
+                     f"one million); a lakh of them come to {_rupees(1e5 * one)}, and 10 million to "
+                     f"{_rupees(1e7 * one)}.")
         seen = set()
         for t in totals:
             if re.search(rf"\b{re.escape(noun)}", t["name"], re.I) and rupees_in(t["unit"]) is None \
                     and t["total"] > 0 and (t["name"], round(t["total"])) not in seen and len(seen) < 6:
                 seen.add((t["name"], round(t["total"])))
-                lines.append(f"  Sheet {t['sheet']}: {t['name']} {_amount(t['total'])} × ₹{one:g} = "
+                lines.append(f"  Sheet {t['sheet']}: {t['name']} {_amount(t['total'])} × ₹{_amount(one)} = "
                              f"{_rupees(t['total'] * one)}")
     if not lines:
         return ""
@@ -1056,12 +1115,27 @@ _OTHER_MEASURE = re.compile(r"\b(leaks?|hours?|repairs?|complaints?|connections?
 _BY_ANOTHER = re.compile(
     r"\b(?:by|for|on)\s+(?:the\s+)?(?:number\s+of\s+|share\s+of\s+|count\s+of\s+|average\s+|mean\s+)?"
     r"(?:meters?\s+(?:above|over|out|with|that|which|whose)|meter(?:ing)?\s+errors?|calibrat\w+|drift\w*|errors?"
-    r"|estimated\s+(?:bills?|reads?|readings?)|stopped\s+meters?)\b"
+    r"|estimated\s+(?:bills?|reads?|readings?|billing|share|rate|per\s?cent\w*|%)|stopped\s+meters?)(?:\b|(?<=%))"
     r"|\b(?:meter(?:ing)?\s+errors?|calibration\s+errors?|drift|stopped\s+meters?"
     r"|estimated\s+(?:bills?|reads?|readings?)|meters?\s+(?:above|over)\s+\d+(?:\.\d+)?\s*%)\s+(?:is|are|was|were)\s+"
     r"(?:the\s+)?(?:worst|highest|largest|greatest|most|concentrated)\b"
     r"|\bmost\s+(?:drifting|stopped|estimated|uncalibrated|inaccurate|faulty)\b"
     r"|\bmost\s+meters?\s+(?:above|over|out)\b", re.I)
+
+
+# "Top 10 DRS by estimated % (all >25%) are in South, Central, West": what they are the top ten by is said, and it
+# is not the gas lost. Judged by the loss, a line that was right was said to have a zone none of the ten is in
+# (Northgate on 0.82.37). A rate of the loss is not its amount either, and where each station's rate puts it is
+# not judged here
+_RANKED_BY = re.compile(r"\s*(?:\([^()]*\)\s*)?(?:(?:when\s+)?(?:ranked|sorted|ordered|measured)\s+)?by\s+"
+                        r"([^,;:()|]{2,40})", re.I)
+_A_RATE_OF_IT = re.compile(r"%|\b(?:rates?|per\s?cent\w*|percentages?|shares?|ratios?)\b", re.I)
+
+
+def _not_the_amount(by: str) -> bool:
+    """What a list is said to be ranked by, where that is not how much gas is lost."""
+    return bool(_A_RATE_OF_IT.search(by)) or not (_LOSS.search(by) or re.search(
+        r"\b(?:volumes?|MMSCM|SCM|gas|amounts?|absolute|leakage)\b", by, re.I))
 
 
 def _of_another(part: str) -> bool:
@@ -1579,7 +1653,8 @@ def group_checks(text: str, groups: list[dict]) -> list[dict]:
                 # stations (30.7% of the loss), Central and North zones, 17.7% estimated bills" lists three things
                 of = next(((L, int(c.group(1) or c.group(2))) for L, find_n, _ in longs
                            if (c := find_n.search(part)) and (_TOP.search(part) or _LOSS.search(part))
-                           and _WHERE.search(part[c.end():first.end()])), None)
+                           and _WHERE.search(part[c.end():first.end()])
+                           and not ((by := _RANKED_BY.match(part, c.end())) and _not_the_amount(by.group(1)))), None)
                 if of:
                     L, n = of
                     sit = [L["within"][g["column"]].get(k) for k in list(L["sums"])[:n]]

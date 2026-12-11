@@ -497,12 +497,21 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   figures a check can name. **So much for each** (`figures.unit_values`, `worth_of_each`): where the client's
   documents put one sum on one of something (`14 rupees per good part`; not gas by the SCM, which the price has;
   with two sums for the same thing, neither), the writer is given what a lakh, a million and ten million of them
-  come to and the sheets' totals of them at it, and `figures.working` holds so many of them against the sum a
-  line ties to them (`5.2 million good parts (₹73 crore …)`), said when a power of ten apart. **Names** (`figures.group_checks`): a member under a group
+  come to and the sheets' totals of them at it, with the sum as a formula (`millions × 1.4 = ₹ crore`), and
+  `figures.working` holds so many of them against the sum a line ties to them (`5.2 million good parts (₹73 crore
+  …)`; in a table, a row that is of them by its first cell, with the count in one cell and the sum in another),
+  said when a power of ten apart. A capital M at a number is a million (`5.22M × ₹14 = ₹73.1 crore`). A sum that
+  a line's working shows to be ten or a hundred times out is looked for in the rest of the document, and the
+  note says where else it stands, the title first (`The same sum also stands in the title and 1 other line`):
+  the title has no count beside it, and is what the client reads first. **Names** (`figures.group_checks`): a member under a group
   that is not its own and a list longer than its count are said for any grouping whose names are three
   characters or more (branches in regions, machines on lines; not shifts A, B and C). Amounts, shares and
   rankings are checked for gas alone: in a loan book the check cannot know whether a sentence ranks by the loans
-  or by the bad ones.
+  or by the bad ones. And for gas, "the top 10 stations … are in North and Central" is judged only where the ten
+  are the largest by the amount lost: where the line says what they are ranked by and it is something else (`Top
+  10 DRS by estimated %`, `by leak hours`, `by loss rate`), it does not speak of those ten. A share of an amount
+  is worked out (`40% of ₹117.8 crore = ₹47.1 crore`), but not where a rate moves on it (`falls from 24.48% to
+  16.20% on ₹254.4 crore`) or where the figure after it is worked on in its turn (`(₹6,228 lakh ÷ 24.48%)`).
 - **A consulting answer is not a deck.** A question that asks for no deck is answered on the hub to the brief an
   agent gets for it (`consult.RULES`: listen first, one position, a framework of its own or a 2x2, three scenarios,
   the risks, the next steps, the assumptions), from the project's documents and what the research found

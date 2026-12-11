@@ -165,7 +165,8 @@ sheet's totals at ten times its size ("Loans outstanding ₹18,446 crore", where
 ₹1,844.57 crore) is listed under **Figures to check** with what the data has. Where your documents say what one of
 something is worth ("Contribution: 14 rupees per good part"), the model is given what a lakh and a million of them
 come to, and a line that ties so many of them to a sum ten times off ("5.2 million good parts (₹73 crore)") is
-listed too. A branch said under a region that is not its own, or "the 9 machines" followed by ten names, is said as
+listed too, with where else that sum stands in the document ("also in the title and 1 other line"): look there
+first, the title is what a client reads. A branch said under a region that is not its own, or "the 9 machines" followed by ten names, is said as
 for stations and zones. Two things are not checked for such data: which branches, products or machines are the
 largest, and what share of a total they hold. For gas Vajra knows the loss is what a sentence ranks; in a loan book
 it cannot tell whether "the largest branches" means by loans or by bad loans. Read those lines against the sheet.

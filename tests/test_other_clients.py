@@ -305,11 +305,14 @@ def test_the_writer_is_given_what_round_numbers_of_them_come_to():
     assert figures.worth_of_each(figures.unit_values(plant), totals).rstrip().splitlines() == [
         "--- So much for each, worked out here from the client's own figure (use these as they are; work any other "
         "number of them out the same way, in rupees first) ---",
-        "The client's figure is ₹14 for each good part. So 1,00,000 (1 lakh) come to ₹14.00 lakh; 1 million (10 lakh) "
-        "come to ₹1.40 crore; 10 million (1 crore) come to ₹14.00 crore.",
+        "The client's figure is ₹14 for each good part. A million of them come to ₹1.40 crore, so millions × 1.4 = ₹ "
+        "crore (a crore is 10 million rupees, not one million); a lakh of them come to ₹14.00 lakh, and 10 million to "
+        "₹14.00 crore.",
         "  Sheet Production: Parts made 356,000 × ₹14 = ₹49.84 lakh",
         "  Sheet Production: Parts scrapped 7,560 × ₹14 = ₹1.06 lakh"]
     assert figures.worth_of_each({}, totals) == ""
+    assert "The client's figure is ₹4,000 for each meter. A million of them come to ₹400.00 crore, so millions × 400 " \
+           "= ₹ crore" in figures.worth_of_each({"meter": (4000.0, "meter")}, [])
 
 
 def test_the_plants_tenfold_value_reaches_the_reader():
@@ -318,8 +321,8 @@ def test_the_plants_tenfold_value_reaches_the_reader():
     told, calls = [], []
     text = research.on_hub(CFG, "How do we reach 70% OEE?", SCOPE, model(draft, None, calls), told=told,
                            project=[("Kaveri data (doc)", PLANT)])
-    assert ("The client's figure is ₹14 for each good part. So 1,00,000 (1 lakh) come to ₹14.00 lakh; 1 million (10 "
-            "lakh) come to ₹1.40 crore") in calls[-1]["messages"][1]["content"]
+    assert ("The client's figure is ₹14 for each good part. A million of them come to ₹1.40 crore, so millions × 1.4 "
+            "= ₹ crore") in calls[-1]["messages"][1]["content"]
     note = text[text.index("> **Figures to check.**"):]
     assert "5.2 million good parts at ₹14 a good part (the client's figure) comes to ₹7.28 crore" in note
     assert told == ["1 figure could not be settled: see “Figures to check” at the end of the document."]
@@ -361,3 +364,89 @@ def test_a_gas_utility_is_checked_as_it_was():
     wrong = figures.group_checks("- North and Central zones hold the largest losses [P1]", groups)
     assert len(wrong) == 1 and wrong[0]["msg"].startswith("By Zone the data's largest (difference) are North 2.20")
     assert figures.money_problems("8.2 MMSCM lost, ₹230 Cr/year", workbook()) != []
+
+
+# ---------- what the re-run on 0.82.37 showed ----------
+# The bank came out right on both models. The plant, on the usual model, still had its value ten times too large in
+# the title, a table and its own working, and one line of it was said: the working wrote its millions as "5.22M",
+# the table had the count in one cell and the sum in another, and the title has no count at all. Two notes were
+# wrong, of lines that were right, both from checks older than these clients.
+
+PLAN = """# Reach 70% OEE in 9 months on the 9 worst machines — worth ₹73 crore over 9 months at zero capex
+
+## Recommendation
+Three levers: SMED on Press changeovers to recover 3,100 hours, PM on the 9 overdue machines, a supermarket [P1]
+
+| Metric | Value | | Worth |
+|---|---|---|---|
+| Parts scrapped | 394,293 (₹55.2 lakh) | | |
+| **Top scrap machine** | P-02: 76,336 parts (₹1.07 cr) | | |
+| **Additional good parts (9 months)** | **5.22 million** | | **₹73.1 crore** |
+| **Investment (tooling, spares, training)** | **₹2.5 crore** | | **Payback: month 3** |
+| Good parts a year | 31.65M | 38.61M | ₹9.74 crore |
+
+*Working: annual good parts = 31.65M. At 70% OEE = 38.61M. Delta = 6.96M/year = 5.22M in 9 months. 5.22M × ₹14 = \
+₹73.1 crore.*
+- Norms [1]
+"""
+
+
+def test_the_plants_value_is_said_in_its_working_its_table_and_its_title():
+    found = why(figures.working(PLAN, figures.unit_values(PLANT)))
+    assert found == [
+        "76,336 parts at ₹14 a good part (the client's figure) comes to ₹10.69 lakh, and the line says ₹1.07 cr: ten "
+        "times apart, so one of the two is wrong",
+        # so many in one cell and the sum in another, of a row that is of them by its first cell
+        "Additional good parts (9 months): 5.22 million at ₹14 a good part (the client's figure) comes to ₹7.31 "
+        "crore, and the line says ₹73.1 crore: ten times apart, so one of the two is wrong",
+        # a million written as a capital M at the number
+        "5.22M × ₹14 comes to ₹7.31 crore, and the line says ₹73.1 crore: ten times apart, so one of the two is wrong"]
+    # and where else the sum stands: the title has no count beside it, and is what the client reads first
+    said = [p["msg"] for p in figures.working(PLAN, figures.unit_values(PLANT))]
+    assert said[1].endswith("| **₹73.1 crore** |\" The same sum also stands in the title and 1 other line.")
+    assert said[2].endswith("The same sum also stands in the title and 1 other line.")
+    assert "The same sum" not in said[0]
+    assert all(sorted(p) == ["line", "msg", "new", "old"] for p in figures.working(PLAN, figures.unit_values(PLANT)))
+    # the same document with the sums it should have had: nothing to say, and two counts in a row are not one
+    right = PLAN
+    for wrong, sum_ in (("₹73 crore", "₹7.3 crore"), ("₹73.1 crore", "₹7.31 crore"), ("₹1.07 cr", "₹10.7 lakh")):
+        right = right.replace(wrong, sum_)
+    assert figures.working(right, figures.unit_values(PLANT)) == []
+    # "M" is a million only at a number: a machine's name is not one
+    for line in ("Stops on M-02, 4 M-05 events and 3 M-14 events cost 40 hours.", "5.22M × ₹14 = ₹7.31 crore.",
+                 "One OEE point is 0.01 × 27.58 M = 275,800 good parts × ₹14 = ₹38.6 lakh per 26 weeks."):
+        assert figures.working(line, figures.unit_values(PLANT)) == [], line
+
+
+def test_a_rate_that_moves_on_an_amount_is_not_a_share_of_it():
+    """The bank's answer on the Accurate model, right as written, was said not to come to what it says."""
+    line = ("11 branches: gap falls from 24.48% to 16.20% on ₹254.4 crore of demand (₹6,228 lakh ÷ 24.48%) = 8.28% × "
+            "₹254.4 crore")
+    assert figures.working(line) == []
+    assert figures.working("The gap is 16.20% on ₹254.4 crore of demand (₹6,228 lakh ÷ 24.48%).") == []
+    # a share of an amount is still worked out, in money as in gas
+    assert why(figures.working("Provision is 40% of ₹117.8 crore = ₹4.71 crore")) == [
+        "40% of ₹117.8 crore comes to ₹47.12 crore, and the line says ₹4.71 crore: ten times apart, so one of the two "
+        "is wrong"]
+    assert figures.working("Provision is 40% of ₹117.8 crore = ₹47.1 crore") == []
+    assert len(figures.working("a 1% bias on 318.46 MMSCM is 31.8 MMSCM")) == 1
+
+
+def test_the_top_ten_by_something_else_are_not_the_top_ten_by_the_loss():
+    """Northgate on 0.82.37: "Top 10 DRS by estimated % (all >25 %) are in South, Central, West, Industrial Belt" was
+    said to have a zone that none of the ten largest by the gas lost is in. It does not speak of those ten."""
+    from tests.test_retest_08235_fixes import northgate
+    _, groups, _ = sums_of(northgate())
+
+    def checks(line: str) -> list[str]:
+        return why(figures.group_checks(line, groups))
+    for other in ("Top 10 DRS by estimated % (all >25 %) are in South, Central and West – they hold most such bills.",
+                  "The top 10 DRS by leak hours are in Central and North.", "Top 10 DRS by loss rate are in Central.",
+                  "The top 10 DRS by UFG % sit in Central and North."):
+        assert checks(other) == [], other
+    # by the gas lost, said or not: the ten are in Industrial Belt, West and North
+    for by_loss in ("Top 10 DRS by loss volume are in South and West.", "The 10 worst DRS are in South and West.",
+                    "The top 10 DRS by UFG are in South and West."):
+        assert checks(by_loss) == ["The 10 largest in DRS by difference sit in West (6), Industrial Belt (3), North "
+                                   "(1); none of them is in South"], by_loss
+    assert checks("The 10 worst DRS are in West, Industrial Belt and North.") == []
