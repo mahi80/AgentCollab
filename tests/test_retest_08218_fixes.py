@@ -147,19 +147,43 @@ def test_a_long_grouping_is_shown_by_its_largest_with_their_share_and_their_zone
     assert len(drs["sums"]) == 40 and drs["within"]["Zone"]["S-03"] == "Central" and drs["total"] == 8_200_000
     zones = next(g for g in extract.group_sums(workbook()) if g["column"] == "Zone")
     assert list(zones["sums"]) == ["North", "West", "Central", "East"] and round(zones["rates"]["Central"], 2) == 4.0
-    assert {"sheet": "DRS_Monthly", "name": "difference", "unit": "SCM", "total": 8_200_000.0} in \
-        extract.sheet_totals(workbook())
+    assert {"sheet": "DRS_Monthly", "name": "difference", "unit": "SCM", "total": 8_200_000.0,
+            "of": "Gas in (SCM)", "base": 350_000_000.0} in extract.sheet_totals(workbook())
 
 
 def test_the_clients_volumes_are_valued_here_at_the_clients_price():
     w = workbook()
-    said, anchors = figures.worth(extract.sheet_totals(w), extract.group_sums(w), PRICE)
+    said, anchors, aim = figures.worth(extract.sheet_totals(w), extract.group_sums(w), PRICE)
     assert "The client's price is ₹28 per SCM, so 1 MMSCM (a million SCM) is ₹2.8 crore" in said
     assert "Sheet DRS_Monthly, difference: 8.20 MMSCM = ₹22.96 crore" in said
     assert "difference by Zone: North 2.20 MMSCM = ₹6.16 crore; West 2.10 MMSCM = ₹5.88 crore" in said
     assert "the 5 largest 1.90 MMSCM = ₹5.32 crore" in said
-    assert any(abs(a - 8.2e6 * 28) < 1 for a, _ in anchors)
-    assert figures.worth(extract.sheet_totals(w), extract.group_sums(w), {28.0, 45.0}) == ("", ())
+    assert any(abs(a - 8.2e6 * 28) < 1 for a, _ in anchors) and aim == {}
+    assert figures.worth(extract.sheet_totals(w), extract.group_sums(w), {28.0, 45.0}) == ("", (), {})
+
+
+def test_what_the_questions_target_is_worth_is_worked_out_and_checked():
+    """The dry run of 0.82.19: every figure right, and then "Halving UFG to 2% saves ~₹21.4 crore" beside the
+    ₹24.9 crore the same document had worked out: half the worth of a 4.8% loss is not what reaching 2% saves.
+    Here the loss is 2.34% of 350 million SCM, and the question asks for under 1%."""
+    w = workbook()
+    asked = "We lose 2.3% of our gas. Find where, and how to bring it under 1% within a year."
+    said, anchors, aim = figures.worth(extract.sheet_totals(w), extract.group_sums(w), PRICE, asked)
+    assert ("The target in the question, 1% of Gas in (SCM) (it is 2.34% now): 3.50 MMSCM = ₹9.80 crore would "
+            "still be lost, and 4.70 MMSCM = ₹13.16 crore is what reaching it recovers.") in said
+    assert aim["pct"] == 1.0 and round(aim["cut"] / 1e7, 2) == 13.16 and round(aim["remain"] / 1e7, 2) == 9.8
+    text = ("## Halving UFG to 1% saves ~₹11.5 crore/year; the levers add up to ₹13.2 crore\n"
+            "- UFG 2.3% (₹22.96 cr) → target <1% (₹11.5 cr) = ₹11.5 crore annual upside [P1]\n"
+            "- Target 1% of 350 MMSCM = 3.5 MMSCM allowed; the gap of 4.7 MMSCM = ₹13.16 crore [P1]\n"
+            "- Reaching 1% costs ₹12 crore in meters and saves gas every year after [P1]\n")
+    wrong = figures.money(text, PRICE, anchors, aim)
+    assert [(p["line"], p["old"], p["new"]) for p in wrong] == [(0, "₹11.5 crore", None), (1, "₹11.5 cr", None),
+                                                                (1, "₹11.5 crore", None)]
+    assert wrong[0]["msg"].startswith("Reaching 1% recovers ₹13.16 crore (4.70 MMSCM (8.20 less 1% of 350.00) × "
+                                      "₹28 per SCM) and leaves ₹9.80 crore lost; the line says ₹11.5 crore")
+    # a target the data already meets, or a question that sets none, is no target
+    assert figures.worth(extract.sheet_totals(w), extract.group_sums(w), PRICE, "bring it under 5%")[2] == {}
+    assert figures.worth(extract.sheet_totals(w), extract.group_sums(w), PRICE, "Where is the gas lost?")[2] == {}
 
 
 def test_no_handful_of_stations_holds_more_than_the_largest_do():
@@ -187,6 +211,26 @@ def test_a_list_of_the_largest_names_the_largest():
     assert figures.group_problems("- The 3 worst DRSs are in North and East zones", groups) == [
         "The 3 largest in DRS by difference sit in North (1), West (1), Central (1); none of them is in East: "
         "\"- The 3 worst DRSs are in North and East zones\""]
+
+
+def test_a_zone_beside_a_station_is_where_the_station_is_not_a_ranking_of_zones():
+    """The dry run of 0.82.19: "Highest-loss DRS: DRS-063 (East) 0.35 MMSCM at 8.46%; DRS-089 (Central) …" was
+    flagged for naming East and Central, which are not the zones that lose the most."""
+    groups = extract.group_sums(workbook())
+    assert figures.group_problems("- Highest-loss DRS: S-01 (North) 0.40 MMSCM at 4.00%; S-02 (West) 0.39 MMSCM; "
+                                  "S-03 (Central) 0.38 MMSCM at 7.60% [P1]", groups) == []
+    wrong = figures.group_problems("- The worst stations: S-01 (West) 0.40 MMSCM, S-03 (Central) 0.90 MMSCM", groups)
+    assert sorted(w.split(": \"")[0] for w in wrong) == [
+        "S-01 is in North (Zone), the line says West",
+        "S-03 in DRS: the data gives 0.38 million SCM (difference), the line says 0.90 MMSCM"]
+    # "20 stations (… of the loss), Central and North zones, …" lists three things: the zones are judged as zones
+    headline = ("## The loss is concentrated in 20 DRS stations (74.4% of loss), Central and North zones, and "
+                "estimated bills")
+    listed = figures.group_problems(headline, groups)
+    assert len(listed) == 1 and "largest (difference) are North 2.20 million SCM, West 2.10 million SCM" in listed[0]
+    assert figures.group_problems(headline.replace("Central and North", "North and West"), groups) == []
+    # with a word that says where the stations are, the zones are where they sit
+    assert figures.group_problems("- The 3 worst DRSs sit in North, West and Central", groups) == []
 
 
 def test_a_listing_of_each_zones_percentage_is_not_a_ranking_by_volume():
@@ -287,10 +331,24 @@ def test_an_earlier_answer_is_passed_on_only_when_its_figures_hold():
     assert "Write this document afresh" in system and "it was wrong" in system
     assert sent.index("--- Money, worked out here from the client's own price") < sent.index("[P1]")
     assert "Sheet DRS_Monthly, difference: 8.20 MMSCM = ₹22.96 crore" in sent
+    assert "The target in the question" not in sent                 # this question sets none
     # with no earlier answer there is nothing to say of one
     research.on_hub(CFG, "Where is the gas lost?", SCOPE, model("# UFG\n\n- North leads [P1]\n", None, calls),
                     project=project[:2])
     assert "Write this document afresh" not in calls[-1]["messages"][0]["content"]
+
+
+def test_the_writer_is_given_the_target_worked_out_and_a_wrong_saving_is_said():
+    draft = ("# UFG\n\n## Halving UFG to 1% saves ₹11.5 crore a year\n- The gap of 4.7 MMSCM = ₹13.16 crore [P1]\n"
+             "- Norms [1]\n")
+    calls: list = []
+    text = research.on_hub(CFG, "We lose 2.3% of our gas: how do we bring it under 1% within a year?", SCOPE,
+                           model(draft, draft, calls), project=[("Northgate data (doc)", workbook())])
+    writing = next(b for b in calls if not b.get("plugins") and not b["messages"][0]["content"].startswith("You c"))
+    assert "4.70 MMSCM = ₹13.16 crore is what reaching it recovers" in writing["messages"][1]["content"]
+    correcting = next(b for b in calls if b["messages"][0]["content"].startswith("You correct"))
+    assert "To check, and to change only where" in correcting["messages"][1]["content"]
+    assert "Figures to check" in text and "Reaching 1% recovers ₹13.16 crore" in text
 
 
 def test_a_deep_research_is_told_to_build_on_its_sources():

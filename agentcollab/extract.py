@@ -147,7 +147,8 @@ def group_sums(text: str) -> list[dict]:
 
 
 def sheet_totals(text: str) -> list[dict]:
-    """Each sheet's column totals, as data: {"sheet", "name", "unit", "total"}."""
+    """Each sheet's column totals, as data: {"sheet", "name", "unit", "total"}; a difference also says what it
+    is the difference from ("of") and that column's total ("base")."""
     got: list[dict] = []
     table_summary(text, totals=got)
     return got
@@ -192,6 +193,8 @@ def table_summary(text: str, collect: list | None = None, totals: list | None = 
             for n, t, i in zip(names, total, [*sums, *([pair[0]] if pair else [])], strict=True):
                 u = _UNIT.search(head[i])
                 totals.append({"sheet": m.group(1), "name": n, "unit": u.group(1) if u else "", "total": t})
+            if pair:        # what the difference is the difference from, and that column's total
+                totals[-1].update(of=head[pair[0]], base=total[sums.index(pair[0])])
         lines = [f"Sheet {m.group(1)}, computed from all {len(data):,} data rows. Totals: "
                  + "; ".join(f"{n} {_fmt(t)}" for n, t in zip(names, total, strict=True))
                  + (f" (difference = {head[pair[0]]} − {head[pair[1]]}, "

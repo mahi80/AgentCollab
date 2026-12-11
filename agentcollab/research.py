@@ -494,10 +494,10 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
     summed = [(n, extract.table_summary(t, groups, totals) + t) for n, t in given]
     # the client's own price, where the question or a document states it
     prices = figures.prices_in(question + "\n" + "\n".join(t for _, t in given)[:400000])
-    money, anchors = figures.worth(totals, groups, prices)
+    money, anchors, aim = figures.worth(totals, groups, prices, question)
 
     def wrong_in(text: str) -> tuple[list[dict], list[str]]:
-        return (figures.money(text, prices or figures.prices_in(text), anchors),
+        return (figures.money(text, prices or figures.prices_in(text), anchors, aim),
                 figures.group_problems(text, groups))
 
     # An earlier answer's figures are a model's, and copied forward they outlive the data they got wrong: the

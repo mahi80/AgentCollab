@@ -388,14 +388,16 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
 - **What the hub writes from, and what it checks.** The client's documents come first, all of them. A workbook
   is totalled from every row, by each grouping (zone, station); of a long grouping the 20 largest are shown, each
   with its zone, and the share of the whole the 5, 10, 15 and 20 largest hold. Where the client states one price
-  per SCM, the volumes are valued at it for the writer. An earlier answer is given to the writer only when the
-  question names it (`#231`) or its figures still hold against the data, the newest two at most, and an earlier
-  answer to the same question is left out: asked again, it is worked out afresh. The draft is then checked by
-  arithmetic (`figures.py`): a rupee value against volume × price, beside the figure, down a table's columns and
-  in the title and headings; a zone's or a station's figure and any ranking against the sums; "the 15 worst hold
-  45%" against what the 15 largest hold. The model is asked to correct what was found; what arithmetic alone can
-  put right is then put right here, and the task's notes list those figures; anything left is listed under
-  *Figures to check*, above the sources.
+  per SCM, the volumes are valued at it for the writer, and so is the target the question sets ("bring it under
+  2%": what would still be lost, and what reaching it recovers). An earlier answer is given to the writer only
+  when the question names it (`#231`) or its figures still hold against the data, the newest two at most, and an
+  earlier answer to the same question is left out: asked again, it is worked out afresh. The draft is then
+  checked by arithmetic (`figures.py`): a rupee value against volume × price, beside the figure, down a table's
+  columns and in the title and headings; what a line says reaching the target saves; a zone's or a station's
+  figure, a station's zone and any ranking against the sums; "the 15 worst hold 45%" against what the 15 largest
+  hold. The model is asked to correct what was found; what arithmetic alone can put right is then put right
+  here, and the task's notes list those figures; anything left is listed under *Figures to check*, above the
+  sources.
 
 ### Social posts: drafted for you, approved by you
 

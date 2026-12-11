@@ -99,14 +99,15 @@ def _figure(line: str, span: tuple[int, int]) -> tuple[float, int, int] | None:
     return _n(m.group(0)), span[0] + m.start(), span[0] + m.end()
 
 
-def money(text: str, prices: set[float], anchors: tuple = ()) -> list[dict]:
+def money(text: str, prices: set[float], anchors: tuple = (), aim: dict | None = None) -> list[dict]:
     """Rupee figures that arithmetic says are wrong. Each: {"line", "at": (from, to) in the line, "old", "new":
     the figure put right, or None where arithmetic alone cannot tell, "msg"}.
 
     Checked: a value beside the volume it is the worth of (volume × price, where a model slips a factor of ten);
     a table whose value column is ten times its volume column at the price; the same wrong figure repeated on a
-    line with no working; and a heading's figure ten times one the document works out elsewhere (`anchors`: what
-    the client's own totals are worth, as (rupees, how it is worked out))."""
+    line with no working; a heading's figure ten times one the document works out elsewhere (`anchors`: what
+    the client's own totals are worth, as (rupees, how it is worked out)); and what a line says reaching the
+    question's target saves (`aim`, from `worth`) where it is neither what that recovers nor what stays lost."""
     if not prices:
         return []
     lines = text.splitlines()
@@ -200,6 +201,7 @@ def money(text: str, prices: set[float], anchors: tuple = ()) -> list[dict]:
     holds = good + [(b[1], b[2]) for b in bad]            # what the document's own working comes to
     slipped: dict[int, tuple[str, float]] = {}           # a heading's figure that is certainly out, and by how much
     rest: list[tuple[int, re.Match, float, str]] = []
+    says_aim = re.compile(rf"(?<![\d.]){re.escape(format(aim['pct'], 'g'))}(?:\.0+)?\s*%") if aim else None
     for i, m in loose:
         unit = m.group(2).lower().rstrip(".")
         said = _n(m.group(1)) * SCALE[unit]
@@ -212,6 +214,17 @@ def money(text: str, prices: set[float], anchors: tuple = ()) -> list[dict]:
                                f"₹{twin[1] / 1e7:,.2f} crore): \"{lines[i].strip()[:160]}\""})
             if sure:
                 slipped.setdefault(i, (m.group(0), said / twin[1]))
+            continue
+        if aim and says_aim.search(lines[i]) and _SAVES.search(lines[i]) and not _COSTS.search(lines[i]) \
+                and 0.5 <= said / aim["cut"] <= 1.5 \
+                and not any(_near(said, x, 0.03) for x in (aim["cut"], aim["remain"], aim["total"])) \
+                and not any(_near(said, g, 0.03) for g, _ in holds):
+            # what reaching the target saves is one figure, and the line gives another near it ("halving" a
+            # loss of 4.8% to 2% is not half its worth)
+            out.append({"line": i, "at": m.span(1), "old": m.group(0), "new": None,
+                        "msg": f"Reaching {aim['pct']:g}% recovers ₹{aim['cut'] / 1e7:,.2f} crore ({aim['why']}) "
+                               f"and leaves ₹{aim['remain'] / 1e7:,.2f} crore lost; the line says {m.group(0)}: "
+                               f"\"{lines[i].strip()[:160]}\""})
             continue
         if not _HEADING.match(lines[i]):
             continue
@@ -271,19 +284,41 @@ def put_right(text: str, problems: list[dict]) -> tuple[str, list[str]]:
     return "\n".join(lines), done[::-1]
 
 
-def worth(totals: list[dict], groups: list[dict], prices: set[float]) -> tuple[str, tuple]:
+# a rate the question sets as its target: "bring it under 2%", "to 2.5%", "<2%"
+_AIM = re.compile(r"\b(?:under|below|to|at most|less than|within)\s+(?:about\s+|just\s+)?(\d+(?:\.\d+)?)\s*%"
+                  r"|<\s*(\d+(?:\.\d+)?)\s*%", re.I)
+_SAVES = re.compile(r"\b(sav\w+|recover\w*|upside|gain\w*|worth|at stake|unlock\w*)\b", re.I)
+_COSTS = re.compile(r"\b(costs?|capex|opex|invest\w*|spend\w*|budget\w*)\b", re.I)
+
+
+def worth(totals: list[dict], groups: list[dict], prices: set[float], asked: str = "") -> tuple[str, tuple, dict]:
     """What the client's volumes are worth at the client's own price, worked out here, for the writer to use as
-    they are; and the totals among them as anchors for checking what is written. Only where the client's
-    documents state one price: with two, which one a volume is worth is a judgement."""
+    they are; the totals among them as anchors for checking what is written; and what the target the question
+    sets (`asked`: "bring it under 2%") is worth: {"pct", "cut", "remain", "total", "why"} in rupees, or {}. Only
+    where the client's documents state one price: with two, which one a volume is worth is a judgement."""
     if len(prices) != 1:
-        return "", ()
+        return "", (), {}
     p = next(iter(prices))
-    lines, anchors = [], []
+    lines, anchors, aim = [], [], {}
     for t in totals:
-        if t["unit"].upper() == "SCM" and t["total"] > 0:
-            lines.append(f"Sheet {t['sheet']}, {t['name']}: {t['total'] / 1e6:,.2f} MMSCM = {_rupees(t['total'] * p)}")
-            if not any(_near(t["total"] * p, a, 0.001) for a, _ in anchors):
-                anchors.append((t["total"] * p, f"{t['total'] / 1e6:,.2f} MMSCM ({t['name']}) × ₹{p:g} per SCM"))
+        if t["unit"].upper() != "SCM" or t["total"] <= 0:
+            continue
+        lines.append(f"Sheet {t['sheet']}, {t['name']}: {t['total'] / 1e6:,.2f} MMSCM = {_rupees(t['total'] * p)}")
+        if not any(_near(t["total"] * p, a, 0.001) for a, _ in anchors):
+            anchors.append((t["total"] * p, f"{t['total'] / 1e6:,.2f} MMSCM ({t['name']}) × ₹{p:g} per SCM"))
+        rate = 100 * t["total"] / t["base"] if t.get("base") else 0
+        pct = next((x for x in (float(a or b) for a, b in _AIM.findall(asked)) if 0 < x < rate), None)
+        if pct and not aim:     # a difference, and the question says how small it should become
+            remain = t["base"] * pct / 100
+            cut = t["total"] - remain
+            why = (f"{cut / 1e6:,.2f} MMSCM ({t['total'] / 1e6:,.2f} less {pct:g}% of {t['base'] / 1e6:,.2f}) "
+                   f"× ₹{p:g} per SCM")
+            aim = {"pct": pct, "cut": cut * p, "remain": remain * p, "total": t["total"] * p, "why": why}
+            lines.append(f"  The target in the question, {pct:g}% of {t['of']} (it is {rate:.2f}% now): "
+                         f"{remain / 1e6:,.2f} MMSCM = {_rupees(remain * p)} would still be lost, and "
+                         f"{cut / 1e6:,.2f} MMSCM = {_rupees(cut * p)} is what reaching it recovers.")
+            anchors += [(cut * p, why), (remain * p, f"{remain / 1e6:,.2f} MMSCM ({pct:g}% of "
+                                                     f"{t['base'] / 1e6:,.2f}) × ₹{p:g} per SCM")]
     for g in groups:
         if g["unit"].upper() != "SCM" or g.get("total", 0) <= 0:
             continue
@@ -296,10 +331,10 @@ def worth(totals: list[dict], groups: list[dict], prices: set[float]) -> tuple[s
                          + "; ".join(f"the {n} largest {sum(vals[:n]) / 1e6:,.2f} MMSCM = {_rupees(sum(vals[:n]) * p)}"
                                      for n in (5, 10, 15, 20) if n < len(vals)))
     if not lines:
-        return "", ()
+        return "", (), {}
     return ("--- Money, worked out here from the client's own price (use these figures as they are; do not "
             f"multiply the units again) ---\nThe client's price is ₹{p:g} per SCM, so 1 MMSCM (a million SCM) is "
-            f"₹{p / 10:g} crore: MMSCM × {p / 10:g} = ₹ crore.\n" + "\n".join(lines) + "\n\n", tuple(anchors))
+            f"₹{p / 10:g} crore: MMSCM × {p / 10:g} = ₹ crore.\n" + "\n".join(lines) + "\n\n", tuple(anchors), aim)
 
 
 # a line that ranks groups, or says which of them hold the problem ("North, Central and West contribute 45%")
@@ -320,6 +355,14 @@ _SHARE = re.compile(r"(\d+(?:\.\d+)?)\s*%\s+of\s+(?:the\s+|total\s+|all\s+|annua
 
 _TIME = re.compile(r"^(months?|dates?|years?|weeks?|days?|quarters?|periods?)$", re.I)
 _BREAK = re.compile(r"[;:.!?]\s|\s[—–-]\s")
+
+
+_WHERE = re.compile(r"\b(across|in|within|span\w*|spread|sit\w*|lie|located|found|inside)\b", re.I)
+
+
+def _named(keys) -> re.Pattern:
+    """Finds a grouping's members by name in a line, the longest names first."""
+    return re.compile("|".join(rf"(?<!\w){re.escape(k)}(?!\w)" for k in sorted(keys, key=len, reverse=True)), re.I)
 
 
 def _count(column: str) -> re.Pattern:
@@ -343,9 +386,8 @@ def group_problems(text: str, groups: list[dict]) -> list[str]:
     for g in groups:
         if g["unit"].upper() != "SCM" or len(g["sums"]) < 2:
             continue
-        keys = sorted(g["sums"], key=len, reverse=True)
-        find = re.compile("|".join(rf"(?<!\w){re.escape(k)}(?!\w)" for k in keys), re.I)
-        lower = {k.lower(): k for k in keys}
+        find = _named(g["sums"])
+        lower = {k.lower(): k for k in g["sums"]}
         order, vals = list(g["sums"]), list(g["sums"].values())
         total = sum(vals)
         rates = g.get("rates") or {}
@@ -353,8 +395,9 @@ def group_problems(text: str, groups: list[dict]) -> list[str]:
         few = len(order) <= BIG
         count = _count(g["column"])
         # the long groupings of the same sheet whose members each sit in one of these groups (stations in zones)
-        longs = [(L, _count(L["column"])) for L in groups if L is not g and L["sheet"] == g["sheet"]
-                 and L["unit"].upper() == "SCM" and g["column"] in (L.get("within") or {})]
+        longs = [(L, _count(L["column"]), _named(L["sums"])) for L in groups if L is not g
+                 and L["sheet"] == g["sheet"] and L["unit"].upper() == "SCM"
+                 and g["column"] in (L.get("within") or {})]
         for line in text.splitlines():
             said_n = [int(m.group(1) or m.group(2)) for m in count.finditer(line)]
             # however they are chosen, no N of a grouping hold more of the whole than its N largest do ("6 months"
@@ -376,6 +419,13 @@ def group_problems(text: str, groups: list[dict]) -> list[str]:
                 continue
             names = list(dict.fromkeys(k for k, _ in named))
             if not few:
+                for key, end in named:      # a station's own figure: "DRS-063 (East) 0.35 MMSCM"
+                    v = _VOL.match(re.sub(r"^\s*\([^)]{0,30}\)", "", line[end:end + 60]).lstrip(" :–-—(|,"))
+                    real = g["sums"][key]
+                    if v and real and abs(_n(v.group(1)) * SCALE[" ".join(v.group(2).lower().split())] / real
+                                          - 1) > 0.05:
+                        out.append(f"{key} in {g['column']}: the data gives {real / 1e6:,.2f} million SCM "
+                                   f"({g['measure']}), the line says {v.group(0)}: \"{line.strip()[:160]}\"")
                 # a list of the largest: each one named is among them
                 if len(names) >= 3 and _TOP.search(line) and _LOSS.search(line) and not _OTHER_MEASURE.search(line):
                     n = max([*said_n, len(names)])
@@ -387,6 +437,18 @@ def group_problems(text: str, groups: list[dict]) -> list[str]:
                                    + ", ".join(ranked[:n]) + "; the line also names "
                                    + ", ".join(f"{k} ({_nth(ranked.index(k) + 1)})" for k in out_of)
                                    + f": \"{line.strip()[:160]}\"")
+                continue
+            # a line that names stations: a zone beside one is where that station is, not a ranking of zones
+            about = [(L, mt) for L, _, find_l in longs for mt in find_l.finditer(line)]
+            for k, (L, mt) in enumerate(about):
+                home = L["within"][g["column"]].get(next(x for x in L["sums"] if x.lower() == mt.group(0).lower()))
+                upto = about[k + 1][1].start() if k + 1 < len(about) and about[k + 1][1].start() > mt.end() \
+                    else len(line)
+                z = find.search(line[mt.end():min(mt.end() + 24, upto)])
+                if z and home and lower[z.group(0).lower()] != home:
+                    out.append(f"{mt.group(0)} is in {home} ({g['column']}), the line says {z.group(0)}: "
+                               f"\"{line.strip()[:160]}\"")
+            if about:
                 continue
             for key, end in named:
                 v = _VOL.match(line[end:end + 40].lstrip(" :–-—(|"))
@@ -400,9 +462,11 @@ def group_problems(text: str, groups: list[dict]) -> list[str]:
             if _OTHER_MEASURE.search(line):
                 continue
             # "the 15 worst stations are in North and Central": judged by where those stations are, and a group
-            # named for them holds at least one
-            of = next(((L, int(c.group(1) or c.group(2))) for L, find_n in longs
-                       if (c := find_n.search(line)) and (_TOP.search(line) or _LOSS.search(line))), None)
+            # named for them holds at least one. It takes a word that says so (across, in, span): "20 stations
+            # (30.7% of the loss), Central and North zones, 17.7% estimated bills" lists three things
+            of = next(((L, int(c.group(1) or c.group(2))) for L, find_n, _ in longs
+                       if (c := find_n.search(line)) and (_TOP.search(line) or _LOSS.search(line))
+                       and _WHERE.search(line[c.end():named[0][1]])), None)
             if of:
                 L, n = of
                 sit = [L["within"][g["column"]].get(k) for k in list(L["sums"])[:n]]

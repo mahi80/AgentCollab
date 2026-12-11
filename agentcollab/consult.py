@@ -15,7 +15,9 @@ NUMBERS = ("Numbers: take the client's figures from their own data before anythi
            "figure once more by its order of magnitude before you send it, in the title and the headings too. "
            "Keep the value of all that is lost apart from the value a target recovers. No part is larger than "
            "its whole: what the levers recover together is not more than what is lost, and no handful of "
-           "stations holds more of the loss than the largest ones do.")
+           "stations holds more of the loss than the largest ones do. Where the most is lost is where the "
+           "amount lost is largest (the volume, then its value), with the rate beside it; when you rank places "
+           "by the rate instead, say \"by rate\" in the same sentence.")
 ANSWER_IS = ("The answer is one document in Markdown, kept in the project's Documents. Nobody approves it: it is "
              "advice, and the person who asked decides what to do with it.\n\n" + NUMBERS)
 RULES = """You answer as a senior independent consultant, of the kind a top strategy firm sends: no product to sell,
