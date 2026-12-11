@@ -10,7 +10,8 @@ Two ways it gets done:
   the project's documents; the deck is still written, and its figures checked, here.
   What the hub writes is checked by arithmetic against the client's own data (figures.py): what the data settles
   is put right, the model is asked to correct the lines still wrong, and what is left is said in the document.
-  An earlier answer is passed on to the writer only when the question names it or its figures hold.
+  An earlier answer is passed on to the writer only when the question names it or its figures hold; a deck asked
+  of an answer is built on that answer and its sources. The Sources section lists what the document cites.
 Either way the result is one Markdown document: a `##` section per slide, a "Notes:" paragraph for what the
 presenter says, citations as [n], and a Sources section; the deck and the PDF are made from it (deck.py).
 """
@@ -195,6 +196,10 @@ EARLIER_RULE = ("An earlier answer among the documents is there for what was ask
                 "source of figures. Write this document afresh, with its own title and its own structure for "
                 "this question, and take every figure, ranking and list again from the client's data and the "
                 "sums and the money worked out from it; where an earlier answer says otherwise, it was wrong.")
+NAMED_RULE = ("The subject names an earlier answer, and it is among the documents: this document is built on it. "
+              "Keep what it concluded, its figures, and the number in brackets after each of its facts: those "
+              "numbers are the numbered sources given below. Where a figure of its differs from the client's "
+              "data, the sums and the money worked out from them, the data is right.")
 DEEP_RULE = ("The research was a deep one, and its sources are numbered below: build the evidence on them. Take "
              "the outside facts (benchmarks, what the regulator requires, what others achieved and how, costs "
              "and technology) from its findings, each with its [n]; a slide of evidence that rests on the "
@@ -516,6 +521,23 @@ def _go_deep(client: httpx.Client, cfg: dict, question: str, home: str, key: str
     return True
 
 
+_SOURCE = re.compile(r"^(\d+)\. (.+?)\.? (https?://\S+)\s*$", re.M)
+# a request to present what an earlier answer says: "turn the answer to #252 into a board deck"
+_PRESENT = re.compile(r"\binto\s+(?:an?\s+|the\s+)?(?:[\w-]+\s+){0,3}(?:deck|slides?|presentation|pdf)\b", re.I)
+
+
+def _carry(answer: str, sources: dict[str, dict]) -> str:
+    """An earlier answer the question names, made ready to build on: its own sources go into `sources` (first,
+    and marked as carried), and its text comes back without its list of them, each [n] renumbered to where its
+    source now stands. Its numbers would otherwise be read as this document's, which are other pages."""
+    body, _, listed = answer.partition("\n## Sources")
+    now: dict[str, int] = {}
+    for n, title, url in _SOURCE.findall(listed):
+        sources.setdefault(url, {"url": url, "title": title.strip(), "content": "", "carried": True})
+        now[n] = list(sources).index(url) + 1
+    return re.sub(r"\[(\d+)\]", lambda m: f"[{now[m.group(1)]}]" if m.group(1) in now else "", body).rstrip()
+
+
 def _body(text: str | None) -> str:
     """A written document without what is added here: from its title on, up to its own list of sources."""
     text = (text or "").strip()
@@ -584,6 +606,11 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                 past.append((n, t))
     if out and alive:
         alive(f"left out {out} earlier answer(s) whose figures do not hold against the client's data")
+    # An answer the question names ("turn the answer to #252 into a deck") is what this document presents: its
+    # sources are this document's, under the numbers its text gives them
+    sources: dict[str, dict] = {}
+    named = [(n, _carry(t, sources)) for n, t in named]
+    carried = len(sources)
     # the client's data first, with its sums; what the client wrote next; earlier answers last, and marked
     project = sorted(summed, key=lambda d: "--- Sums computed" not in d[1][:80])
     project += [(f"{n}, an earlier answer: where its figures differ from the sums of the client's data, the sums "
@@ -591,7 +618,6 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
     home = client_country(question, project)
     keep_abroad = abroad(question)
     headers = {"Authorization": f"Bearer {cfg['key']}"} if cfg.get("key") else {}
-    sources: dict[str, dict] = {}
     findings: list[str] = []
     deep_key, cited_of = "", 0
     with httpx.Client(timeout=180, headers=headers, transport=transport) as client:
@@ -604,6 +630,12 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                 deep_key = ""
         if deep_key:
             pass                                        # the deep research is the search
+        elif carried and _PRESENT.search(question):
+            # the answer was researched when it was written: searching again for "turn the answer into a deck"
+            # finds pages about nothing in it. A deep research is still run when it is asked for, and so is the
+            # usual search when the question asks something more of the answer than to present it
+            if alive:
+                alive(f"building on the earlier answer and its {carried} source(s): no new search")
         elif cfg.get("searxng"):
             _searxng(cfg["searxng"], question, scope, sources, findings, transport, alive)
         else:
@@ -618,19 +650,26 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                 for s_ in _found(msg):
                     sources.setdefault(s_["url"], s_)
         if not keep_abroad:      # the client's own country only: another country's page is not about this client
-            away = {u for u, s_ in sources.items() if foreign(s_, home)}
+            away = {u for u, s_ in sources.items() if not s_.get("carried") and foreign(s_, home)}
             sources = {u: s_ for u, s_ in sources.items() if u not in away}
             findings = ["\n".join(ln for ln in f.splitlines() if not any(u in ln for u in away)
                                    and not _foreign_lines(ln, home)) for f in findings]
         if not sources and not project:
             raise ValueError("the web search found no sources")
         listed = list(sources.values())
-        if deep_key:                # the pages its findings lean on most come first, and the writer gets those
-            found = "\n".join(findings)
-            listed.sort(key=lambda s_: -found.count(s_["url"]))
-        listed = listed[:DEEP_SOURCES if deep_key else max(scope["sources"], 10)]
+        found = "\n\n".join(findings)
+        if deep_key:                # the pages its findings lean on most come first, and the writer gets those;
+            listed = listed[:carried] + sorted(listed[carried:], key=lambda s_: -found.count(s_["url"]))
+        listed = listed[:max(DEEP_SOURCES if deep_key else max(scope["sources"], 10), carried)]    # carried: kept
         numbered = "\n".join(f"[{i}] {s['title']} — {s['url']}\n    {s['content'][:1500]}"
                              for i, s in enumerate(listed, 1))
+        # A fact in the findings comes with its page's link. Given as the page's number in the list, it is one
+        # step from a citation; given as a link, the writer has to look the number up, and mostly did not (2 of
+        # the 20 sources of a deep research cited)
+        number = {s_["url"]: i for i, s_ in enumerate(listed, 1)}
+        found = re.sub(r"\[(https?://[^\]\s]+)\]|(?<=\])\((https?://[^)\s]+)\)",
+                       lambda m: f"[{number[m.group(1) or m.group(2)]}]" if (m.group(1) or m.group(2)) in number
+                       else m.group(0), found)
         if alive:
             alive(f"writing the deck from {len(listed)} sources")
         own, room = [], 56000
@@ -644,10 +683,11 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                 + "\n\n".join(own) + "\n\n") if own else ""
         write = [
             {"role": "system", "content": rules(scope, given=True) + ("\n\n" + PROJECT_RULE if own else "")
-             + ("\n\n" + EARLIER_RULE if named or past else "") + ("\n\n" + DEEP_RULE if deep_key else "")
-             + "\n\n" + _numbers()},
-            {"role": "user", "content": f"The subject:\n{question[:4000]}\n\n{mine}What the searches found:\n"
-             + "\n\n".join(findings)[:30000] + f"\n\nThe sources, numbered; cite only these, as [n]:\n{numbered}"}]
+             + ("\n\n" + NAMED_RULE if named else "") + ("\n\n" + EARLIER_RULE if past else "")
+             + ("\n\n" + DEEP_RULE if deep_key else "") + "\n\n" + _numbers()},
+            {"role": "user", "content": f"The subject:\n{question[:4000]}\n\n{mine}What the searches found (the "
+             "number in brackets after a fact is its source in the list further down: keep it with the fact):\n"
+             + found[:30000] + f"\n\nThe sources, numbered; cite only these, as [n]:\n{numbered}"}]
         msg = _ask(client, cfg, write, max_tokens=8000)
         text = _body(msg.get("content"))
         if not text or msg["cut"]:
@@ -721,17 +761,18 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                              for why, lines in still.items()))
     used = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text) if 1 <= int(n) <= len(listed)})
     text = re.sub(r"\[(\d+)\]", lambda m: m.group(0) if 1 <= int(m.group(1)) <= len(listed) else "", text)
-    text += "\n\n## Sources\n" + "\n".join(f"{n}. {listed[n - 1]['title']}. {listed[n - 1]['url']}"
-                                            for n in (used or range(1, len(listed) + 1)))
     cited = sorted({int(n) for n in re.findall(r"\[P(\d+)\]", text) if 1 <= int(n) <= len(project)})
-    if cited:
-        text += "\n" + "\n".join(f"P{n}. {project[n - 1][0].split(', an earlier answer:')[0]} (the project's own "
-                                 f"document)" for n in cited)
+    # The sources are the pages the document cites, and no others: a page that was found and not used is not a
+    # source of anything said here
+    text += "\n\n## Sources\n" + "\n".join(
+        [f"{n}. {listed[n - 1]['title']}. {listed[n - 1]['url']}" for n in used]
+        + [f"P{n}. {project[n - 1][0].split(', an earlier answer:')[0]} (the project's own document)" for n in cited]
+        or ["No source is cited in this document."])
     if deep_key:
         _keep(deep_key)             # written: the same question asked again is researched afresh
         if told is not None:
-            told.append(f"Researched in depth: {len(used) or len(listed)} of the {cited_of} sources the research "
-                        "model named are cited.")
+            told.append(f"Researched in depth: {len(used)} of the {cited_of} sources the research model named "
+                        "are cited.")
     return text + "\n"
 
 

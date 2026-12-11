@@ -400,6 +400,10 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   still wrong, line by line and with its reasoning off (asked for the whole document, a reasoning model thinks
   its tokens away and answers nothing), and a corrected line is taken only if it leaves less wrong. Anything
   left is listed under *Figures to check*, above the sources.
+- **Sources.** What a search or a deep research found reaches the writer with each fact's page already numbered
+  as the document will cite it. The Sources section lists the pages the document cites, and no others. A deck
+  asked of an earlier answer (*Turn the answer to #252 into a board deck*) is built on that answer: it keeps the
+  answer's sources and their numbers, and the web is not searched again unless *Deep* is chosen.
 
 ### Social posts: drafted for you, approved by you
 

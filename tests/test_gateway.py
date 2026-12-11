@@ -403,7 +403,7 @@ def test_the_hubs_own_deep_research_goes_through_the_gateway_and_counts_at_its_c
             assert str(deep[0].url) == "https://openrouter.ai/api/v1/chat/completions" and deep[1]["stream"] is True
             assert deep[0].headers["authorization"] == "Bearer sk-or-PLATFORM"
             assert p.admin_token(slug) not in str(deep[0].headers) + str(wrote[0].headers)
-            assert "[https://deep.example/a]" in wrote[1]["messages"][-1]["content"]     # the findings came through
+            assert "grew 30% in 2026 [1]" in wrote[1]["messages"][-1]["content"]         # the findings came through
             by = {m["name"]: m["credits"] for m in p.gateway.spend_by(slug, "model", 0)}
             assert by == {research.DEEP_MODEL: round(0.42 / credits.CREDIT_USD), "big": 1200}
             assert [a["name"] for a in p.gateway.spend_by(slug, "agent", 0)] == ["Coach and hub"]

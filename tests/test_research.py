@@ -221,8 +221,10 @@ def test_a_deep_research_is_one_call_with_the_question_only_and_the_deck_cites_i
     assert "Zenova" not in asked and "12% share" not in asked          # the client's documents never go to it
     wrote = calls[-1]["messages"][-1]["content"]                       # what the writer was given
     assert "Zenova Pharma" in wrote                                    # the documents go to the writer, as before
-    assert "grew 30% in 2026 [https://deep.example/a]" in wrote        # its [1] is that page's link
-    assert "[https://deep.example/b] [https://deep.example/c]" in wrote
+    # a fact comes with its page's number in the list the writer cites from, not the research model's own number
+    # (here they happen to agree) and not a link the writer would have to look up
+    assert "grew 30% in 2026 [1]" in wrote and "hold most of it [2] [3]" in wrote
+    assert "[https://" not in wrote
     assert "[9]" not in wrote and "older claim" in wrote               # a marker with no page behind it is dropped
     assert "<think>" not in wrote and "plan the searches" not in wrote
     assert "[1] Regulator report — https://deep.example/a" in wrote

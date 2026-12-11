@@ -149,7 +149,7 @@ document.
 Ask for a deck in **Consult**, from Maya, or with **Deck** on the answer. The deck starts from **your project's
 own documents** (the kick-off notes, the client's data, and the answer you name, such as "the answer to #231")
 and uses the web only for outside facts such as benchmarks and rules. Every claim carries a citation, and the
-sources are listed at the end.
+sources it cites are listed at the end. A deck made from an answer keeps that answer's sources.
 
 ![A board deck](img/10-deck.jpg)
 

@@ -492,6 +492,94 @@ def test_a_deep_research_is_told_to_build_on_its_sources():
     assert "The research was a deep one" in seen[-1]["messages"][0]["content"]
 
 
+ANSWER = ("# Where the gas goes\n\n## The loss\n- 8.2 MMSCM is lost, ₹22.96 crore a year [P1]\n"
+          "- The regulator's norm is 2% [5]\n- Smart meters cut losses elsewhere [1][5]\n- An aside [9]\n\n"
+          "## Sources\n1. Smart meters. https://meters.example/study\n5. UFG norms. https://pngrb.gov.in/ufg\n"
+          "P1. Northgate data (doc) (the project's own document)\n")
+
+
+def test_a_deck_of_an_answer_is_built_on_that_answer_and_its_sources():
+    """R18, #254: "Turn the answer to #252 into a board deck" searched the web for that sentence, cited none of
+    what it found, and listed all ten pages (a World Bank update, press releases) as the deck's sources."""
+    calls, notes = [], []
+    deck = "# Board deck\n\n## The loss\n- 8.2 MMSCM, ₹22.96 crore a year [P1]\n- The norm is 2% [2]\n"
+    project = [("Northgate data (doc)", workbook()), ("Consulting #252 - Where is the gas lost (doc)", ANSWER),
+               ("Consulting #240 - Something else (doc)", "# Else\n- North loses most\n")]
+    text = research.on_hub(CFG, "Turn the answer to #252 (Where is the gas lost) into a board deck", SCOPE,
+                           model(deck, None, calls), alive=notes.append, project=project)
+    assert not any(c.get("plugins") for c in calls)                 # the answer was researched when it was written
+    assert "building on the earlier answer and its 2 source(s): no new search" in notes
+    system, sent = (calls[-1]["messages"][k]["content"] for k in (0, 1))
+    # its sources under the numbers its text now gives them, and its own list of them gone
+    assert "The regulator's norm is 2% [2]" in sent and "Smart meters cut losses elsewhere [1][2]" in sent
+    assert "- An aside\n" in sent and "## Sources\n1. Smart meters" not in sent
+    assert "[1] Smart meters — https://meters.example/study" in sent and "[2] UFG norms — https://pngrb.gov.in/ufg" \
+        in sent
+    assert "this document is built on it" in system and "Write this document afresh" in system   # #240 is context
+    assert text.endswith("## Sources\n2. UFG norms. https://pngrb.gov.in/ufg\n"
+                         "P1. Northgate data (doc) (the project's own document)\n")
+    # a question that asks more of the answer than to present it is still searched for; what is found is numbered
+    # after the answer's own sources, whose numbers its text keeps
+    calls.clear()
+    research.on_hub(CFG, "Using #252, what changes if gas costs ₹35 per SCM?", SCOPE, model(deck, None, calls),
+                    project=project[:2])
+    assert len([c for c in calls if c.get("plugins")]) == 2
+    sent = calls[-1]["messages"][1]["content"]
+    assert "The regulator's norm is 2% [2]" in sent and "[2] UFG norms — https://pngrb.gov.in/ufg" in sent
+    # asked for as Deep, the research is still run, and what it finds is numbered after the answer's own
+    calls.clear()
+
+    def deep_too(r: httpx.Request) -> httpx.Response:
+        body = json.loads(r.content)
+        calls.append(body)
+        if body["model"] == "deep":
+            lines = ['data: {"choices": [{"delta": {"content": "- Peers reached 1.5% [1]"}}]}',
+                     'data: {"choices": [{"delta": {}}], "citations": ["https://peers.example/a"]}', "data: [DONE]"]
+            return httpx.Response(200, text="\n\n".join(lines) + "\n\n", headers={"content-type": "text/event-stream"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": deck + "- Peers reached 1.5% [3]\n"}}]})
+    text = research.on_hub({**CFG, "url": "https://openrouter.ai/api/v1", "deep": "deep"},
+                           "Turn the answer to #252 into a board deck", {**SCOPE, "deep": True},
+                           httpx.MockTransport(deep_too), project=project[:2])
+    sent = calls[-1]["messages"][1]["content"]
+    assert "- Peers reached 1.5% [3]" in sent and "[3] peers.example — https://peers.example/a" in sent
+    assert "2. UFG norms. https://pngrb.gov.in/ufg\n3. peers.example. https://peers.example/a" in text
+
+
+def test_what_was_found_reaches_the_writer_under_the_numbers_it_cites_by():
+    """R17 and R18: 2 of the 20 sources of a deep research cited, twice. Each fact came with its page's link,
+    and the writer had to look the link up in the numbered list to cite it."""
+    def net(r: httpx.Request) -> httpx.Response:
+        body = json.loads(r.content)
+        seen.append(body)
+        if body["model"] == "deep":     # its own numbering: 1, 2, 3 in the order it read them
+            lines = ['data: {"choices": [{"delta": {"content": "- Norms are 2% [3]\\n- Peers reached 1.5% [3] [1]"}}]}',
+                     'data: {"choices": [{"delta": {}}], "citations": ["https://a.example/1", "https://b.example/2", '
+                     '"https://c.example/3"]}', "data: [DONE]"]
+            return httpx.Response(200, text="\n\n".join(lines) + "\n\n", headers={"content-type": "text/event-stream"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "# UFG\n\n- Norms are 2% [1]\n"}}]})
+    seen: list = []
+    told: list = []
+    text = research.on_hub({**CFG, "url": "https://openrouter.ai/api/v1", "deep": "deep"}, "UFG norms in India",
+                           {**SCOPE, "deep": True}, httpx.MockTransport(net), told=told)
+    sent = seen[-1]["messages"][1]["content"]
+    # the page the findings lean on most is the first in the list, and the findings say [1] where it is meant
+    assert "[1] c.example — https://c.example/3" in sent and "[2] a.example — https://a.example/1" in sent
+    assert "- Norms are 2% [1]\n- Peers reached 1.5% [1] [2]" in sent and "[https://" not in sent
+    assert "keep it with the fact" in sent
+    assert told == ["Researched in depth: 1 of the 3 sources the research model named are cited."]
+    assert "## Sources\n1. c.example. https://c.example/3\n" in text and "a.example" not in text
+
+
+def test_only_what_is_cited_is_listed_as_a_source():
+    found = research.on_hub(CFG, "Where is the gas lost?", SCOPE, model("# UFG\n\n- North leads [P1]\n", None),
+                            project=[("Northgate data (doc)", workbook())])
+    assert found.endswith("## Sources\nP1. Northgate data (doc) (the project's own document)\n")
+    assert "pngrb.gov.in" not in found                  # found, not used: not a source of anything said here
+    none = research.on_hub(CFG, "Where is the gas lost?", SCOPE, model("# UFG\n\n- North leads\n", None),
+                           project=[("Northgate data (doc)", workbook())])
+    assert none.endswith("## Sources\nNo source is cited in this document.\n")
+
+
 def wait_done(c, tid):
     for _ in range(100):
         t = c.get(f"/api/tasks/{tid}", headers=H).json()
