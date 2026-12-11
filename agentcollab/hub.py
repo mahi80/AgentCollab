@@ -4204,8 +4204,10 @@ jobs:
                   sender=me["name"])
         return t
 
-    async def consult_answered(t: dict, text: str, summary: str, simulation: str, by: str) -> dict:
-        """A consulting answer (or a researched deck) kept as a document of the project, and the asker told."""
+    async def consult_answered(t: dict, text: str, summary: str, simulation: str, by: str,
+                               researched: str = "") -> dict:
+        """A consulting answer (or a researched deck) kept as a document of the project, and the asker told.
+        `researched`: what a deep research found, kept as a document beside the answer that rests on it."""
         from . import consult, research
         tid = t["id"]
         asked = t["title"].split(": ", 1)[-1]
@@ -4222,6 +4224,13 @@ jobs:
                          by, "current", tid)
             await events.emit("artifact", store.get_artifact(sim["id"]))
             doc["simulation"] = sim["id"]
+        if researched.strip():                    # all of what a deep research found, not only what is cited
+            found = store.create_artifact(t["workspace"], consult.doc_name(asked, tid, "Research"), "doc", by)
+            keep_version(found, f"research-{tid}.md",
+                         f"# Research for #{tid}: {asked}\n\n{researched.strip()}\n".encode(),
+                         f"the research for #{tid}", by, "current", tid)
+            await events.emit("artifact", store.get_artifact(found["id"]))
+            doc["research"] = found["id"]
         says = " ".join(summary.split())[:600]
         t = await task_changed(store.update_task(
             tid, status="done", lease_expires=None, result=says or f"answered in “{art['name']}”",
@@ -4263,8 +4272,8 @@ jobs:
         named = set(re.findall(r"#(\d+)", (t or {}).get("detail", "").split("\n\n" + intake.SCOPE_HEAD)[0]))
         given, past = [], []
         for a in store.list_artifacts(workspace) if workspace else []:
-            if a["kind"] == "skill" or not a["versions"]:
-                continue
+            if a["kind"] == "skill" or not a["versions"] or research.is_research(a["name"]):
+                continue            # what a deep research found is for the person: the writer is not given it
             body = store.skill_text(a["id"], a.get("current_version") or a["versions"][-1]["version"])
             if not body.strip():
                 continue
@@ -4283,16 +4292,19 @@ jobs:
         asked = t["detail"].split(":\n", 1)[-1].split("\n\n" + intake.SCOPE_HEAD)[0]
         scope = {**research.scope_of(t["detail"]), "guide": playbooks.guide(playbooks.area_in(t["detail"]))}
         told: list[str] = []         # how it was researched, when that is worth hearing (a deep research)
+        kept: dict = {}              # what a deep research found, to keep beside the answer
 
         def alive(what: str) -> None:
             store.note(tid, what)
         try:
             text = await asyncio.to_thread(research.on_hub, cfg, asked, scope, app.state.http_transport, alive,
-                                           project_documents(t["workspace"], t), told)
+                                           project_documents(t["workspace"], t), told, kept)
+            if kept.get("research"):
+                told.append(f"What the research found is in Documents as “Research #{tid}”.")
             said, more = research.summary(text), " ".join(told)
             if more:        # how it was done is said whole; what the answer says gives way, at a word
                 said = (coach.cut(said, max(40, 598 - len(more))) + " " + more).strip()
-            await consult_answered(store.require_task(tid), text, said, "", HUB)
+            await consult_answered(store.require_task(tid), text, said, "", HUB, kept.get("research", ""))
         except Exception as e:  # noqa: BLE001  any failure hands the work to an agent instead
             if await wait_for_allowance(tid, e, "research"):
                 return

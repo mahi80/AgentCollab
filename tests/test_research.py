@@ -381,7 +381,8 @@ def test_the_hub_does_a_deep_deck_end_to_end_and_says_how(database, tmp_path):
         done = wait_done(c, t["id"])
         assert done["status"] == "done", done
         assert [x["model"] for x in calls] == [research.DEEP_MODEL, "big"]
-        assert done["result"].endswith("Researched in depth: 2 of the 3 sources the research model named are cited.")
+        assert done["result"].endswith("Researched in depth: 2 of the 3 sources the research model named are cited. "
+                                       f"What the research found is in Documents as “Research #{t['id']}”.")
         assert "a research model is reading the web" in done["progress"]
         said = " ".join(m["text"] for m in c.get("/api/rooms/shop/messages", headers=H).json())
         assert "researches it in depth on the web, which takes several minutes, and writes the deck" in said

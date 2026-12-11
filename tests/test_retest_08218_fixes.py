@@ -516,7 +516,9 @@ def test_a_deck_of_an_answer_is_built_on_that_answer_and_its_sources():
     assert "[1] Smart meters — https://meters.example/study" in sent and "[2] UFG norms — https://pngrb.gov.in/ufg" \
         in sent
     assert "this document is built on it" in system and "Write this document afresh" in system   # #240 is context
-    assert text.endswith("## Sources\n2. UFG norms. https://pngrb.gov.in/ufg\n"
+    # of the answer's two pages the deck cites one: its list is that page, numbered from 1
+    assert "- The norm is 2% [1]\n" in text
+    assert text.endswith("## Sources\n1. UFG norms. https://pngrb.gov.in/ufg\n"
                          "P1. Northgate data (doc) (the project's own document)\n")
     # a question that asks more of the answer than to present it is still searched for; what is found is numbered
     # after the answer's own sources, whose numbers its text keeps
@@ -542,7 +544,8 @@ def test_a_deck_of_an_answer_is_built_on_that_answer_and_its_sources():
                            httpx.MockTransport(deep_too), project=project[:2])
     sent = calls[-1]["messages"][1]["content"]
     assert "- Peers reached 1.5% [3]" in sent and "[3] peers.example — https://peers.example/a" in sent
-    assert "2. UFG norms. https://pngrb.gov.in/ufg\n3. peers.example. https://peers.example/a" in text
+    assert "- The norm is 2% [1]\n- Peers reached 1.5% [2]\n" in text
+    assert "1. UFG norms. https://pngrb.gov.in/ufg\n2. peers.example. https://peers.example/a" in text
 
 
 def test_what_was_found_reaches_the_writer_under_the_numbers_it_cites_by():

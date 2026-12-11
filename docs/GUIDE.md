@@ -381,7 +381,10 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   instead (default `perplexity/sonar-deep-research`; `AGENTCOLLAB_DEEP_MODEL` on your own hub,
   `AGENTCOLLAB_GATEWAY_DEEP_MODEL` on the platform; `off` for none). It is one streamed call that searches and
   reads for minutes. Only the question is sent to it, never the project's documents. The pages it names become the
-  deck's sources, and the deck is written and its figures checked on the hub as for a quick research. If it does
+  deck's sources, and the deck is written and its figures checked on the hub as for a quick research. What it
+  found is kept whole as a document of its own beside the answer, `Research #N - …` (the task's `plan.doc.research`):
+  the findings and every page they rest on, the pages the answer cites first and under the answer's numbers. The
+  writer of a later answer is not given that document. If the research does
   not answer, the usual search runs and the task says so. On the platform the call is counted at what it cost
   (OpenRouter reports it), and it is not offered on the free plan. *How deep is the research?* is asked of a
   consulting answer as well as of a deck.
@@ -401,8 +404,9 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   its tokens away and answers nothing), and a corrected line is taken only if it leaves less wrong. Anything
   left is listed under *Figures to check*, above the sources.
 - **Sources.** What a search or a deep research found reaches the writer with each fact's page already numbered
-  as the document will cite it. The Sources section lists the pages the document cites, and no others. Citations
-  written together (`[P1, 4, 5]`) are taken apart, so each is counted and listed. A deck
+  as the document will cite it. The Sources section lists the pages the document cites, and no others, numbered
+  from 1 in the order they were found (of ten pages found, citing the 1st, 2nd and 6th gives `[1] [2] [3]`).
+  Citations written together (`[P1, 4, 5]`) are taken apart, so each is counted and listed. A deck
   asked of an earlier answer (*Turn the answer to #252 into a board deck*) is built on that answer: it keeps the
   answer's sources and their numbers, and the web is not searched again unless *Deep* is chosen.
 

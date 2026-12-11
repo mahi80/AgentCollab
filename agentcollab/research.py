@@ -326,6 +326,15 @@ def earlier(name: str) -> bool:
     return bool(_EARLIER.match(name or ""))
 
 
+_RESEARCH = re.compile(r"^Research #(\d+) - ")
+
+
+def is_research(name: str) -> bool:
+    """Is a document of the project what a deep research found, kept beside the answer that rests on it? It is
+    for the person to read: neither something the client gave nor an answer given before."""
+    return bool(_RESEARCH.match(name or ""))
+
+
 def answer_to(name: str) -> str:
     """The number of the task an earlier answer answered ("250" of "Consulting #250 - …"), or ""."""
     m = _EARLIER.match(name or "")
@@ -555,13 +564,15 @@ def _body(text: str | None) -> str:
 
 
 def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
-           project: list[tuple[str, str]] | None = None, told: list | None = None) -> str:
+           project: list[tuple[str, str]] | None = None, told: list | None = None,
+           kept: dict | None = None) -> str:
     """Research on the web and write the deck, on the hub's model, from the project's own documents first.
     Raises when nothing could be found. `project`: the project's documents as (name, text), what the client gave
     and then earlier answers, newest first. `told`: a list that gets what the person should hear of how it was
-    done (a deep research that ran, or did not answer; figures put right by arithmetic)."""
+    done (a deep research that ran, or did not answer; figures put right by arithmetic). `kept`: a dict that gets
+    "research", what a deep research found as a document of its own, when one ran."""
     from . import extract
-    project = [(n, t) for n, t in (project or []) if t.strip()]
+    project = [(n, t) for n, t in (project or []) if t.strip() and not is_research(n)]
     given = [(n, t) for n, t in project if not earlier(n)]             # what the client gave
     groups: list[dict] = []
     totals: list[dict] = []
@@ -769,12 +780,15 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                              for why, lines in still.items()))
     text = _apart(text)
     used = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text) if 1 <= int(n) <= len(listed)})
-    text = re.sub(r"\[(\d+)\]", lambda m: m.group(0) if 1 <= int(m.group(1)) <= len(listed) else "", text)
-    cited = sorted({int(n) for n in re.findall(r"\[P(\d+)\]", text) if 1 <= int(n) <= len(project)})
     # The sources are the pages the document cites, and no others: a page that was found and not used is not a
-    # source of anything said here
+    # source of anything said here. They keep their order and are numbered from 1: a list that reads 1, 2, 6, 7,
+    # 10 looks as if pages had gone missing
+    now = {old: new for new, old in enumerate(used, 1)}
+    text = re.sub(r"([ \t]*)\[(\d+)\]",      # a number that is no page of the list goes, with the space before it
+                  lambda m: f"{m.group(1)}[{now[int(m.group(2))]}]" if int(m.group(2)) in now else "", text)
+    cited = sorted({int(n) for n in re.findall(r"\[P(\d+)\]", text) if 1 <= int(n) <= len(project)})
     text += "\n\n## Sources\n" + "\n".join(
-        [f"{n}. {listed[n - 1]['title']}. {listed[n - 1]['url']}" for n in used]
+        [f"{now[n]}. {listed[n - 1]['title']}. {listed[n - 1]['url']}" for n in used]
         + [f"P{n}. {project[n - 1][0].split(', an earlier answer:')[0]} (the project's own document)" for n in cited]
         or ["No source is cited in this document."])
     if deep_key:
@@ -782,7 +796,30 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
         if told is not None:
             told.append(f"Researched in depth: {len(used)} of the {cited_of} sources the research model named "
                         "are cited.")
+        if kept is not None and found.strip():
+            kept["research"] = _research_doc(found, listed, used, cited_of)
     return text + "\n"
+
+
+def _research_doc(found: str, listed: list[dict], used: list[int], named: int) -> str:
+    """A deep research as a document of its own: what the research model found, and every page of it the writer
+    was given. An answer cites a handful of twenty pages, and the rest of what was paid for would otherwise be
+    seen by nobody. The pages the answer cites come first, under the numbers the answer gives them."""
+    # a page carried over from an answer this one builds on is the research's only where this answer cites it
+    order = used + [n for n in range(1, len(listed) + 1) if n not in used and not listed[n - 1].get("carried")]
+    now = {old: new for new, old in enumerate(order, 1)}
+    body = re.sub(r"\[(\d+)\]", lambda m: f"[{now[int(m.group(1))]}]" if int(m.group(1)) in now else m.group(0),
+                  found.strip())
+    k, n = len(used), len(order)
+    cites = (("The answer cites it." if k else "The answer does not cite it.") if n == 1 else
+             "The answer cites none of them." if not k else "The answer cites all of them." if k == n else
+             f"The answer cites {k} of them: those come first in the list of sources, under the numbers the answer "
+             "gives them, and the others follow.")
+    left = (f" {named - len(listed)} more that it named are not here: pages about another country, or beyond the "
+            f"{DEEP_SOURCES} the writer is given." if named > len(listed) else "")
+    return (f"What the research model found on the web for this question, and the {n} page{'' if n == 1 else 's'} "
+            f"it rests on. {cites}{left}\n\n## What the research found\n\n{body}\n\n## Sources\n"
+            + "\n".join(f"{now[i]}. {listed[i - 1]['title']}. {listed[i - 1]['url']}" for i in order) + "\n")
 
 
 def _searxng(base: str, question: str, scope: dict, sources: dict, findings: list, transport, alive) -> None:

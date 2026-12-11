@@ -122,6 +122,12 @@ Quick is chosen unless your request asks for deep research in so many words. Eit
 from your project's documents first, and its figures are checked the same way. Only your question is sent to the
 research model; the documents you attached are not.
 
+An answer cites the pages it uses, numbered from 1, and lists only those under **Sources**. A Deep research finds
+more than one answer uses (an answer cited 5 of 19 pages in our runs), so all of it is kept for you as a second
+document, **Research #N**, next to the answer: what the research model found, fact by fact, and every page it
+rests on. The pages the answer cites come first there, under the same numbers. Later questions in the project are
+not answered from that document; it is yours to read and to quote from.
+
 **How the figures are checked.** The client's Excel is totalled from every row, and where the client gives a price
 the volumes are valued at it. Each rupee figure in the answer, in the text, the tables, the title and the
 headings, is then checked by arithmetic, and so is every statement about which zones or stations lose the most.
