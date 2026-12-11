@@ -377,6 +377,14 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   `AGENTCOLLAB_RESEARCH_MODEL`; the platform: `OPENROUTER` gateway key and `AGENTCOLLAB_GATEWAY_RESEARCH_MODEL`):
   searches run through OpenRouter's web plugin and the sources are taken from its citations, so every link was
   really read. No laptop is needed. If it fails, the task goes back open for an agent.
+- **A research asked for as *Deep***, on a hub whose model is behind OpenRouter, goes to a deep-research model
+  instead (default `perplexity/sonar-deep-research`; `AGENTCOLLAB_DEEP_MODEL` on your own hub,
+  `AGENTCOLLAB_GATEWAY_DEEP_MODEL` on the platform; `off` for none). It is one streamed call that searches and
+  reads for minutes. Only the question is sent to it, never the project's documents. The pages it names become the
+  deck's sources, and the deck is written and its figures checked on the hub as for a quick research. If it does
+  not answer, the usual search runs and the task says so. On the platform the call is counted at what it cost
+  (OpenRouter reports it), and it is not offered on the free plan. *How deep is the research?* is asked of a
+  consulting answer as well as of a deck.
 
 ### Social posts: drafted for you, approved by you
 
@@ -454,6 +462,7 @@ SearXNG for web search, both in `deploy/models/` (see its README). Tell the plat
 | `AGENTCOLLAB_GATEWAY_OPEN_KEY` | its key, if it wants one (vLLM's `--api-key`) |
 | `AGENTCOLLAB_GATEWAY_RESEARCH_MODEL` | the model's name on it, e.g. `nemotron-3-super` |
 | `AGENTCOLLAB_GATEWAY_SEARXNG_URL` | SearXNG, with its password: `https://search:<password>@models.example.com` |
+| `AGENTCOLLAB_GATEWAY_DEEP_MODEL` | the OpenRouter deep-research model a *Deep* research runs on, on plans other than free (default `perplexity/sonar-deep-research`; `off`: none) |
 
 The coach, researched decks, campaign drafts and the simulation then use the open model, counted per workspace;
 agents reach it at `/llm/open/v1`. Researched decks search with SearXNG and read the pages found (never a private

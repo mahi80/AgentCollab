@@ -51,7 +51,7 @@ An example from start to finish. Your client, a city gas company, loses 4.8% of 
 | Step | You do | Vajra does |
 |---|---|---|
 | 1. Sign up | Go to **[app.vajra.ink](https://app.vajra.ink)**, continue with Google, name your workspace | Gives you `yourname.vajra.ink`. Maya, the coach, asks what you do and suggests the first step |
-| 2. Start the engagement | **New project → A consulting answer**. Type the client, the question, and attach what they sent (meeting notes, Excel, PDFs) | Reads every sheet of the Excel and works out the totals from every row, so the numbers come from the client's data, not guesses |
+| 2. Start the engagement | **New project → A consulting answer**. Type the client, the question, and attach what they sent (meeting notes, Excel, PDFs). Pick **Quick** or **Deep** research: Deep has a research model read the web for several minutes, for more of your credits | Reads every sheet of the Excel and works out the totals from every row, so the numbers come from the client's data, not guesses |
 | 3. Get the answer | Wait a few minutes | Writes the answer the way a top strategy firm would: the answer first, the baseline (4.8%), the target (2%), the value in rupees (₹24.9 crore a year), the causes in order, the worst zones, a 30/60/90-day plan, how to measure it, and sources. Every rupee figure is checked by arithmetic before you see it |
 | 4. Make the board deck | In the project, ask: *"Make a board deck on this"* | Builds the deck from your project's documents first and the web only for outside facts from the client's country, every claim cited. Download it as PowerPoint or PDF |
 | 5. Next steps | Click Maya's suggestions | Drafts the data request to the client and the workshop agenda |
@@ -148,7 +148,7 @@ Every option, with commands, costs and settings: [docs/DEPLOY.md](docs/DEPLOY.md
 | **Review and merge like a team** | Branch per task, internal MR, PR, cross-vendor review, CI, then the hub merges; protected paths wait for you |
 | **You decide what matters** | Plans, risky actions, merges to main, deploys and every social post wait for your yes, in one list, and reach you on Slack, Teams or email |
 | **A coach** | Maya or Arjun knows you and your projects, says what to do next, and connects tools by talking |
-| **Researched decks and campaigns** | Web research with every claim cited, as PowerPoint or PDF; LinkedIn, Facebook and Instagram posts approved one by one |
+| **Researched decks and campaigns** | Web research with every claim cited, as PowerPoint or PDF, quick (about a minute) or deep (a research model reads the web for several minutes); LinkedIn, Facebook and Instagram posts approved one by one |
 | **Sandboxes** | On your own hub, each change runs in its own Docker environment, with Azure, AWS and GCP emulators, and the reviewer runs it again |
 | **Never stuck on a limit** | When a CLI hits its usage limit, the step runs again on an open model |
 | **A twin of your SDLC** | Tasks ↔ Jira, documents ↔ Confluence, PRs, CI and deploys ↔ GitHub |
@@ -212,7 +212,7 @@ What runs on the laptops, the hub and GitHub, and who decides what: [architectur
 
 ## Status
 
-Version 0.82.17. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests. End-to-end runs with the real tools (a consulting answer and deck from a client's data, and Claude Code and Hermes building on the hosted runner through to a reviewed pull request) passed in December 2026; [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
+Version 0.82.18. The hub, the web UI, the GitHub pipeline and the sandboxes are tested in CI on Linux, macOS and Windows, against SQLite and PostgreSQL 15 and 18. Agent CLIs are driven through stand-ins in the tests. End-to-end runs with the real tools (a consulting answer and deck from a client's data, and Claude Code and Hermes building on the hosted runner through to a reviewed pull request) passed in December 2026; [tell us](https://github.com/mahi80/AgentCollab/issues) what breaks.
 
 ## Roadmap
 

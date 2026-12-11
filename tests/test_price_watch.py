@@ -38,8 +38,11 @@ def test_the_platform_checks_daily_and_may_follow(tmp_path):
     p = plat.Platform(DOMAIN, str(tmp_path / "platform"), KEY, google=FakeGoogle(), files_root=tmp_path / "files",
                       gateway_keys={"openrouter": "sk-or-x"}, gateway_transport=httpx.MockTransport(answer),
                       billing_env={"AGENTCOLLAB_GATEWAY_CREDITS_AUTO": "1"})
+    assert p.gateway.credit_usd == credits.CREDIT_USD                           # until the prices are read
     found = asyncio.run(p.check_prices())
     assert any(d["key"] == "sonnet" and d["flag"] for d in found)
+    # what a credit costs follows the yardstick: Nemotron at $0.60 in and $3.00 out is $1.08 a million credits
+    assert abs(p.gateway.credit_usd - 1.08e-6) < 1e-12
     assert p.gateway.rates["sonnet"] == 6.67                                    # followed, as asked
     asyncio.run(p.check_prices())
     assert len([c for c in calls if c.endswith("/models")]) == 1                # once a day

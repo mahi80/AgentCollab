@@ -60,7 +60,7 @@ export default function Consult({ room, tick, onDoc }: { room: string; tick: num
   const send = async () => {
     setBusy(true); setNote("");
     const asked = text + (numbers.trim() ? `\n\nThe numbers, now and the target: ${numbers.trim()}` : "");
-    try { await api.askConsult(room, asked, sim, answers); setText(""); setSim(false); setAnswers({}); setIt(null); setDomain(""); setNumbers(""); load(); } catch (e) { setNote(String((e as Error).message || e)); } finally { setBusy(false); }
+    try { await api.askConsult(room, asked, sim, api.shown(it, answers)); setText(""); setSim(false); setAnswers({}); setIt(null); setDomain(""); setNumbers(""); load(); } catch (e) { setNote(String((e as Error).message || e)); } finally { setBusy(false); }
   };
   const build = async (id: number) => {
     setBusy(true); setNote("");

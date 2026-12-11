@@ -16,6 +16,8 @@ Settings (the platform's own; a workspace never sees them):
     AGENTCOLLAB_PLATFORM_PLAN     the plan a new workspace starts on (default: free)
     AGENTCOLLAB_GATEWAY_ANTHROPIC_KEY / _OPENAI_KEY / _OPENROUTER_KEY   the platform's model keys (gateway.py)
     AGENTCOLLAB_GATEWAY_SWARM_MODEL   the OpenRouter model a workspace's simulation uses through the gateway
+    AGENTCOLLAB_GATEWAY_DEEP_MODEL    the OpenRouter deep-research model a "Deep" research runs on, on plans other
+                                      than free (default: perplexity/sonar-deep-research; "off": none)
     AGENTCOLLAB_GITHUB_APP_*      the platform's GitHub App (github_app.py), installed by each workspace
     PHONEPE_*, AGENTCOLLAB_PRICE_*   paid plans through PhonePe's UPI AutoPay (billing.py)
     AGENTCOLLAB_PLATFORM_NAME, AGENTCOLLAB_PLATFORM_LOGO   the brand on its pages (the logo: a file in static/)
@@ -180,7 +182,8 @@ class Platform:
                  plan: str = "free", make_hub=None, hub_options: dict | None = None,
                  gateway_keys: dict[str, str] | None = None, swarm_model: str = "", gateway_transport=None,
                  research_model: str = "", gateway_bases: dict[str, str] | None = None, searxng: str = "",
-                 github_app: GitHubApp | None = None, phonepe: PhonePe | None = None, billing_env=None):
+                 github_app: GitHubApp | None = None, phonepe: PhonePe | None = None, billing_env=None,
+                 deep_model: str = ""):
         if len(key or "") < 32:
             raise RuntimeError("AGENTCOLLAB_PLATFORM_KEY must be a random secret of at least 32 characters")
         self.domain = domain.lower().strip(".")
@@ -212,6 +215,7 @@ class Platform:
         self.runner_key = (billing_env or {}).get("AGENTCOLLAB_RUNNER_KEY", "")
         self.swarm_model = swarm_model
         self.research_model = research_model
+        self.deep_model = (deep_model or "").strip()     # "": the hub's own default; "off": no deep research
         self.billing = Billing(self.db, phonepe, PLANS, billing_env or {},
                                lambda slug, month: self.gateway.extra_used(slug, month))
         self.accounts = Accounts(self.db, self.owners)
@@ -354,6 +358,11 @@ class Platform:
                         "AGENTCOLLAB_SWARM_KEY": self.admin_token(t["slug"])})
             if self.research_model:
                 out["AGENTCOLLAB_RESEARCH_MODEL"] = self.research_model
+            # a "Deep" research runs on a deep-research model, through OpenRouter only. Not on the free plan: one
+            # such run costs more than that plan's whole week, so there "Deep" stays the wider search it was
+            deep = self.deep_model if via == "openrouter" and t.get("plan") != "free" else "off"
+            if deep:
+                out["AGENTCOLLAB_DEEP_MODEL"] = deep
         if self.searxng:            # web search for research: the platform's own SearXNG
             out["AGENTCOLLAB_SEARXNG_URL"] = self.searxng
         return out
@@ -425,6 +434,11 @@ class Platform:
             return self.prices.get("drift", [])
         found = credits.drift(seen, self.gateway.rates)
         self.prices = {"at": time.time(), "drift": found}
+        base = seen.get(credits.BASE)
+        if base and credits.blend(base["in"], base["out"]) > 0:
+            # what a credit costs today: a token of the yardstick at its rate. Calls counted at their cost use it
+            self.gateway.credit_usd = (credits.blend(base["in"], base["out"]) / 1e6
+                                       / (self.gateway.rates.get(credits.BASE) or 1.0))
         for d in found:
             if d["flag"]:
                 log.warning("%s now costs %.2f credits a token against %.2f charged (%+d%%)", d["id"], d["costs"],
@@ -1864,5 +1878,6 @@ def from_env() -> Platform:
                     github_app=GitHubApp.from_env(env), phonepe=phonepe, billing_env=env,
                     swarm_model=env.get("AGENTCOLLAB_GATEWAY_SWARM_MODEL", ""),
                     research_model=env.get("AGENTCOLLAB_GATEWAY_RESEARCH_MODEL", ""),
+                    deep_model=env.get("AGENTCOLLAB_GATEWAY_DEEP_MODEL", ""),
                     gateway_bases={p: env.get(c["url_env"], "") for p, c in PROVIDERS.items() if c.get("url_env")},
                     searxng=env.get("AGENTCOLLAB_GATEWAY_SEARXNG_URL", ""))

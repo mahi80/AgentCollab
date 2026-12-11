@@ -25,6 +25,13 @@ def upstream(seen):
                 {"type": "message_delta", "usage": {"output_tokens": 45}}]
             text = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
             return httpx.Response(200, text=text, headers={"content-type": "text/event-stream"})
+        if request.url.host == "openrouter.ai" and "deep-research" in str(body.get("model")):
+            # a deep research: few tokens in its answer, and a cost (its searches, its reasoning) far past them
+            text = (": OPENROUTER PROCESSING\n\n"
+                    'data: {"choices":[{"delta":{"content":"found"}}]}\n\n'
+                    'data: {"choices":[],"usage":{"prompt_tokens":300,"completion_tokens":900,"cost":0.42}}\n\n'
+                    "data: [DONE]\n\n")
+            return httpx.Response(200, text=text, headers={"content-type": "text/event-stream"})
         if request.url.host == "openrouter.ai" and body.get("stream"):
             assert body["stream_options"]["include_usage"] is True
             text = ('data: {"model":"qwen","choices":[{"delta":{"content":"x"}}]}\n\n'
@@ -121,6 +128,24 @@ def test_a_workspaces_simulation_uses_the_gateway_with_its_own_token(gw):
     assert env["AGENTCOLLAB_SWARM_KEY"] == p.admin_token(slug) and "sk-or" not in json.dumps(dict(env))
 
 
+def test_a_deep_research_model_is_for_plans_other_than_free(gw):
+    """One deep research costs more than the free plan's whole week: there "Deep" stays the wider search."""
+    from agentcollab import research, swarm
+    p, c, token, seen, slug = gw
+    t = p.tenant(slug)
+
+    def deep(plan):
+        env = p.settings({**t, "plan": plan})
+        return env.get("AGENTCOLLAB_DEEP_MODEL"), research.hub_config(swarm.config(env), env)["deep"]
+    assert t["plan"] == "free" and p.hubs[slug][0].state.env["AGENTCOLLAB_DEEP_MODEL"] == "off"
+    assert deep("free") == ("off", "")
+    assert deep("pro") == (None, research.DEEP_MODEL) == deep("team") == deep("internal")
+    p.deep_model = "openai/o4-mini-deep-research"              # AGENTCOLLAB_GATEWAY_DEEP_MODEL
+    assert deep("internal") == ("openai/o4-mini-deep-research",) * 2 and deep("free") == ("off", "")
+    p.deep_model = "off"
+    assert deep("internal") == ("off", "")
+
+
 def test_usage_is_found_wherever_a_provider_puts_it():
     seen = {"in": 0, "out": 0, "model": ""}
     scan({"type": "response.completed", "response": {"model": "o4", "usage": {"input_tokens": 9,
@@ -192,6 +217,7 @@ def test_the_platforms_own_open_model_server_is_a_provider_and_comes_first(tmp_p
             env = p.hubs[slug][0].state.env
             assert env["AGENTCOLLAB_SWARM_URL"] == f"https://{slug}.{DOMAIN}/llm/open/v1"
             assert env["AGENTCOLLAB_RESEARCH_MODEL"] == "nemotron-3-super"
+            assert env["AGENTCOLLAB_DEEP_MODEL"] == "off"                    # deep research is OpenRouter's only
             assert env["AGENTCOLLAB_SEARXNG_URL"] == "https://search:pw@models.example.com"
     finally:
         if PG_URL:
@@ -242,6 +268,32 @@ def test_a_stronger_model_spends_more_of_the_allowance(gw):
     c.post(url, headers={"x-api-key": token}, json={"model": "qwen/qwen3-coder"})            # 10 tokens, 0.4
     assert p.gateway.window(slug, 3600) == 40 + 4
     assert p.gateway.used(slug)["tokens"] == 20                                             # tokens kept as tokens
+
+
+def test_a_deep_research_counts_at_what_it_cost_not_at_its_tokens(gw):
+    from agentcollab import credits
+    from agentcollab.gateway import counted
+    p, c, token, seen, slug = gw
+    r = c.post(f"{at(slug)}/llm/openrouter/v1/chat/completions", headers={"Authorization": f"Bearer {token}"},
+               json={"model": "perplexity/sonar-deep-research", "stream": True, "messages": []})
+    assert r.status_code == 200 and "OPENROUTER PROCESSING" in r.text          # the stream passes as it comes
+    assert credits.CREDIT_USD == pytest.approx(0.84e-6)                        # a Nemotron token: $0.50 in, $2.20 out
+    assert p.gateway.window(slug, 3600) == 500_000                             # $0.42 at that, not 1,200 tokens × 4
+    assert p.gateway.used(slug)["tokens"] == 1200                              # tokens kept as tokens
+    p.gateway.credit_usd = 2 * credits.CREDIT_USD                              # the yardstick's price doubled
+    p.gateway.record(slug, "openrouter", "openai/o4-mini-deep-research", "a", {"in": 10, "out": 10, "cost": 0.42})
+    assert p.gateway.window(slug, 3600) == 500_000 + 250_000
+    # with no cost reported it counts by its tokens, at a rate that does not flatter it
+    p.gateway.record(slug, "openrouter", "perplexity/sonar-deep-research", "a", {"in": 500, "out": 500})
+    assert p.gateway.window(slug, 3600) == 750_000 + 4000
+    # and any other model counts by its tokens whatever its call cost: its rate is its price
+    got = {"in": 0, "out": 0}
+    counted({"prompt_tokens": 10, "completion_tokens": 5, "cost": 0.5}, got)
+    counted({"prompt_tokens": 10, "completion_tokens": 5, "cost": True}, got)
+    assert got == {"in": 10, "out": 5, "cost": 0.5}
+    p.gateway.record(slug, "openrouter", "qwen/qwen3-coder", "a", got)
+    assert p.gateway.window(slug, 3600) == 754_000 + 6
+    assert credits.of_cost(0) == 0 and credits.of_cost(1e-9) == 1 and not credits.by_cost("claude-sonnet-5-5")
 
 
 def test_qwen_code_on_the_platform_uses_qwen3_coder_through_the_gateway(agent, monkeypatch):
@@ -299,3 +351,66 @@ def test_claude_goes_through_openrouter_when_the_platform_has_no_anthropic_key(g
     assert "claude-sonnet-5-5" in models                  # counted at Claude's own rate
     used = c.get(f"{at(slug)}/llm/usage", headers={"x-api-key": token}).json()
     assert "anthropic" in used["providers"]
+
+
+def test_the_hubs_own_deep_research_goes_through_the_gateway_and_counts_at_its_cost(tmp_path):
+    """The whole way, as on the platform: the workspace's hub asks its own gateway for the deep research (a stream,
+    with the comments that keep it open), the gateway sends it on with the platform's key, and the workspace is
+    charged what the call cost. The deck is then written on the hub's usual model."""
+    import time
+
+    from agentcollab import credits, research
+    from tests.test_research import FOUND, WRITTEN, sse
+    seen: list = []
+    slug = f"dr-{uuid.uuid4().hex[:8]}"
+
+    def openrouter(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content or b"{}")
+        seen.append((request, body))
+        if body.get("model") == research.DEEP_MODEL:
+            return sse(*FOUND)
+        return httpx.Response(200, json={"model": body.get("model"), "choices": [{"message": {"content": WRITTEN}}],
+                                         "usage": {"prompt_tokens": 1000, "completion_tokens": 200}})
+    p = plat.Platform(DOMAIN, PG_URL or str(tmp_path / "platform"), KEY, google=FakeGoogle(),
+                      files_root=tmp_path / "files", hub_options={"reap_interval": 3600}, gateway_keys=KEYS,
+                      research_model="big", gateway_transport=httpx.MockTransport(openrouter))
+    t = p.create(slug, "Zenova", "mahi@example.com")
+    p.set_plan(slug, "internal")                 # a deep research is for plans other than free
+    ask = "Which Indian cities should our client's GLP-1 clinics open in first, and what would make that wrong?"
+    try:
+        with TestClient(p) as c:
+            admin = {"X-Agent-Token": p.admin_token(t["slug"])}
+            c.post(f"{at(slug)}/api/workspaces", headers=admin, json={"name": "zenova", "repo": "local/zenova"})
+
+            class ToThePlatform(httpx.BaseTransport):
+                """The hub's own calls to its gateway address, which live go out and come back in by the door."""
+                def handle_request(self, request: httpx.Request) -> httpx.Response:
+                    r = c.request(request.method, str(request.url), content=request.read(), headers={
+                        k: v for k, v in request.headers.items() if k.lower() not in ("host", "content-length")})
+                    return httpx.Response(r.status_code, content=r.content,
+                                          headers={"content-type": r.headers.get("content-type", "")})
+            p.hubs[slug][0].state.http_transport = ToThePlatform()
+            made = c.post(f"{at(slug)}/api/workspaces/zenova/consult", headers=admin, json={
+                "question": ask, "answers": {"advice": {"depth": "Deep: 30 or more, with citations"}}}).json()
+            for _ in range(200):
+                done = c.get(f"{at(slug)}/api/tasks/{made['id']}", headers=admin).json()
+                if done["status"] in ("done", "open", "blocked"):
+                    break
+                time.sleep(0.05)
+            assert done["status"] == "done" and "Researched in depth" in done["result"], done["progress"]
+            deep, wrote = seen[0], seen[-1]
+            assert [b.get("model") for _, b in seen] == [research.DEEP_MODEL, "big"]
+            assert str(deep[0].url) == "https://openrouter.ai/api/v1/chat/completions" and deep[1]["stream"] is True
+            assert deep[0].headers["authorization"] == "Bearer sk-or-PLATFORM"
+            assert p.admin_token(slug) not in str(deep[0].headers) + str(wrote[0].headers)
+            assert "[https://deep.example/a]" in wrote[1]["messages"][-1]["content"]     # the findings came through
+            by = {m["name"]: m["credits"] for m in p.gateway.spend_by(slug, "model", 0)}
+            assert by == {research.DEEP_MODEL: round(0.42 / credits.CREDIT_USD), "big": 1200}
+            assert [a["name"] for a in p.gateway.spend_by(slug, "agent", 0)] == ["Coach and hub"]
+    finally:
+        if PG_URL:
+            import psycopg
+            with psycopg.connect(PG_URL, autocommit=True) as conn:
+                conn.execute(f'drop schema if exists "t_{slug.replace("-", "_")}" cascade')
+                conn.execute("delete from platform.tenants where slug=%s", (slug,))
+                conn.execute("delete from platform.usage where slug=%s", (slug,))

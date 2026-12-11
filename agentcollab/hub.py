@@ -4236,6 +4236,23 @@ jobs:
         from . import research
         return research.hub_config(hub_swarm(), env)
 
+    def hub_answers(name: str) -> bool:
+        """Advice on a project with no code, when no machine takes the hub's agents: the hub works it out itself
+        (a consultant on the hosted platform need not run anything)."""
+        return (store.require_workspace(name)["repo"].startswith("local/")
+                and not staffing.survey(name)["accepting"])
+
+    def deep_hint(got: dict, cfg: dict | None, advice_too: bool) -> None:
+        """At intake, what choosing "Deep" means where the hub would do the research on a deep-research model:
+        minutes of waiting, and far more of the plan's credits than a quick search."""
+        if not (cfg and cfg.get("deep")):
+            return
+        for part in got["parts"]:
+            if part["kind"] == "deck" or (part["kind"] == "advice" and advice_too):
+                for q in part["questions"]:
+                    if q["key"] == "depth":
+                        q["why"] = "Deep runs a research model on the web for several minutes and uses far more credits"
+
     def project_documents(workspace: str | None) -> list[tuple[str, str]]:
         """The project's own documents, newest text of each, for work done on the hub: what the client gave and
         what was answered before. Skills are not documents of the client."""
@@ -4255,13 +4272,17 @@ jobs:
         t = store.require_task(tid)
         asked = t["detail"].split(":\n", 1)[-1].split("\n\n" + intake.SCOPE_HEAD)[0]
         scope = {**research.scope_of(t["detail"]), "guide": playbooks.guide(playbooks.area_in(t["detail"]))}
+        told: list[str] = []         # how it was researched, when that is worth hearing (a deep research)
 
         def alive(what: str) -> None:
             store.note(tid, what)
         try:
             text = await asyncio.to_thread(research.on_hub, cfg, asked, scope, app.state.http_transport, alive,
-                                           project_documents(t["workspace"]))
-            await consult_answered(store.require_task(tid), text, research.summary(text), "", HUB)
+                                           project_documents(t["workspace"]), told)
+            said, more = research.summary(text), " ".join(told)
+            if more:
+                said = (said[:max(0, 590 - len(more))].rstrip() + " " + more).strip()
+            await consult_answered(store.require_task(tid), text, said, "", HUB)
         except Exception as e:  # noqa: BLE001  any failure hands the work to an agent instead
             if await wait_for_allowance(tid, e, "research"):
                 return
@@ -4335,6 +4356,8 @@ jobs:
         got = intake.read(body.question, my_profile(me).get("industries", ""), body.kind, body.domain)
         got["can_draft"] = bool(await asyncio.to_thread(hub_swarm))
         got["kind_labels"] = intake.LABEL
+        # a new project with no code on a hosted workspace: the hub answers its questions itself
+        deep_hint(got, await asyncio.to_thread(research_here), no_laptops() and "software" not in got["kinds"])
         return got
 
     @app.post("/api/intake/draft")
@@ -4400,7 +4423,10 @@ jobs:
         got["missing"] = sorted({n["kind"] for p in got["parts"] for n in p["needs"]
                                  if n["required"] and not n["connected"]})
         got["can_connect"] = is_admin(me)
-        got["research_here"] = "deck" in got["kinds"] and bool(await asyncio.to_thread(research_here))
+        cfg = await asyncio.to_thread(research_here)
+        got["research_here"] = "deck" in got["kinds"] and bool(cfg)
+        if cfg and cfg.get("deep"):
+            deep_hint(got, cfg, "advice" in got["kinds"] and hub_answers(name))
         lim = limits or {}
         got["model"] = credits.quote(store.require_workspace(name).get("model") or credits.DEFAULT_MODE,
                                      lim.get("week"), lim.get("extra_rate"))
@@ -4411,7 +4437,7 @@ jobs:
         """A lead or an admin asks a question that wants working out before or beside the building: which
         architecture, which market first, where the cost is. The project's forward deployed engineer answers it as
         an independent consultant would, and the answer is kept as a document of the project."""
-        from . import consult
+        from . import consult, research
         store.require_workspace(name)
         fence(me, name)
         if not decides(me):
@@ -4442,9 +4468,8 @@ jobs:
                 cfg, job = await asyncio.to_thread(hub_swarm), campaign_on_hub
             else:
                 # a deck is researched on the hub; so is advice on a project with no code when no laptop takes
-                # the hub's agents (a consultant on the hosted platform need not run anything)
-                hub_does = "deck" in kinds or (store.require_workspace(name)["repo"].startswith("local/")
-                                               and not staffing.survey(name)["accepting"])
+                # the hub's agents
+                hub_does = "deck" in kinds or hub_answers(name)
                 cfg, job = (await asyncio.to_thread(research_here) if hub_does else None), research_on_hub
             mode = store.require_workspace(name).get("model") or credits.DEFAULT_MODE
             if cfg and mode != credits.DEFAULT_MODE and "openrouter" in cfg["url"]:
@@ -4458,6 +4483,10 @@ jobs:
             await log(me["name"], "consult.asked", f"task:{t['id']}", {"workspace": name, "on_hub": bool(cfg)})
             what = ("drafts the posts; each waits for your approval under Posts" if campaign else
                     "researches it on the web and writes the deck" if "deck" in kinds else "works it out")
+            if cfg and not campaign and cfg.get("deep") and research.scope_of(t["detail"])["deep"]:
+                # asked for as "Deep", and the hub has a deep-research model: say that it takes a while
+                what = ("researches it in depth on the web, which takes several minutes, and "
+                        + ("writes the deck" if "deck" in kinds else "works it out"))
             await say(room, f"{'📣' if campaign else '🧭'} #{t['id']}: {me['name']} asks for "
                             f"{'a campaign' if campaign else 'a consulting answer'}. "
                             + ("The hub " if cfg else "The forward deployed engineer ") + what

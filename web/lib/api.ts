@@ -294,6 +294,19 @@ export type IntakePart = { kind: string; label: string; questions: IntakeQ[]; pl
   sandbox: { size: string; what: string; note: string } | null };
 export type Intake = { kinds: string[]; parts: IntakePart[]; heard: string; missing: string[]; can_connect: boolean; research_here?: boolean; model?: ModeQuote };
 export type IntakeAnswers = Record<string, Record<string, string | string[]>>;
+/** The choices as the card showed them: what the person changed and, for the rest, what was picked for them. Sent
+ *  with the question, so the work runs on what was seen and not on a second reading of a longer text (a brief that
+ *  says "thorough" must not choose the deep research by itself). */
+export const shown = (it: Intake | null, answers: IntakeAnswers): IntakeAnswers => {
+  if (!it) return answers;
+  const out: IntakeAnswers = {};
+  for (const k of Object.keys(answers)) out[k] = { ...answers[k] };
+  for (const p of it.parts) for (const q of p.questions) {
+    out[p.kind] = out[p.kind] || {};
+    if (out[p.kind][q.key] === undefined) out[p.kind][q.key] = q.picked;
+  }
+  return out;
+};
 export const intake = (room: string, question: string, domain = "") => change("/app/data/consult/intake", { room, question, domain }) as Promise<Intake>;
 export const askConsult = (room: string, question: string, simulate = false, answers: IntakeAnswers = {}, kind = "") =>
   change("/app/data/consult", { room, question, simulate, answers, kind }) as Promise<{ id: number }>;

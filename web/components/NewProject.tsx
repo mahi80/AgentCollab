@@ -159,7 +159,7 @@ export default function NewProject({ onClose, onOpen }: { onClose: () => void; o
         } else {
           say(work === "deck" ? "Starting the research…" : work === "campaign" ? "Asking for the campaign…" : "Asking for the answer…");
           try {
-            const t = await api.askConsult(got.room, whole(), false, answers, kind);
+            const t = await api.askConsult(got.room, whole(), false, api.shown(it, answers), kind);
             end(true, work === "campaign" ? `Started #${t.id}: the posts are drafted, and each waits for your approval under Posts.`
               : `Started #${t.id}: it appears under Consult, and the result is kept under Documents.`);
           } catch (err) { end(false, `It was not started: ${(err as Error).message}`); }

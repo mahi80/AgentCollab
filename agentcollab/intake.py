@@ -84,6 +84,17 @@ NETWORKS = [("LinkedIn", ["linkedin"]), ("Facebook Page", ["facebook", "fb"]),
             ("Instagram Business", ["instagram", "insta", "ig", "reel", "reels"])]
 
 
+def _depth(text: str) -> dict:
+    """How deep the research goes. "Deep" is picked only when the request says so in as many words: where the hub
+    has a deep-research model it is the far dearer choice."""
+    t = text.lower()
+    said = any(_has(t, w) for w in ("deep research", "deep dive", "deep-dive", "deep analysis", "deep study",
+                                    "deep review", "go deep", "dig deep", "in depth", "in-depth", "thorough",
+                                    "thoroughly", "exhaustive"))
+    return _q("depth", "How deep is the research?", ["Quick: about 10 sources", "Deep: 30 or more, with citations"],
+              "Deep: 30 or more, with citations" if said else "Quick: about 10 sources")
+
+
 def questions(kind: str, text: str) -> list[dict]:
     """What to settle before starting, each with an answer already picked: from the request where it says so,
     else the usual choice. The person changes what is wrong and starts."""
@@ -115,10 +126,7 @@ def questions(kind: str, text: str) -> list[dict]:
                _pick(text, [("Investors", ["investor", "investors", "vc", "fundraise", "pitch"]),
                             ("Board or leadership", ["board", "ceo", "cxo", "leadership", "management"]),
                             ("A client", ["client", "customer", "prospect"])], "A client")),
-            _q("depth", "How deep is the research?", ["Quick: about 10 sources", "Deep: 30 or more, with citations"],
-               "Deep: 30 or more, with citations" if any(_has(text.lower(), w) for w in ("deep", "thorough",
-                                                                                        "detailed", "comprehensive"))
-               else "Quick: about 10 sources"),
+            _depth(text),
             _q("length", "How long?", ["5 slides", "10 to 12 slides", "15 to 20 slides"],
                _pick(text, [("5 slides", ["5 slides", "five slides", "one pager", "short"]),
                             ("15 to 20 slides", ["15 slides", "20 slides", "detailed deck", "long"])],
@@ -144,7 +152,8 @@ def questions(kind: str, text: str) -> list[dict]:
                _pick(text, [("Which option to take", ["which"]),
                             ("Whether to go ahead", ["whether", "should we", "should i"]),
                             ("Where to put money and time first", ["first", "priorit", "order"])],
-                     "Which option to take"))]
+                     "Which option to take")),
+            _depth(text)]
 
 
 INDUSTRIES = [("Pharma and life sciences", ["pharma", "pharmaceutical", "life sciences", "biotech", "clinical",
@@ -526,6 +535,8 @@ def read(text: str, industry: str = "", kind: str = "", domain: str = "") -> dic
     for i, k in enumerate(found):
         qs = questions(k, text) + [q for q in context(k, text, industry, domain)
                                    if i == 0 or q["key"] in ("data", "connects", "market")]
+        if k == "advice" and "deck" in found:       # one research serves both: its depth is asked with the deck
+            qs = [q for q in qs if q["key"] != "depth"]
         picked = {q["key"]: q["picked"] for q in qs}
         parts.append({"kind": k, "label": LABEL[k], "questions": qs, "needs": needs(k, picked),
                       "sandbox": sandbox(k, text, picked), "plan": PLANS[k]})

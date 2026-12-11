@@ -5,18 +5,27 @@ Two ways it gets done:
 - The hub itself, when it has a model and a way to search: its own SearXNG (open source; the pages it finds are
   read here, websearch.py), or OpenRouter's web plugin. Then the deck is written from what was found. The sources
   come from the search, not from the model's memory, so every link in the deck was really read.
+  A research asked for as "Deep" goes to a deep-research model instead, where the hub has one (through OpenRouter):
+  one call that searches and reads for minutes and names the pages it used. It is sent the question only, never
+  the project's documents; the deck is still written, and its figures checked, here.
 Either way the result is one Markdown document: a `##` section per slide, a "Notes:" paragraph for what the
 presenter says, citations as [n], and a Sources section; the deck and the PDF are made from it (deck.py).
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
+import threading
+import time
 
 import httpx
 
 MARK = "- Research and a deck:"         # how a task's scope says it wants this (intake.brief)
 
-DEPTH = {"Quick: about 10 sources": 10, "Deep: 30 or more, with citations": 30}
+DEEP = "Deep: 30 or more, with citations"
+DEPTH = {"Quick: about 10 sources": 10, DEEP: 30}
+ASK_DEPTH = "How deep is the research?"
 LENGTH = {"5 slides": 5, "10 to 12 slides": 11, "15 to 20 slides": 17}
 
 
@@ -25,17 +34,23 @@ def wanted(detail: str) -> bool:
 
 
 def scope_of(detail: str) -> dict:
-    """The deck's choices out of a task's scope lines (intake.brief): audience, depth, length, format."""
+    """The deck's choices out of a task's scope lines (intake.brief): audience, depth, length, format. The depth is
+    asked of a consulting answer too, so it is read from whichever part of the scope says it. `deep`: the person
+    chose the deep research."""
     part = (detail or "").split(MARK, 1)[-1].split("\n- ", 1)[0]
     got = {}
     for line in part.splitlines():
         line = line.strip(" -")
-        for key, ask in (("audience", "Who is it for?"), ("depth", "How deep is the research?"),
+        for key, ask in (("audience", "Who is it for?"), ("depth", ASK_DEPTH),
                          ("length", "How long?"), ("out", "As what?")):
             if line.startswith(ask):
                 got[key] = line[len(ask):].strip()
-    return {"audience": got.get("audience") or "A client", "sources": DEPTH.get(got.get("depth", ""), 10),
-            "slides": LENGTH.get(got.get("length", ""), 11), "out": got.get("out") or "Both"}
+    if "depth" not in got:
+        said = re.search(r"^\s+- " + re.escape(ASK_DEPTH) + r"[ \t]*(.+)$", detail or "", re.M)
+        got["depth"] = said.group(1).strip() if said else ""
+    return {"audience": got.get("audience") or "A client", "sources": DEPTH.get(got["depth"], 10),
+            "slides": LENGTH.get(got.get("length", ""), 11), "out": got.get("out") or "Both",
+            "deep": got["depth"] == DEEP}
 
 
 def rules(scope: dict, given: bool = False) -> str:
@@ -85,16 +100,28 @@ def check(text: str) -> list[str]:
 
 # ---------- on the hub's own model, through OpenRouter's web search ----------
 
+DEEP_MODEL = "perplexity/sonar-deep-research"    # what a "Deep" research runs on through OpenRouter, unless set
+DEEP_WAIT = 25 * 60       # the longest a deep research may take; past it the usual search takes over
+DEEP_KEEP = 6 * 3600      # what it found is kept this long, so a run that fails after it does not pay for it twice
+DEEP_SOURCES = 40         # the most of its sources the writer is given
+DEEP_AT_ONCE = 3          # deep researches running at once in one process: each holds a thread for minutes
+
+
 def hub_config(swarm_cfg: dict | None, env) -> dict | None:
     """The hub researches when it has a model and a way to search the web: its own SearXNG
     (AGENTCOLLAB_SEARXNG_URL), else a model behind OpenRouter with its web plugin. Its model is
-    AGENTCOLLAB_RESEARCH_MODEL, else the swarm's."""
+    AGENTCOLLAB_RESEARCH_MODEL, else the swarm's. `deep`: the deep-research model a "Deep" research goes to, when
+    the hub's model is behind OpenRouter (AGENTCOLLAB_DEEP_MODEL; "off" for none)."""
     if not swarm_cfg:
         return None
     searxng = (env.get("AGENTCOLLAB_SEARXNG_URL") or "").strip()
     if not searxng and "openrouter" not in swarm_cfg["url"]:
         return None
-    return {**swarm_cfg, "model": env.get("AGENTCOLLAB_RESEARCH_MODEL") or swarm_cfg["model"], "searxng": searxng}
+    deep = (env.get("AGENTCOLLAB_DEEP_MODEL") or DEEP_MODEL).strip()
+    if deep.lower() == "off" or "openrouter" not in swarm_cfg["url"]:
+        deep = ""
+    return {**swarm_cfg, "model": env.get("AGENTCOLLAB_RESEARCH_MODEL") or swarm_cfg["model"], "searxng": searxng,
+            "deep": deep}
 
 
 def _ask(client: httpx.Client, cfg: dict, messages: list, web: int = 0, max_tokens: int = 6000) -> dict:
@@ -107,13 +134,29 @@ def _ask(client: httpx.Client, cfg: dict, messages: list, web: int = 0, max_toke
     return r.json()["choices"][0]["message"]
 
 
+def _cited(a) -> dict | None:
+    """A page a model says it read, out of one annotation of its answer (OpenRouter's url_citation, nested or
+    flat). `span`: the annotation marks a stretch of the answer's own text."""
+    if not isinstance(a, dict) or a.get("type") != "url_citation":
+        return None
+    c = a["url_citation"] if isinstance(a.get("url_citation"), dict) else a
+    url = str(c.get("url") or "")
+    if not url.startswith(("https://", "http://")):
+        return None
+    try:
+        span = int(c.get("end_index") or 0) > int(c.get("start_index") or 0)
+    except (TypeError, ValueError):
+        span = False
+    return {"url": url, "title": " ".join(str(c.get("title") or url).split())[:200],
+            "content": " ".join(str(c.get("content") or "").split())[:1200], "span": span}
+
+
 def _found(message: dict) -> list[dict]:
     out = []
     for a in message.get("annotations") or []:
-        c = a.get("url_citation") or {}
-        if a.get("type") == "url_citation" and str(c.get("url", "")).startswith(("https://", "http://")):
-            out.append({"url": c["url"], "title": " ".join(str(c.get("title") or c["url"]).split())[:200],
-                        "content": " ".join(str(c.get("content") or "").split())[:1200]})
+        c = _cited(a)
+        if c:
+            out.append({"url": c["url"], "title": c["title"], "content": c["content"]})
     return out
 
 
@@ -285,10 +328,200 @@ def group_problems(text: str, groups: list[dict]) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+# ---------- a deep research: one call to a model that searches and reads for minutes ----------
+
+DEEP_ASK = """Research this subject on the web, thoroughly: you gather the evidence for a consulting deliverable.
+
+Read primary data, regulators, company filings, peer-reviewed work and reputable press, the most recent first; not
+content farms. Cover what bears on the subject: how large the problem or the market is and how it is moving, with
+the latest figures; who the main players are and what they have done; the rules and policy that apply; recent news
+and deals; the risks, the criticism and what is still open.
+
+Report what you found, not what to do about it:
+- short bullets under plain headings, one fact a bullet, numbers and dates over adjectives
+- after each fact, who says so, and that page's full link in square brackets
+- where sources disagree, give both figures and say which is the more reliable, and why
+- say plainly what you looked for and did not find
+No recommendations, no summary, no slides: the findings only.
+
+The subject:
+"""
+
+_kept_deep: dict[str, tuple[float, str, list[dict]]] = {}      # what a deep research found, until a deck is written
+_kept_lock = threading.Lock()
+_deep_gate = threading.BoundedSemaphore(DEEP_AT_ONCE)
+
+
+def _deep_key(cfg: dict, question: str, home: str) -> str:
+    """One per hub (on the platform each workspace has its own gateway address), model, question and country."""
+    return hashlib.sha256("\0".join((cfg["url"], cfg["deep"], question, home)).encode()).hexdigest()
+
+
+def _kept(key: str, now: float | None = None) -> tuple[str, list[dict]] | None:
+    now = now or time.time()
+    with _kept_lock:
+        for k in [k for k, v in _kept_deep.items() if now - v[0] > DEEP_KEEP]:
+            del _kept_deep[k]
+        got = _kept_deep.get(key)
+    return (got[1], [dict(p) for p in got[2]]) if got else None
+
+
+def _keep(key: str, text: str | None = None, pages: list[dict] | None = None) -> None:
+    """Keep what a deep research found; with no text, forget it (its deck is written)."""
+    with _kept_lock:
+        if text is None:
+            _kept_deep.pop(key, None)
+            return
+        _kept_deep[key] = (time.time(), text, [dict(p) for p in pages or []])
+        while len(_kept_deep) > 50:
+            del _kept_deep[next(iter(_kept_deep))]
+
+
+def _deep_event(ev, got: dict) -> None:
+    """Fold one piece of a deep-research answer (an event of its stream, or the whole answer) into what was got."""
+    if not isinstance(ev, dict):
+        return
+    if ev.get("error"):
+        err = ev["error"]
+        raise RuntimeError("the research model stopped: "
+                           + " ".join(str(err.get("message") if isinstance(err, dict) else err).split())[:300])
+    for c in ev.get("choices") or []:
+        part = (c.get("delta") or c.get("message") or {}) if isinstance(c, dict) else {}
+        if isinstance(part.get("content"), str):
+            got["text"].append(part["content"])
+        got["notes"] += [a for a in part.get("annotations") or [] if isinstance(a, dict)]
+    got["cites"] += [u for u in ev.get("citations") or [] if isinstance(u, str)]
+    got["results"] += [r for r in ev.get("search_results") or [] if isinstance(r, dict)]
+
+
+def _deep_answer(got: dict) -> tuple[str, list[dict]]:
+    """The findings and the pages they came from. A numbered marker in the findings ([3]) is the model's own
+    numbering of its pages: each becomes that page's link, so no number of its can be read as one of the deck's."""
+    text = re.sub(r"<think>.*?</think>", "", "".join(got["text"]), flags=re.S)       # its reasoning, when it shows it
+    text = text.split("</think>", 1)[-1].strip()
+    notes = [c for c in map(_cited, got["notes"]) if c]
+    # the marker [n] is the n-th page of its citations list; where it gives none, the n-th page it annotated, unless
+    # its annotations mark stretches of the text (then the text carries its links itself and has no markers)
+    order = [u for u in dict.fromkeys(got["cites"]) if u.startswith(("https://", "http://"))]
+    if not order and not any(n["span"] for n in notes):
+        order = list(dict.fromkeys(n["url"] for n in notes))
+    pages: dict[str, dict] = {}
+
+    def page(url: str, title: str = "", content: str = "") -> None:
+        have = pages.setdefault(url, {"url": url, "title": "", "content": ""})
+        have["title"] = have["title"] or (title if title != url else "")
+        have["content"] = have["content"] or content
+    for u in order:
+        page(u)
+    for n in notes:
+        page(n["url"], n["title"], n["content"])
+    for r in got["results"]:
+        if str(r.get("url") or "").startswith(("https://", "http://")):
+            page(str(r["url"]), " ".join(str(r.get("title") or "").split())[:200],
+                 " ".join(str(r.get("snippet") or r.get("content") or "").split())[:1200])
+
+    def links(m: re.Match) -> str:
+        return "".join(f" [{order[n - 1]}]" for n in map(int, re.findall(r"\d+", m.group(1))) if 1 <= n <= len(order))
+    text = re.sub(r"[ \t]*\[\d{1,3}\]\((https?://[^)\s]+)\)", r" [\1]", text)          # [3](https://…)
+    text = re.sub(r"[ \t]*\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})*)\]", links, text)             # [3], [3, 4]
+    if not pages:
+        # no list of its pages came with the answer: the links it wrote after its facts are the pages it read
+        for u in re.findall(r"\[(https?://[^\]\s]+)\]|\]\((https?://[^)\s]+)\)", text):
+            page(u[0] or u[1])
+        got["from_text"] = bool(pages)
+    for p in pages.values():        # a page with no title is known by its site
+        p["title"] = p["title"] or re.sub(r"^https?://(www\.)?", "", p["url"]).split("/")[0]
+    return text, list(pages.values())
+
+
+def _deep(client: httpx.Client, cfg: dict, question: str, home: str, alive=None,
+          clock=time.monotonic) -> tuple[str, list[dict]]:
+    """One call to a deep-research model: it searches and reads for minutes, then says what it found and on which
+    pages. It is sent the question only, never the project's documents. Streamed: the wait shows in the task, and
+    no proxy on the way gives up on a connection that says nothing for minutes."""
+    where = (f"\n\nThe client is in {home}: use {home}'s own figures, regulators and companies. Another country's "
+             "figure only as a comparison, and named as one.") if home else ""
+    body = {"model": cfg["deep"], "stream": True, "max_tokens": 8000,
+            "messages": [{"role": "user", "content": DEEP_ASK + question[:4000] + where}]}
+    got: dict = {"text": [], "notes": [], "cites": [], "results": []}
+    started = said = clock()
+    with client.stream("POST", cfg["url"] + "/chat/completions", json=body) as r:
+        if r.status_code >= 400:     # what the gateway said (the model allowance and when it frees up)
+            r.read()
+            raise RuntimeError(f"HTTP {r.status_code}: {r.text[:400]}")
+        if "text/event-stream" not in r.headers.get("content-type", ""):
+            r.read()
+            _deep_event(r.json(), got)          # a server that does not stream answers in one piece
+        else:
+            for line in r.iter_lines():
+                now = clock()
+                if now - started > DEEP_WAIT:
+                    raise RuntimeError(f"it took longer than {DEEP_WAIT // 60} minutes")
+                if alive and now - said >= 60:
+                    said = now
+                    alive(f"deep research: still reading the web, {int((now - started) // 60)} min in")
+                if not line.startswith("data:"):     # a blank line, or a comment that keeps the connection open
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    ev = json.loads(data)
+                except ValueError:
+                    continue
+                _deep_event(ev, got)
+    text, pages = _deep_answer(got)
+    if not text:
+        raise RuntimeError("it answered nothing")
+    if got.get("from_text") and alive:
+        alive("deep research: no list of its pages came with the answer, so they are the links in its findings")
+    return text, pages
+
+
+def _go_deep(client: httpx.Client, cfg: dict, question: str, home: str, key: str, sources: dict, findings: list,
+             alive=None, told: list | None = None) -> bool:
+    """The deep research, into `findings` and `sources`. False when it did not answer, and the usual search runs
+    instead. A workspace that is out of its model allowance is raised, as from any other call: the task waits."""
+    from .store import allowance_wait
+
+    def instead(why: str, say: str) -> bool:
+        if alive:
+            alive(f"{why}: searching the usual way")
+        if told is not None:
+            told.append(say)
+        return False
+    kept = _kept(key)
+    if not kept and not _deep_gate.acquire(blocking=False):
+        return instead(f"{DEEP_AT_ONCE} deep researches are running already",
+                       "Other deep researches were running, so this is written from the usual web search. Ask "
+                       "again for the deep one.")
+    try:
+        if alive:
+            alive("deep research: using what the research model found for this question a little while ago" if kept
+                  else "deep research: a research model is reading the web, which takes several minutes")
+        said, pages = kept or _deep(client, cfg, question, home, alive)
+        if not pages:
+            raise RuntimeError("it named no sources")
+    except Exception as e:  # noqa: BLE001  whatever went wrong with it, the usual search can still do the job
+        if allowance_wait(str(e)):
+            raise
+        return instead(f"the deep research did not answer ({' '.join(str(e).split())[:160] or type(e).__name__})",
+                       "The deep research did not answer, so this is written from the usual web search.")
+    finally:
+        if not kept:
+            _deep_gate.release()
+    _keep(key, said, pages)        # until the deck is written: a run that fails after this does not pay for it twice
+    findings.append(said)
+    for p in pages:
+        sources.setdefault(p["url"], p)
+    return True
+
+
 def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
-           project: list[tuple[str, str]] | None = None) -> str:
+           project: list[tuple[str, str]] | None = None, told: list | None = None) -> str:
     """Research on the web and write the deck, on the hub's model, from the project's own documents first.
-    Raises when nothing could be found."""
+    Raises when nothing could be found. `told`: a list that gets what the person should hear of how it was
+    researched (a deep research that ran, or did not answer)."""
     from . import extract
     project = [(n, t) for n, t in (project or []) if t.strip()]
     groups = [g for _, t in project for g in extract.group_sums(t)]
@@ -303,8 +536,18 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
     headers = {"Authorization": f"Bearer {cfg['key']}"} if cfg.get("key") else {}
     sources: dict[str, dict] = {}
     findings: list[str] = []
+    deep_key, named = "", 0
     with httpx.Client(timeout=180, headers=headers, transport=transport) as client:
-        if cfg.get("searxng"):
+        if scope.get("deep") and cfg.get("deep"):      # asked for as "Deep", and the hub has a model for it
+            deep_key = _deep_key(cfg, question, "" if keep_abroad else home)
+            if _go_deep(client, cfg, question, "" if keep_abroad else home, deep_key, sources, findings, alive,
+                        told):
+                named = len(sources)
+            else:
+                deep_key = ""
+        if deep_key:
+            pass                                        # the deep research is the search
+        elif cfg.get("searxng"):
             _searxng(cfg["searxng"], question, scope, sources, findings, transport, alive)
         else:
             for k, q in enumerate(angles(question if keep_abroad or home.lower() in question.lower()
@@ -324,7 +567,11 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                                    and not _foreign_lines(ln, home)) for f in findings]
         if not sources and not project:
             raise ValueError("the web search found no sources")
-        listed = list(sources.values())[:max(scope["sources"], 10)]
+        listed = list(sources.values())
+        if deep_key:                # the pages its findings lean on most come first, and the writer gets those
+            found = "\n".join(findings)
+            listed.sort(key=lambda s_: -found.count(s_["url"]))
+        listed = listed[:DEEP_SOURCES if deep_key else max(scope["sources"], 10)]
         numbered = "\n".join(f"[{i}] {s['title']} — {s['url']}\n    {s['content'][:1500]}"
                              for i, s in enumerate(listed, 1))
         if alive:
@@ -379,6 +626,11 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
     cited = sorted({int(n) for n in re.findall(r"\[P(\d+)\]", text) if 1 <= int(n) <= len(project)})
     if cited:
         text += "\n" + "\n".join(f"P{n}. {project[n - 1][0]} (the project's own document)" for n in cited)
+    if deep_key:
+        _keep(deep_key)             # written: the same question asked again is researched afresh
+        if told is not None:
+            told.append(f"Researched in depth: {len(used) or len(listed)} of the {named} sources the research "
+                        "model named are cited.")
     return text + "\n"
 
 

@@ -112,6 +112,9 @@ def counted(usage: dict, seen: dict) -> None:
                                                      "cache_creation_input_tokens"))
     got_out = int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
     seen["in"], seen["out"] = max(seen["in"], got_in), max(seen["out"], got_out)
+    cost = usage.get("cost")            # OpenRouter: what the call cost, in USD
+    if isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost > 0:
+        seen["cost"] = max(seen.get("cost", 0.0), float(cost))
 
 
 def scan(event: Any, seen: dict) -> None:
@@ -146,6 +149,7 @@ class Gateway:
             given.setdefault("open", "none")
         self.keys = {p: k for p, k in given.items() if self.bases.get(p)}
         self.rates = credits.table()
+        self.credit_usd = credits.CREDIT_USD     # what a credit costs in USD (the platform's price check updates it)
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(600, connect=15), transport=transport)
 
     @classmethod
@@ -248,6 +252,9 @@ class Gateway:
     def record(self, slug: str, provider: str, model: str, agent: str, seen: dict, extra: bool = False) -> None:
         # the windows and the bill count credits: tokens at the model's rate (credits.py); `usage` keeps the tokens
         used = credits.of(seen["in"] + seen["out"], model, provider, self.rates)
+        if seen.get("cost") and credits.by_cost(model):
+            # a deep-research call: the searches and the reasoning it is billed for are not in its tokens
+            used = max(used, credits.of_cost(seen["cost"], self.credit_usd))
         self.db.execute("insert into spend(slug, at, tokens, extra, model, agent) values(?,?,?,?,?,?)",
                         (slug, time.time(), used, 1 if extra else 0, (model or "?")[:120], agent[:120]))
         self.db.execute(

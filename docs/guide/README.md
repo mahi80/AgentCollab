@@ -109,6 +109,19 @@ Under **Documents to read first**, attach what the client gave you: kick-off not
 data. Word, PowerPoint, PDF, Excel and saved emails are read whole, every sheet of a spreadsheet included, and the
 work starts from them. Then click **Create and start**.
 
+**Quick or Deep research.** One of the questions is *How deep is the research?*
+
+| | Quick | Deep |
+|---|---|---|
+| What happens | The web is searched for about 10 sources | A research model reads the web by itself, following what it finds, and names 30 or more sources |
+| How long | About a minute | Several minutes |
+| What it uses | A little of your plan's credits | Far more: one Deep research can use as much as many Quick ones |
+| Where | Every plan | Plans other than free. On the free plan Deep is a wider search, about 30 sources |
+
+Quick is chosen unless your request asks for deep research in so many words. Either way the answer is written
+from your project's documents first, and its figures are checked the same way. Only your question is sent to the
+research model; the documents you attached are not.
+
 ## 6. Read the consulting answer
 
 The answer opens under **Documents**, and it is written the way a top consulting firm writes:

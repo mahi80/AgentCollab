@@ -32,6 +32,7 @@ RATES: dict[str, float] = {
     "gpt-5": 3.0,
     "gemini-flash": 0.5,
     "gemini": 3.0,
+    "deep-research": 4.0,      # only when the provider does not say what the call cost (BY_COST, below)
 }
 PROVIDER_DEFAULT = {"anthropic": 3.0, "openai": 3.0, "openrouter": 1.0, "open": 0.5}
 # a list of the models people choose between, with what they are good for (the billing page shows it)
@@ -113,6 +114,27 @@ DRIFT = 0.15              # a model's cost this far from its rate is worth sayin
 def blend(prompt: float, completion: float) -> float:
     """What a token an agent uses costs, from the price of one in and one out (USD a token)."""
     return INPUT_SHARE * prompt + (1 - INPUT_SHARE) * completion
+
+
+# ---------- calls counted at what they cost ----------
+# A deep-research model searches and reasons for minutes on one call, and is billed for the searches and the
+# reasoning: far more than its answer's tokens say. Its calls count at what the provider says they cost (OpenRouter
+# puts the call's cost, in USD, in `usage.cost` of every response), turned into credits at what a credit costs.
+BY_COST = ("deep-research",)
+# What one credit costs the platform, in USD: a token of the yardstick, Nemotron 3 Ultra, at OpenRouter's listed
+# $0.50 in and $2.20 out a million tokens. The platform's daily look at the prices keeps it current.
+CREDIT_USD = blend(0.50, 2.20) / 1e6
+
+
+def by_cost(model: str) -> bool:
+    return any(k in (model or "").lower() for k in BY_COST)
+
+
+def of_cost(usd: float, credit_usd: float = CREDIT_USD) -> int:
+    """The credits a call counts for, from what it cost in USD (0 when the cost is not known)."""
+    if not usd or usd <= 0 or credit_usd <= 0:
+        return 0
+    return max(1, round(usd / credit_usd))
 
 
 def prices_of(models: list[dict]) -> dict[str, dict]:
