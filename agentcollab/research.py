@@ -90,6 +90,63 @@ End with:
 Reply with the document only."""
 
 
+# A consulting answer written on the hub. An agent that answers one is given consult.RULES (one position, a
+# framework, three scenarios, the risks, the assumptions), and the intake card promises exactly that; the hub's own
+# writer was given the rules of a deck instead, and wrote a deck with none of it.
+ADVICE_HERE = ("On this hub the research is done: what it found is below, with its sources numbered, after the "
+               "project's own documents. Work from those and look nothing up. After each fact or figure say where "
+               "it comes from: [P1], [P2] for a document of the project, [n] for a numbered source, and name no "
+               "source that is not in the list. What you estimate or assume yourself is marked (estimate) or "
+               "(assumption) where it stands, and listed again under Assumptions. In the scenarios too, a figure "
+               "that follows from the client's data is worked out on its line (volume × price = value), and one "
+               "that does not is marked (estimate). Leave the Sources section out: it is added from the sources "
+               "you cite.")
+ADVICE_AREA = """This is improvement work in an area with a playbook (above): its method, tree, hypotheses, analyses
+and levers are how you work the answer out. The document is still the consultant's document. For this work it
+carries the playbook's parts inside it, in this order, which replaces the order given further up:
+# <the answer in one line, with the value at stake>
+## Recommendation            (one paragraph: what to do first, what it is worth, by when)
+## What I heard              (two or three lines: what they asked, their target and its date, what is decided)
+## Where it stands today     (the baseline from the client's data, with its numbers)
+## Where it should be        (the target and by when; the value at stake in rupees, with the working)
+## How I looked at it        (the issue tree for this client, with the amount in each branch; which branches carry
+                              the value, and which you set aside and why)
+## Analysis                  (what the data shows, branch by branch, each with its "so what"; the pages of the area's
+                              ghost deck belong here, a `###` sub-heading each; tables where numbers compare)
+## The levers on a 2x2       (value against effort: every lever in its box, with its size; what to do first, what
+                              later, what to drop)
+## Three scenarios           (short, mid, long term)
+## Risks and what to do about them        (with the rules that apply)
+## Next steps                (quick wins in 30 days, the 90-day plan, what follows; each with an owner)
+## How it is measured        (the measures, monthly, and who reports them)
+## Assumptions
+## Data still needed, and questions for the client
+A figure of the client's that their data does not give is never assumed: name it under Data still needed. An
+outside figure you need and do not have (a unit cost, a benchmark) may be assumed, marked (assumption) with your
+reasoning."""
+# what a consulting answer has, by what its headings say; the last three where a playbook applies
+_ADVICE_HAS = [("the recommendation", r"recommend"),
+               ("the framework", r"how i looked|framework|2 ?x ?2|two[- ]by[- ]two|\btree\b|triangle|matrix"),
+               ("three scenarios", r"scenario"), ("the risks", r"risk"),
+               ("the next steps", r"next steps|30 days|90[- ]day|quick wins"), ("the assumptions", r"assum"),
+               ("the baseline today", r"today|baseline|stands"), ("the target", r"target|should be"),
+               ("how it is measured", r"\bmeasured\b|\bmeasures\b|\bkpis?\b|\bmetrics?\b|\btrack")]
+
+
+def advice_rules(scope: dict) -> str:
+    """What the writer of a consulting answer is told on the hub: the brief an agent gets (consult.RULES), from
+    what the research found and no further, and where a playbook applies, how its parts sit in that document."""
+    from .consult import RULES  # consult imports this module: read it when it is needed
+    area = f"\n\n{scope['guide']}\n\n{ADVICE_AREA}" if scope.get("guide") else ""
+    return f"{RULES}\n\n{ADVICE_HERE}{area}"
+
+
+def advice_lacks(text: str, area: bool = False) -> list[str]:
+    """The parts a consulting answer was asked for and has no section on."""
+    heads = " | ".join(re.findall(r"^#{1,3} (.+)$", text.split("\n## Sources")[0], re.M)).lower()
+    return [what for what, pat in _ADVICE_HAS[:None if area else 6] if not re.search(pat, heads)]
+
+
 def check(text: str) -> list[str]:
     """What is wrong with a deck document: citations with no source, a missing Sources section."""
     problems = []
@@ -202,8 +259,8 @@ NAMED_RULE = ("The subject names an earlier answer, and it is among the document
               "data, the sums and the money worked out from them, the data is right.")
 DEEP_RULE = ("The research was a deep one, and its sources are numbered below: build the evidence on them. Take "
              "the outside facts (benchmarks, what the regulator requires, what others achieved and how, costs "
-             "and technology) from its findings, each with its [n]; a slide of evidence that rests on the "
-             "project's documents alone wastes it.")
+             "and technology) from its findings, each with its [n]; evidence that rests on the project's "
+             "documents alone wastes it.")
 KEEP_EARLIER = 2          # earlier answers the writer is given, besides any the question names
 # The correction is asked for line by line, of the lines that are wrong and no others, with the model's reasoning
 # turned off. Asked to return the whole document, a reasoning model thinks the document through and answers
@@ -570,7 +627,8 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
     Raises when nothing could be found. `project`: the project's documents as (name, text), what the client gave
     and then earlier answers, newest first. `told`: a list that gets what the person should hear of how it was
     done (a deep research that ran, or did not answer; figures put right by arithmetic). `kept`: a dict that gets
-    "research", what a deep research found as a document of its own, when one ran."""
+    "research", what a deep research found as a document of its own, when one ran. `scope["advice"]`: what is
+    asked for is a consulting answer, not a deck: the consultant's document (advice_rules)."""
     from . import extract
     project = [(n, t) for n, t in (project or []) if t.strip() and not is_research(n)]
     given = [(n, t) for n, t in project if not earlier(n)]             # what the client gave
@@ -689,8 +747,9 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
         found = re.sub(r"\[(https?://[^\]\s]+)\]|(?<=\])\((https?://[^)\s]+)\)",
                        lambda m: f"[{number[m.group(1) or m.group(2)]}]" if (m.group(1) or m.group(2)) in number
                        else m.group(0), found)
+        advice = bool(scope.get("advice"))
         if alive:
-            alive(f"writing the deck from {len(listed)} sources")
+            alive(f"writing the {'answer' if advice else 'deck'} from {len(listed)} sources")
         own, room = [], 56000
         for i, (name, body) in enumerate(project, 1):   # an answer the question names is given whole, like the
             part = body[:min(room, 20000 if i <= len(given) + len(named) else 8000)]    # client's own documents
@@ -701,13 +760,15 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
         mine = (money + "The project's own documents, the primary source; cite as [P1], [P2]:\n"
                 + "\n\n".join(own) + "\n\n") if own else ""
         write = [
-            {"role": "system", "content": rules(scope, given=True) + ("\n\n" + PROJECT_RULE if own else "")
+            {"role": "system", "content": (advice_rules(scope) if advice else rules(scope, given=True))
+             + ("\n\n" + PROJECT_RULE if own else "")
              + ("\n\n" + NAMED_RULE if named else "") + ("\n\n" + EARLIER_RULE if past else "")
              + ("\n\n" + DEEP_RULE if deep_key else "") + "\n\n" + _numbers()},
             {"role": "user", "content": f"The subject:\n{question[:4000]}\n\n{mine}What the searches found (the "
              "number in brackets after a fact is its source in the list further down: keep it with the fact):\n"
              + found[:30000] + f"\n\nThe sources, numbered; cite only these, as [n]:\n{numbered}"}]
-        msg = _ask(client, cfg, write, max_tokens=8000)
+        room_for = 12000 if advice else 8000     # an answer with its scenarios runs longer than a deck
+        msg = _ask(client, cfg, write, max_tokens=room_for)
         text = _body(msg.get("content"))
         if not text or msg["cut"]:
             # all its tokens gone on reasoning, and nothing written or the document cut off part way: asked once
@@ -715,7 +776,7 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
             if alive:
                 alive("the model " + ("ran out of tokens part way through the document" if text
                                       else "wrote nothing") + ": asking once more")
-            again = _ask(client, cfg, write, max_tokens=8000, think=False)
+            again = _ask(client, cfg, write, max_tokens=room_for, think=False)
             if _body(again.get("content")) and (not again["cut"] or len(_body(again.get("content"))) > len(text)):
                 text = _body(again.get("content"))
             if not text:
@@ -791,6 +852,12 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
         [f"{now[n]}. {listed[n - 1]['title']}. {listed[n - 1]['url']}" for n in used]
         + [f"P{n}. {project[n - 1][0].split(', an earlier answer:')[0]} (the project's own document)" for n in cited]
         or ["No source is cited in this document."])
+    if scope.get("advice") and (lacks := advice_lacks(text, bool(scope.get("guide")))):
+        # said, not left for the reader to find: a consultant's answer was asked for, and this one leaves these out
+        if alive:
+            alive("the answer has no section on: " + ", ".join(lacks))
+        if told is not None:
+            told.append("It has no section on: " + ", ".join(lacks) + ".")
     if deep_key:
         _keep(deep_key)             # written: the same question asked again is researched afresh
         if told is not None:

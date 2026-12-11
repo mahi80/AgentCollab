@@ -13,7 +13,7 @@ client (Northgate City Gas). Nothing in them is real.
 | [3. Meet your coach](#3-meet-your-coach) | Tell Maya what you do | 2 min |
 | [4. Connect GitHub (for software)](#4-connect-github-for-software) | Only when a project builds software | 3 min |
 | [5. Start a project](#5-start-a-project) | Say what the client needs, attach their files | 3 min |
-| [6. Read the consulting answer](#6-read-the-consulting-answer) | Answer first, baseline, target, value in rupees, plan | — |
+| [6. Read the consulting answer](#6-read-the-consulting-answer) | One position, a framework, three scenarios, the value in rupees, the plan | — |
 | [7. Make the board deck](#7-make-the-board-deck) | Researched, cited, exported to PowerPoint or PDF | — |
 | [8. Take the next steps](#8-take-the-next-steps) | Data request, workshop, deck: one click each | — |
 | [9. Approve the campaign posts](#9-approve-the-campaign-posts) | Nothing is posted without your yes | 2 min |
@@ -136,19 +136,26 @@ document, so you know what to look at before it goes to the client.
 
 ## 6. Read the consulting answer
 
-The answer opens under **Documents**, and it is written the way a top consulting firm writes:
+The answer opens under **Documents**, and it is written the way a senior consultant of a top firm writes:
 
-- **The answer first.** Where the client is today and where they can be.
-- **The baseline today** and **the target**, with the measures the practice uses.
-- **The value in rupees**, with how it is worked out. Estimates are marked as estimates.
-- **A 30/60/90-day plan** with owners, and **how success is measured**.
+- **Recommendation.** One position in the opening paragraph, with what it is worth. No "it depends".
+- **What I heard.** Your question and the client's own target, said back in two or three lines.
+- **How I looked at it.** The framework, built for this client: an issue tree with the amount in each branch, and
+  a 2x2 that puts the options or the levers in order (what to do first, what later, what to drop).
+- **Analysis.** What the client's data shows, with tables where numbers compare.
+- **Three scenarios.** The next 12 months, one to three years, eight to ten years: for each, what happens if the
+  client follows the recommendation, the main risk, the early sign of it, and what to do then.
+- **Risks**, **next steps** for 30 and 90 days with owners, and **assumptions**, listed so you can correct them.
+- For improvement work in one of the nine areas with a playbook, also **where it stands today**, **where it
+  should be**, **the value in rupees** with its working, **how it is measured**, and **the data still needed**
+  from the client.
 - **Sources**, numbered.
 
 ![A consulting answer](img/09-answer.jpg)
 
-Vajra will not accept an improvement answer that lacks the value in rupees, the plan or the measures; it sends
-the answer back to be finished. Use **What does it change?**, **Edit**, **Deck** and **PDF** at the top of any
-document.
+If an answer comes back without one of these parts, the task says which ("It has no section on: three
+scenarios"): ask again, or ask for that part. A deck is a separate thing: ask for it once you have read the
+answer (step 7). Use **What does it change?**, **Edit**, **Deck** and **PDF** at the top of any document.
 
 ## 7. Make the board deck
 

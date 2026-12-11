@@ -133,6 +133,7 @@ def _fmt(x: float) -> str:
 
 BIG = 30         # a grouping of more kinds than this is shown by its largest only
 SHOWN = 20       # how many of them
+RATED = 10       # and how many of the highest rates
 
 
 def group_sums(text: str) -> list[dict]:
@@ -250,6 +251,13 @@ def table_summary(text: str, collect: list | None = None, totals: list | None = 
                 lines.append("  Of the whole " + names[rank] + ": " + ", ".join(
                     f"the {k} largest hold {100 * sum(v[rank] for _, v in order[:k]) / total[rank]:.1f}%"
                     for k in (5, 10, 15, 20) if k < len(order)))
+            if long and pair:   # and the highest rates: a ranking by rate cannot be made from the largest alone
+                base = sums.index(pair[0])
+                rated = sorted(((k, 100 * v[rank] / v[base], v[rank]) for k, v in order if v[base] > 0),
+                               key=lambda r: -r[1])[:RATED]
+                lines.append(f"  The {len(rated)} highest rates ({names[rank]} as a share of {head[pair[0]]}): "
+                             + "; ".join(f"{k}" + (f" ({tag} {inside[tag].get(k, '?')})" if tag else "")
+                                         + f" {r:.2f}% ({names[rank]} {_fmt(v)})" for k, r, v in rated))
         out.append("\n".join(lines))
     return ("--- Sums computed from every row (use these, not sums of the rows shown) ---\n"
             + "\n\n".join(out) + "\n\n") if out else ""

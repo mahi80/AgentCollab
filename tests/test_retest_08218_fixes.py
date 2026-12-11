@@ -643,6 +643,8 @@ def test_how_it_was_done_is_said_whole_and_the_answer_gives_way_at_a_word(databa
         t = c.post("/api/workspaces/northgate/consult", headers=H, json={"question": ask}).json()
         done = wait_done(c, t["id"])
         assert done["status"] == "done", done
-        assert done["result"].endswith("… 9 figure(s) were put right by arithmetic.")
+        # (the stand-in for the model wrote a deck where an answer was asked for, which is said too)
+        assert "… 9 figure(s) were put right by arithmetic. It has no section on: the recommendation, the " \
+            "framework, " in done["result"] and done["result"].endswith(", the target, how it is measured.")
         assert len(done["result"]) <= 600 and "₹22.96 Cr/year" in done["result"] and "230" not in done["result"]
         assert "put right by arithmetic, 9 figure(s)" in done["progress"]

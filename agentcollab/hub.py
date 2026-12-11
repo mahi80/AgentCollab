@@ -4290,7 +4290,9 @@ jobs:
         from . import research
         t = store.require_task(tid)
         asked = t["detail"].split(":\n", 1)[-1].split("\n\n" + intake.SCOPE_HEAD)[0]
-        scope = {**research.scope_of(t["detail"]), "guide": playbooks.guide(playbooks.area_in(t["detail"]))}
+        # a question that asks for no deck is answered as a consultant answers: the document an agent would write
+        scope = {**research.scope_of(t["detail"]), "guide": playbooks.guide(playbooks.area_in(t["detail"])),
+                 "advice": not research.wanted(t["detail"])}
         told: list[str] = []         # how it was researched, when that is worth hearing (a deep research)
         kept: dict = {}              # what a deep research found, to keep beside the answer
 

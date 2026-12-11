@@ -371,6 +371,49 @@ _SITS = re.compile(r"^\s*(?:is|are|was|were|sits?|lies?|comes?|arises?|originate
 
 
 _WHERE = re.compile(r"\b(across|in|within|span\w*|spread|sit\w*|lie|located|found|inside)\b", re.I)
+# what may stand between two names of one list: "North, West and Central", "North/Central", "North zone and West
+# zone", "North (2.93 MMSCM) and West (2.74 MMSCM)"
+_BETWEEN = re.compile(r"^\s*(?:zones?|areas?|regions?)?\s*(?:\([^()]{0,40}\)\s*)?"
+                      r"(?:,\s*(?:and\s+|or\s+)?|and\s+|or\s+|&\s*|/\s*|\+\s*)$", re.I)
+# where a stretch of a sentence ends: its end, a colon or a semicolon, a dash, a table's cell; and a clause, at a
+# comma as well
+_HARD = r"[.;:!?](?:\s|$)|\s[—–-]\s|\|"
+_HARD_END = re.compile(_HARD)
+_CLAUSE_END = re.compile(_HARD + r"|,\s")
+# a ranking by the amount itself, said in so many words: judged by the amount even where a rate is named too
+_ABS = re.compile(r"\babsolute\b|\b(?:by|in) volume\b", re.I)
+# a name with its own figure straight after it: "Central (2.53 MMSCM)", "North: ₹8.21 cr", "West 5.12%"
+_FIGURED = re.compile(r"\s*(?:zones?|areas?|regions?)?\s*[(:=–—-]?\s*~?(?:₹|Rs\.?\s*)?\d")
+
+
+def _claims(x: str, ranks: re.Pattern) -> bool:
+    """Does a stretch of text say where the loss is: a ranking of the grouping ("the worst zones"), or the loss
+    with a word that puts it somewhere ("hold the largest losses", "is concentrated in")?"""
+    return bool(ranks.search(x) or (_LOSS.search(x) and _PUTS.search(x)))
+
+
+def _clauses(part: str, find: re.Pattern) -> list[tuple[int, int, int, list[str]]]:
+    """The names a sentence gives, each run of them that is one list ("North, West and Central"), with where the
+    stretch they stand in starts (after a colon, a semicolon, a dash), where their own clause starts (a comma too)
+    and where it ends. What their clause says is what the sentence says of those names; another clause of the same
+    sentence is about something else ("calibrate the 5 worst DRS meters, …, and pressure-test Central/North
+    pre-2005 steel" ranks no zones). The stretch before is for what governs a list ("the loss is concentrated in
+    20 stations, Central and North zones, and estimated bills")."""
+    runs: list[list[re.Match]] = []
+    for mt in find.finditer(part):
+        if runs and _BETWEEN.match(part[runs[-1][-1].end():mt.start()]):
+            runs[-1].append(mt)
+        else:
+            runs.append([mt])
+    out = []
+    for run in runs:
+        a, b = run[0].start(), run[-1].end()
+        hard = [m.end() for m in _HARD_END.finditer(part, 0, a)]
+        cut = [m.end() for m in _CLAUSE_END.finditer(part, 0, a)]
+        end = _CLAUSE_END.search(part, b)
+        out.append((hard[-1] if hard else 0, cut[-1] if cut else 0, end.start() if end else len(part),
+                    [m.group(0) for m in run]))
+    return out
 
 
 def _named(keys) -> re.Pattern:
@@ -526,28 +569,42 @@ def group_checks(text: str, groups: list[dict]) -> list[dict]:
                                    dict.fromkeys(z for z in sit if z), key=lambda z: -sit.count(z)))
                                + f"; none of them is in {', '.join(none)}")
                     continue
-                if len(names) < 2 or len(names) == len(order) \
-                        or not (ranks.search(part) or (_LOSS.search(part) and _PUTS.search(part))) \
-                        or sum(1 for mt in find.finditer(part) if _OWN_PCT.match(part[mt.end():mt.end() + 24])) >= 2:
-                    continue    # nothing singled out as where the loss is, or each listed with its own percentage
-                by = by_rate if _RATE.search(part) and by_rate else order
-                want = by[:len(names)]
-                if set(names) == set(want):
-                    continue
-                # what to write instead, where it is a matter of names: the ones that do not belong give way to
-                # the ones that do
-                wrong, missing = [k for k in names if k not in want], [k for k in want if k not in names]
-                new = part
-                for w, m in zip(wrong, missing, strict=True):
-                    new = re.sub(rf"(?<!\w){re.escape(w)}(?!\w)", m, new, flags=re.I)
-                if by is by_rate:
-                    top = ", ".join(f"{k} {rates[k]:.2f}%" for k in by[:len(names) + 1])
-                    add(i, f"By {g['column']} the data's highest rates ({g['measure']} as a share) are {top}; "
-                           f"the line names {', '.join(names)}", (start, start + len(part)), new)
-                else:
-                    top = ", ".join(f"{k} {g['sums'][k] / 1e6:,.2f} million SCM" for k in by[:len(names) + 1])
-                    add(i, f"By {g['column']} the data's largest ({g['measure']}) are {top}; the line names "
-                           f"{', '.join(names)}", (start, start + len(part)), new)
+                # each list of names, judged by the clause it stands in (0.82.26 put "West/North pre-2005 steel"
+                # in a heading for "Central/North", because "the 5 worst DRS" and "the loss" were in the same
+                # sentence: the steel is in Central and North)
+                for hs, cs, ce, said in _clauses(part, find):
+                    names = list(dict.fromkeys(lower[k.lower()] for k in said))
+                    clause, led = part[cs:ce], part[hs:ce]
+                    if len(names) < 2 or len(names) == len(order) or not _claims(led, ranks) \
+                            or sum(1 for mt in find.finditer(clause)
+                                   if _OWN_PCT.match(clause[mt.end():mt.end() + 24])) >= 2:
+                        continue    # nothing singled out as where the loss is, or each listed with its own figure
+                    # Put right only where the names' own clause makes the claim: one made further back in the
+                    # sentence may govern this list or another. "The highest absolute loss and the highest rate" is
+                    # judged by the amount, and only said: which names would hold both is not a matter of
+                    # arithmetic. Nor is a name with its own figure beside it ("Central (2.53 MMSCM)"): another name
+                    # would take a figure that is not its own
+                    both = not _claims(clause, ranks) or bool(_ABS.search(clause) and _RATE.search(clause)) or any(
+                        _FIGURED.match(clause, mt.end()) for mt in find.finditer(clause))
+                    by = by_rate if _RATE.search(clause) and by_rate and not _ABS.search(clause) else order
+                    want = by[:len(names)]
+                    if set(names) == set(want):
+                        continue
+                    # what to write instead, where it is a matter of names: the ones that do not belong give way
+                    # to the ones that do, in this clause and nowhere else
+                    wrong, missing = [k for k in names if k not in want], [k for k in want if k not in names]
+                    new = clause
+                    for w, m in zip(wrong, missing, strict=True):
+                        new = re.sub(rf"(?<!\w){re.escape(w)}(?!\w)", m, new, flags=re.I)
+                    at = None if both else (start + cs, start + ce)
+                    if by is by_rate:
+                        top = ", ".join(f"{k} {rates[k]:.2f}%" for k in by[:len(names) + 1])
+                        add(i, f"By {g['column']} the data's highest rates ({g['measure']} as a share) are {top}; "
+                               f"the line names {', '.join(names)}", at, None if both else new)
+                    else:
+                        top = ", ".join(f"{k} {g['sums'][k] / 1e6:,.2f} million SCM" for k in by[:len(names) + 1])
+                        add(i, f"By {g['column']} the data's largest ({g['measure']}) are {top}; the line names "
+                               f"{', '.join(names)}", at, None if both else new)
     return out
 
 

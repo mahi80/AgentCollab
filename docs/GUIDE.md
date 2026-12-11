@@ -390,7 +390,7 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   consulting answer as well as of a deck.
 - **What the hub writes from, and what it checks.** The client's documents come first, all of them. A workbook
   is totalled from every row, by each grouping (zone, station); of a long grouping the 20 largest are shown, each
-  with its zone, and the share of the whole the 5, 10, 15 and 20 largest hold. Where the client states one price
+  with its zone, the share of the whole the 5, 10, 15 and 20 largest hold, and the 10 highest rates. Where the client states one price
   per SCM, the volumes are valued at it for the writer, and so is the target the question sets ("bring it under
   2%": what would still be lost, and what reaching it recovers). An earlier answer is given to the writer only
   when the question names it (`#231`) or its figures still hold against the data, the newest two at most, and an
@@ -398,11 +398,21 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   checked by arithmetic (`figures.py`): a rupee value against volume × price, beside the figure, down a table's
   columns and in the title and headings; what a line says reaching the target saves; a zone's or a station's
   figure, a station's zone and any ranking against the sums; "the 15 worst hold 45%" (or "45% of the loss sits in
-  15 stations") against what the 15 largest hold. What the data settles is put right here first (a rupee figure, such a share, a station's zone, the
-  names in a ranking of zones), and the task's notes list those figures. The model is then asked about the lines
+  15 stations") against what the 15 largest hold. What the data settles is put right here first (a rupee figure,
+  such a share, a station's zone, the names in a ranking of zones where the zones' own clause makes the claim), and
+  the task's notes list those figures. Zones named as where work is done ("pressure-test Central/North steel") are
+  not a ranking, and a ranking that names the amount and the rate at once, or gives each zone its own figure, is
+  said and not rewritten. The model is then asked about the lines
   still wrong, line by line and with its reasoning off (asked for the whole document, a reasoning model thinks
   its tokens away and answers nothing), and a corrected line is taken only if it leaves less wrong. Anything
   left is listed under *Figures to check*, above the sources.
+- **A consulting answer is not a deck.** A question that asks for no deck is answered on the hub to the brief an
+  agent gets for it (`consult.RULES`: listen first, one position, a framework of its own or a 2x2, three scenarios,
+  the risks, the next steps, the assumptions), from the project's documents and what the research found
+  (`research.advice_rules`). Where a playbook applies, its parts sit inside that document: where it stands today,
+  where it should be and the value at stake, the levers on a 2x2, how it is measured, the data still needed. An
+  answer with no section on one of these says so in the task's notes and its result. A deck (asked for as one, or
+  *Turn the answer to #N into a board deck*) is written to the rules of a deck, as before.
 - **Sources.** What a search or a deep research found reaches the writer with each fact's page already numbered
   as the document will cite it. The Sources section lists the pages the document cites, and no others, numbered
   from 1 in the order they were found (of ten pages found, citing the 1st, 2nd and 6th gives `[1] [2] [3]`).
