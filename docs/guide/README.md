@@ -136,7 +136,10 @@ research model when it gives no answer. If you need the research model's own rea
 later.
 
 **How the figures are checked.** The client's Excel is totalled from every row, and where the client gives a price
-the volumes are valued at it. Each rupee figure in the answer, in the text, the tables, the title and the
+the volumes are valued at it. A sheet with nothing to total (when each meter was last calibrated, the error found,
+whether that is above 1%) is counted instead, and set against the sheet it explains: *the 41 stations whose meter
+error is above 1% hold 39.9% of the loss*. The answer is written from those counts, so it should not ask you for a
+sheet you have already uploaded. Each rupee figure in the answer, in the text, the tables, the title and the
 headings, is then checked by arithmetic, and so is every statement about which zones or stations lose the most.
 What arithmetic can put right is put right; anything else is listed under **Figures to check** at the end of the
 document, so you know what to look at before it goes to the client. A rupee figure is held against a volume only
@@ -145,7 +148,9 @@ what it recovers, is the model's estimate and is left as written.
 
 Vajra also re-does the sums the answer shows of its own: "69k meters at ₹4,000 = ₹2.8 cr" comes to ₹27.6 crore, and
 is listed under **Figures to check** as ten times apart. It does not change such a line, because it cannot know
-which number the slip is in (the price, the count or the total). You can: it takes a minute, and it is the kind of
+which number the slip is in (the price, the count or the total). The same goes for a share ("5.8 MMSCM; 50%
+recoverable → 0.5 MMSCM") and for a price given in one place and the cost of so many in another ("AMR ₹2,200 a
+meter" under Assumptions, "69k meters, ₹1.5 cr capex" under the levers). You can: it takes a minute, and it is the kind of
 slip a client spots first. The task's result tells you how many figures were left for you. A source that is a post
 on a social network is marked *(a social-media post)* in the list of sources.
 

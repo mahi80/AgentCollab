@@ -239,16 +239,33 @@ POST_RULE = ("A source marked as a social-media post is one person's account. It
              "like; no figure, benchmark or assumption of the document rests on it alone.")
 
 
+_NO_NAME = {"index", "view", "download", "default", "home", "page", "document", "file", "article", "content", "show",
+            "pdf", "main", "detail", "details", "display"}
+
+
+def _a_line_of_it(title: str) -> bool:
+    """A title that is a line of the page's own text: a clause of a regulation ("(f) “industrial consumer” means an
+    industrial establishment which …"), a proviso ("Provided further that the capacity … shall be the available
+    capacity;"). A search that finds a PDF by its text gives the text it found as the title."""
+    return bool(re.match(r"\(?(?:[a-z]{1,2}|[ivx]{1,5}|\d{1,2})\)\s", title) or re.search(r"[;,:]$", title)
+                or re.match(r"(?:Provided|Whereas|Explanation)\b", title)
+                or (title[:1].islower() and len(title.split()) >= 6))
+
+
 def _titled(url: str, title: str = "") -> str:
     """A source's title as a list of sources should show it. A page known only by its site's address ("pngrb.gov.in",
-    for a book of the regulator's) is named by its file; a post on a social network is marked as one."""
+    for a book of the regulator's) is named by its file, and so is one whose title is a line out of its text (a
+    clause of a regulation), where the file has a name; a post on a social network is marked as one."""
     host = re.sub(r"^https?://(?:www\.)?", "", url).split("/")[0].lower()
     title = " ".join((title or "").split())
+    name = unquote(re.sub(r"^https?://[^/]+", "", re.sub(r"[?#].*$", "", url)).rstrip("/").rsplit("/", 1)[-1])
+    name = re.sub(r"\.(?:pdf|html?|aspx?|php|docx?|xlsx?|pptx?)$", "", name, flags=re.I)
+    name = " ".join(re.sub(r"^\d{6,8}(?=[_\- ])", "", name).replace("_", " ").replace("-", " ").split())
+    named = bool(re.search(r"[A-Za-z]{3}", name)) and name.lower() != host
     if not title or title == url or re.sub(r"^www\.", "", title.lower()) == host:
-        name = unquote(re.sub(r"^https?://[^/]+", "", re.sub(r"[?#].*$", "", url)).rstrip("/").rsplit("/", 1)[-1])
-        name = re.sub(r"\.(?:pdf|html?|aspx?|php|docx?|xlsx?|pptx?)$", "", name, flags=re.I)
-        name = " ".join(re.sub(r"^\d{6,8}(?=[_\- ])", "", name).replace("_", " ").replace("-", " ").split())
-        title = f"{name} ({host})" if re.search(r"[A-Za-z]{3}", name) and name.lower() != host else host
+        title = f"{name} ({host})" if named else host
+    elif _a_line_of_it(title) and named and name.lower() not in _NO_NAME and not _SOCIAL.match(url):
+        title = f"{name} ({host})"
     title = title[:200]
     return title + A_POST if _SOCIAL.match(url) and A_POST not in title else title
 
@@ -342,7 +359,10 @@ PROJECT_RULE = ("This work is for the client of this project. The project's own 
                 "and cite them as [P1], [P2]. Use what the web found only for outside facts (benchmarks, rules, "
                 "what others did), and never write about another company, city or country as if it were this "
                 "client. Outside facts come from the client's own country and industry; leave out any web source "
-                "about another country unless the question asks for a comparison abroad.")
+                "about another country unless the question asks for a comparison abroad. A workbook may be shown "
+                "only in part, but the sums computed from every row speak of every sheet of it: a sheet they "
+                "speak of is in hand. Use what they say of it (its counts, its averages, what it marks), and do "
+                "not list that sheet under data still needed.")
 EARLIER_RULE = ("An earlier answer among the documents is there for what was asked and concluded before, not as a "
                 "source of figures. Write this document afresh, with its own title and its own structure for "
                 "this question, and take every figure, ranking and list again from the client's data and the "

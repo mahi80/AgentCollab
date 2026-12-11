@@ -381,7 +381,8 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   the address it was first found at; a profile on a social network (`linkedin.com/in/…`, a company page) is not a
   source, and a finding that rests on one is dropped with it. A post on a social network stays, listed as *(a
   social-media post)*, and the writer is told that no figure or assumption rests on one alone. A page that comes
-  with no title but its site's address is listed by its file's name (`PNGRB Automation Book (pngrb.gov.in)`). No laptop is needed. If it fails, the task goes
+  with no title but its site's address is listed by its file's name (`PNGRB Automation Book (pngrb.gov.in)`), and so
+  is one titled with a line out of its own text (a clause of a regulation: `(f) “industrial consumer” means …`). No laptop is needed. If it fails, the task goes
   back open for an agent.
 - **A research asked for as *Deep***, on a hub whose model is behind OpenRouter, goes to a deep-research model
   instead (default `perplexity/sonar-deep-research`; `AGENTCOLLAB_DEEP_MODEL` on your own hub,
@@ -402,7 +403,14 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   research?* is asked of a consulting answer as well as of a deck.
 - **What the hub writes from, and what it checks.** The client's documents come first, all of them. A workbook
   is totalled from every row, by each grouping (zone, station); of a long grouping the 20 largest are shown, each
-  with its zone, the share of the whole the 5, 10, 15 and 20 largest hold, and the 10 highest rates. Where the client states one price
+  with its zone, the share of the whole the 5, 10, 15 and 20 largest hold, and the 10 highest rates. A column of
+  rates (`UFG %`, `Error found (%)`) is never added up: its range, its rows' average and median and, of a long
+  sheet, its ten highest are given, and a column of dates by its first and last. A sheet with nothing to add up
+  (a meter's last calibration, the error found, `Above 1%`: Yes or No) is counted by what marks its rows, and
+  where it has one row for each of what another sheet's sums are grouped by, those sums are split by its marks
+  (`the 41 with Above 1% Yes hold 6,093,142 (39.9% of it; 8.60% of their Gas in at DRS meter (SCM))`): what
+  neither sheet says alone. The writer is told that a sheet the sums speak of is in hand, and is not to be
+  listed under data still needed. Where the client states one price
   per SCM, the volumes are valued at it for the writer, and so is the target the question sets ("bring it under
   2%": what would still be lost, and what reaching it recovers). An earlier answer is given to the writer only
   when the question names it (`#231`) or its figures still hold against the data and it was not kept with a
@@ -432,8 +440,12 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   054, …)`, a list that gives the later names by number alone), and so is a list of "the top 10 by rate".
   **The answer's own working is worked out** (`figures.working`): a product written out in money or in gas (`69k
   × 12 × 120 × 0.20 = 1.99 MMSCM`, `₹1.2 crore capex (₹7.5 lakh/station × 156)`), what one of something costs and
-  what so many come to (`₹4,000/unit …; 69k = ₹2.8 cr`), and what each uses in a month against what that is said
-  to come to in a year. A power of ten apart, or otherwise more than a quarter out, it is listed under *Figures to
+  what so many come to (`₹4,000/unit …; 69k = ₹2.8 cr`), what each uses in a month against what that is said
+  to come to in a year, a share of an amount (`30% of 15.28 MMSCM = …`, `5.8 MMSCM/yr; 50% recoverable → 0.5
+  MMSCM`; what is left after a cut is not a share), and what one costs said in one place against so many of them
+  and their cost in another (`AMR ₹2,200/meter` among the assumptions, `AMR on … (69k meters) — ₹1.5 cr capex`
+  among the levers: only of the same thing by name, a sum called a cost, and a power of ten apart). A share
+  written in words is a share (`1.8 points × 318.46 MMSCM`, percentage points, basis points). A power of ten apart, or otherwise more than a quarter out, it is listed under *Figures to
   check* in a paragraph of its own, and no model is asked to change it: the data does not say which side is wrong
   (in one answer it was the 120 SCM a month, not the volume it was said to give), and a model asked makes the line
   consistent, right or not. An earlier answer whose working does not hold is not built on.
