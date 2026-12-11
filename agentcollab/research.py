@@ -526,11 +526,19 @@ _SOURCE = re.compile(r"^(\d+)\. (.+?)\.? (https?://\S+)\s*$", re.M)
 _PRESENT = re.compile(r"\binto\s+(?:an?\s+|the\s+)?(?:[\w-]+\s+){0,3}(?:deck|slides?|presentation|pdf)\b", re.I)
 
 
+def _apart(text: str) -> str:
+    """Citations written together ("[P1, 4, 5]", "[4; 5]") taken apart ("[P1][4][5]"): each is a citation, to be
+    counted, checked against the list and given its line under Sources. A year or a range in brackets is neither."""
+    return re.sub(r"\[(P?\d{1,3}(?:\s*[,;]\s*P?\d{1,3})+)\]",
+                  lambda m: "".join(f"[{x}]" for x in re.split(r"\s*[,;]\s*", m.group(1))), text)
+
+
 def _carry(answer: str, sources: dict[str, dict]) -> str:
     """An earlier answer the question names, made ready to build on: its own sources go into `sources` (first,
     and marked as carried), and its text comes back without its list of them, each [n] renumbered to where its
     source now stands. Its numbers would otherwise be read as this document's, which are other pages."""
     body, _, listed = answer.partition("\n## Sources")
+    body = _apart(body)
     now: dict[str, int] = {}
     for n, title, url in _SOURCE.findall(listed):
         sources.setdefault(url, {"url": url, "title": title.strip(), "content": "", "carried": True})
@@ -759,6 +767,7 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                  + "; ".join(f"{why}: \"{lines[0]}\"" + (f" (and {len(lines) - 1} more line(s))"
                                                           if len(lines) > 1 else "")
                              for why, lines in still.items()))
+    text = _apart(text)
     used = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text) if 1 <= int(n) <= len(listed)})
     text = re.sub(r"\[(\d+)\]", lambda m: m.group(0) if 1 <= int(m.group(1)) <= len(listed) else "", text)
     cited = sorted({int(n) for n in re.findall(r"\[P(\d+)\]", text) if 1 <= int(n) <= len(project)})

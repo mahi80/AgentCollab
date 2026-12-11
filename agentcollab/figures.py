@@ -360,6 +360,14 @@ _SHARE = re.compile(r"(\d+(?:\.\d+)?)\s*%\s+of\s+(?:the\s+|total\s+|all\s+|annua
 
 _TIME = re.compile(r"^(months?|dates?|years?|weeks?|days?|quarters?|periods?)$", re.I)
 _BREAK = re.compile(r"[;:.!?]\s|\s[—–-]\s")
+# what stands between a share and the N it is said of, when the share comes first: "58% of the loss [sits in] 20
+# DRS", "[is concentrated in the] top 20 DRS", "[comes from just] 20 DRS". Anything else between them ("60% of the
+# loss is measurement, and 20 DRS…", "60% of the loss in 20 DRS") says the share of something else
+_SITS = re.compile(r"^\s*(?:is|are|was|were|sits?|lies?|comes?|arises?|originates?|occurs?|stems?)\s+"
+                   r"(?:(?:all|mostly|largely|concentrated|located|found|held|lost|driven|caused|explained"
+                   r"|accounted\s+for|attributable|traced|traceable)\s+)?"
+                   r"(?:in|from|at|by|across|within|through|among|to|with|on)\s+"
+                   r"(?:(?:just|only|the|its|our|these|those|a|mere)\s+)*$", re.I)
 
 
 _WHERE = re.compile(r"\b(across|in|within|span\w*|spread|sit\w*|lie|located|found|inside)\b", re.I)
@@ -431,16 +439,22 @@ def group_checks(text: str, groups: list[dict]) -> list[dict]:
             # is a length of time, not six of the months)
             for m in count.finditer(line) if not _TIME.match(g["column"]) else []:
                 n = int(m.group(1) or m.group(2))
+                # the share said of them: after them ("20 DRS hold 30.7% of the loss") or before ("58% of the
+                # loss sits in 20 DRS"), in the same stretch of the sentence
                 share = _SHARE.search(line, m.end())
-                if not share or not 2 <= n < len(order) or total <= 0 \
-                        or share.start() - m.end() > 80 or _BREAK.search(line[m.end():share.start()]):
-                    continue        # no share said of them, or it is said of something else further on
+                if share and (share.start() - m.end() > 80 or _BREAK.search(line[m.end():share.start()])):
+                    share = None
+                if not share:
+                    share = next((x for x in _SHARE.finditer(line[:m.start()])
+                                  if _SITS.match(line[x.end():m.start()])), None)
+                if not share or not 2 <= n < len(order) or total <= 0:
+                    continue        # no share said of them, or it is said of something else
                 most = 100 * sum(vals[:n]) / total
                 if float(share.group(1)) > most + max(3.0, 0.1 * most):
                     add(i, f"The {n} largest of the {len(order)} in {g['column']} hold {most:.1f}% of the "
                            f"{g['measure']} ({sum(vals[:n]) / 1e6:,.2f} of {total / 1e6:,.2f} million SCM), and no "
                            f"{n} of them can hold more; the line says {share.group(1)}%", share.span(1),
-                        f"{most:.0f}")
+                        f"{most:.1f}".removesuffix(".0"))
             named = [(lower[mt.group(0).lower()], mt.end()) for mt in find.finditer(line)]
             if not named:
                 continue

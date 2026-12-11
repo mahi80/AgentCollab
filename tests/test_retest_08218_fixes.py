@@ -315,7 +315,7 @@ def test_arithmetic_goes_first_and_the_model_is_asked_only_for_what_is_left():
     # by arithmetic: the title, the value, the two zones that lose the most, the share of the five largest
     assert "# UFG — ₹22.96 Crore a year" in text and "8.2 MMSCM lost, ₹22.96 Cr/year" in text
     assert "- North and West zones hold the largest losses; Central has the highest loss rate [P1]" in text
-    assert "- 5 DRSs hold 23% of the loss [P1]" in text
+    assert "- 5 DRSs hold 23.2% of the loss [P1]" in text
     assert told == ["4 figure(s) were put right by arithmetic."]
     # by the model: the one line left, with its reasoning off, and only that line is taken from its reply
     asked = [b for b in calls if b["messages"][0]["content"].startswith("You correct")]

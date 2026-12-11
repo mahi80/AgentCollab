@@ -394,14 +394,15 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   earlier answer to the same question is left out: asked again, it is worked out afresh. The draft is then
   checked by arithmetic (`figures.py`): a rupee value against volume × price, beside the figure, down a table's
   columns and in the title and headings; what a line says reaching the target saves; a zone's or a station's
-  figure, a station's zone and any ranking against the sums; "the 15 worst hold 45%" against what the 15 largest
-  hold. What the data settles is put right here first (a rupee figure, such a share, a station's zone, the
+  figure, a station's zone and any ranking against the sums; "the 15 worst hold 45%" (or "45% of the loss sits in
+  15 stations") against what the 15 largest hold. What the data settles is put right here first (a rupee figure, such a share, a station's zone, the
   names in a ranking of zones), and the task's notes list those figures. The model is then asked about the lines
   still wrong, line by line and with its reasoning off (asked for the whole document, a reasoning model thinks
   its tokens away and answers nothing), and a corrected line is taken only if it leaves less wrong. Anything
   left is listed under *Figures to check*, above the sources.
 - **Sources.** What a search or a deep research found reaches the writer with each fact's page already numbered
-  as the document will cite it. The Sources section lists the pages the document cites, and no others. A deck
+  as the document will cite it. The Sources section lists the pages the document cites, and no others. Citations
+  written together (`[P1, 4, 5]`) are taken apart, so each is counted and listed. A deck
   asked of an earlier answer (*Turn the answer to #252 into a board deck*) is built on that answer: it keeps the
   answer's sources and their numbers, and the web is not searched again unless *Deep* is chosen.
 
