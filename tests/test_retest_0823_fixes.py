@@ -8,7 +8,7 @@ import subprocess
 
 import httpx
 
-from agentcollab import extract, gitutil, research
+from agentcollab import extract, figures, gitutil, research
 from agentcollab.store import allowance_wait
 
 SHEET = """--- Sheet DRS_Monthly (7 rows) ---
@@ -30,11 +30,11 @@ def test_a_workbook_comes_with_sums_from_every_row():
 
 
 def test_a_tenfold_rupee_slip_is_caught_by_arithmetic():
-    wrong = research.money_problems("UFG 4.8%: 15.3 MMSCM, ₹428 Cr/year\n9 MMSCM/year (₹250 Cr)",
+    wrong = figures.money_problems("UFG 4.8%: 15.3 MMSCM, ₹428 Cr/year\n9 MMSCM/year (₹250 Cr)",
                                     "Gas costs ₹28/SCM")
     assert len(wrong) == 2 and "₹42.84 crore, but the line says ₹428 Cr" in wrong[0]
     right = "15.28 MMSCM × ₹28 per SCM = ₹42.8 crore; at 2%, 8.9 MMSCM (₹24.9 crore)"
-    assert research.money_problems(right) == []
+    assert figures.money_problems(right) == []
 
 
 def test_another_countrys_sources_are_left_out():
@@ -125,11 +125,11 @@ def test_zone_figures_are_checked_against_the_sums_of_every_row():
     zones = next(g for g in groups if g["column"] == "Zone")
     assert list(zones["sums"]) == ["North", "West", "Central"] and zones["unit"] == "SCM"
     big = [{**zones, "sums": {k: v * 10_000 for k, v in zones["sums"].items()}}]     # 1.9, 1.5, 0.7 million SCM
-    wrong = research.group_problems("| Central | 2.8 MMSCM |\nThe worst zones are North and Central.\n"
+    wrong = figures.group_problems("| Central | 2.8 MMSCM |\nThe worst zones are North and Central.\n"
                                     "| North | 1.9 MMSCM |", big)
     assert len(wrong) == 2 and "Central in Zone: the data gives 0.70 million SCM" in wrong[0]
     assert "largest (difference) are North 1.90 million SCM, West 1.50 million SCM" in wrong[1]
-    assert research.group_problems("The worst zones are North and West, 1.9 MMSCM in North.", big) == []
+    assert figures.group_problems("The worst zones are North and West, 1.9 MMSCM in North.", big) == []
 
 
 def test_earlier_answers_come_after_the_data_and_are_marked():
@@ -143,7 +143,7 @@ def test_earlier_answers_come_after_the_data_and_are_marked():
         return httpx.Response(200, json={"choices": [{"message": {"content": "# UFG\n\n- North leads [P1]\n"}}]})
     cfg = {"url": "https://models.example.com/v1", "model": "m", "key": "k", "searxng": ""}
     research.on_hub(cfg, "Board deck on UFG", {"audience": "Board", "sources": 10, "slides": 5, "out": "Both"},
-                    httpx.MockTransport(net), project=[("Consulting #211 - UFG (doc)", "North 3.1 MMSCM"),
+                    httpx.MockTransport(net), project=[("Consulting #211 - UFG (doc)", "North leads, West next"),
                                                        ("Northgate data (data)", SHEET)])
     sent = json.dumps(seen[-1])
     assert sent.index("Northgate data") < sent.index("Consulting #211")
@@ -154,10 +154,10 @@ def test_a_line_saying_which_zones_hold_the_loss_is_checked_too():
     """0.82.10 re-test R3: "15 DRSs across North, Central and West zones contribute 45% of total UFG"."""
     zones = next(g for g in extract.group_sums(SHEET) if g["column"] == "Zone")
     big = [{**zones, "sums": {"North": 2.93e6, "West": 2.74e6, "Industrial Belt": 2.63e6, "Central": 2.53e6}}]
-    wrong = research.group_problems("15 DRSs across North, Central and West zones contribute 45% of total UFG", big)
+    wrong = figures.group_problems("15 DRSs across North, Central and West zones contribute 45% of total UFG", big)
     assert len(wrong) == 1 and "North 2.93 million SCM, West 2.74 million SCM, Industrial Belt" in wrong[0]
-    assert research.group_problems("North and West contribute most of the loss.", big) == []
-    assert research.group_problems("We met the North and Central teams.", big) == []
+    assert figures.group_problems("North and West contribute most of the loss.", big) == []
+    assert figures.group_problems("We met the North and Central teams.", big) == []
 
 
 def test_a_ranking_of_something_else_by_zone_is_not_judged_by_the_gas_lost():
@@ -167,5 +167,5 @@ def test_a_ranking_of_something_else_by_zone_is_not_judged_by_the_gas_lost():
     big = [{**zones, "sums": {"North": 2.93e6, "West": 2.74e6, "Industrial Belt": 2.63e6, "Central": 2.53e6}}]
     leaks = ("- By zone: Central 83 leaks (269 hours), North 72 leaks (241 hours) - these two zones = 66% of "
              "repair hours")
-    assert research.group_problems(leaks, big) == []
-    assert research.group_problems("North and Central zones hold most of the UFG loss", big)
+    assert figures.group_problems(leaks, big) == []
+    assert figures.group_problems("North and Central zones hold most of the UFG loss", big)

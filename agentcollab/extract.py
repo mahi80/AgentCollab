@@ -131,19 +131,33 @@ def _fmt(x: float) -> str:
     return f"{x:,.0f}" if abs(x) >= 100 else f"{x:,.2f}"
 
 
+BIG = 30         # a grouping of more kinds than this is shown by its largest only
+SHOWN = 20       # how many of them
+
+
 def group_sums(text: str) -> list[dict]:
     """The by-group sums `table_summary` writes, as data, for checking what a model says about the groups:
-    {"sheet", "column", "unit", "measure", "sums": {group: value}} with the measure the groups are ranked by (the
-    difference of a same-unit pair when the sheet has one, else its first total). Groupings of 30 or fewer only."""
+    {"sheet", "column", "unit", "measure", "total", "sums": {group: value}, "rates": {group: %}, "within"} with the
+    measure the groups are ranked by (the difference of a same-unit pair when the sheet has one, else its first
+    total), largest first. `rates`: the difference as a share of what it is the difference from. `within`: for a
+    long grouping, what else the sheet says one thing about for each (a station's zone)."""
     got: list[dict] = []
     table_summary(text, got)
     return got
 
 
-def table_summary(text: str, collect: list | None = None) -> str:
+def sheet_totals(text: str) -> list[dict]:
+    """Each sheet's column totals, as data: {"sheet", "name", "unit", "total"}."""
+    got: list[dict] = []
+    table_summary(text, totals=got)
+    return got
+
+
+def table_summary(text: str, collect: list | None = None, totals: list | None = None) -> str:
     """Totals computed from every row of each sheet in an extracted workbook (the text `_xlsx` makes): column
-    totals, the difference of two columns in the same unit, and those by each grouping column. A model given only
-    the first rows of a long sheet invents its sums; these are the sums. Empty when the text holds no sheets."""
+    totals, the difference of two columns in the same unit, and those by each grouping column; of a long grouping
+    its largest, with what share of the whole they hold. A model given only the first rows of a long sheet invents
+    its sums; these are the sums. Empty when the text holds no sheets."""
     out = []
     marks = list(_SHEET.finditer(text or ""))
     for k, m in enumerate(marks):
@@ -174,6 +188,10 @@ def table_summary(text: str, collect: list | None = None) -> str:
             return got
         names = [head[i] for i in sums] + (["difference"] if pair else [])
         total = [sum(x) for x in zip(*(values(r) for r in data), strict=True)]
+        if totals is not None:
+            for n, t, i in zip(names, total, [*sums, *([pair[0]] if pair else [])], strict=True):
+                u = _UNIT.search(head[i])
+                totals.append({"sheet": m.group(1), "name": n, "unit": u.group(1) if u else "", "total": t})
         lines = [f"Sheet {m.group(1)}, computed from all {len(data):,} data rows. Totals: "
                  + "; ".join(f"{n} {_fmt(t)}" for n, t in zip(names, total, strict=True))
                  + (f" (difference = {head[pair[0]]} − {head[pair[1]]}, "
@@ -194,17 +212,41 @@ def table_summary(text: str, collect: list | None = None) -> str:
                     many[key] = many.get(key, 0) + 1
             rank = len(names) - 1 if pair else 0   # by the difference when there is one, else the first total
             order = sorted(by.items(), key=lambda kv: -kv[1][rank])
-            if collect is not None and len(order) <= 30:
+            long = len(order) > BIG
+            inside: dict[str, dict[str, str]] = {}
+            if long:        # what a long grouping's members each sit in, where the sheet says one thing for each
+                for h in range(width):
+                    if h == g or h in nums:
+                        continue
+                    seen: dict[str, set] = {}
+                    for r in data:
+                        if g < len(r) and h < len(r) and r[g] and r[h]:
+                            seen.setdefault(r[g], set()).add(r[h])
+                    if seen and all(len(v) == 1 for v in seen.values()) \
+                            and 2 <= len({next(iter(v)) for v in seen.values()}) <= BIG:
+                        inside[head[h]] = {k: next(iter(v)) for k, v in seen.items()}
+            if collect is not None:
                 u = _UNIT.search(head[pair[0] if pair else sums[0]])
+                base = sums.index(pair[0]) if pair else -1
                 collect.append({"sheet": m.group(1), "column": head[g], "unit": u.group(1) if u else "",
-                                "measure": names[rank], "sums": {k: v[rank] for k, v in order}})
-            top = order if len(order) <= 30 else order[:10]
-            lines.append(f"By {head[g]}" + (f" (the {len(top)} largest of {len(order)} by {names[rank]})"
-                                            if len(top) < len(order) else f", largest {names[rank]} first")
-                         + ": " + "; ".join(f"{key}: rows {many[key]}, " + ", ".join(
+                                "measure": names[rank], "total": total[rank],
+                                "sums": {k: v[rank] for k, v in order},
+                                "rates": {k: 100 * v[rank] / v[base] for k, v in order if pair and v[base]},
+                                "within": inside})
+            top = order[:SHOWN] if long else order
+            tag = next(iter(inside), "")
+            lines.append(f"By {head[g]}" + (f" (the {len(top)} largest of {len(order)} by {names[rank]}"
+                                            + (f", each with its {tag}" if tag else "") + ")"
+                                            if long else f", largest {names[rank]} first")
+                         + ": " + "; ".join(key + (f" ({tag} {inside[tag].get(key, '?')})" if tag else "")
+                                            + f": rows {many[key]}, " + ", ".join(
                              f"{n} {_fmt(v)}" + (f" ({100 * v / x[sums.index(pair[0])]:.2f}%)"
                                                  if pair and n == names[-1] and x[sums.index(pair[0])] else "")
                              for n, v in zip(names, x, strict=True)) for key, x in top))
+            if long and total[rank] > 0:    # how much of the whole the largest hold: nobody need guess it
+                lines.append("  Of the whole " + names[rank] + ": " + ", ".join(
+                    f"the {k} largest hold {100 * sum(v[rank] for _, v in order[:k]) / total[rank]:.1f}%"
+                    for k in (5, 10, 15, 20) if k < len(order)))
         out.append("\n".join(lines))
     return ("--- Sums computed from every row (use these, not sums of the rows shown) ---\n"
             + "\n\n".join(out) + "\n\n") if out else ""

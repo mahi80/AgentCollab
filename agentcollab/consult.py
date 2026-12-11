@@ -10,9 +10,12 @@ NUMBERS = ("Numbers: take the client's figures from their own data before anythi
            "the data and what someone said differ (a zone named in a meeting, say), the data wins: say so. Show "
            "the working of every money figure on one line, with its units: volume × price = value (for example "
            "15.28 MMSCM × ₹28 per SCM = 15.28 × 10^6 × ₹28 = ₹42.8 crore). Mind the Indian units: 1 lakh = "
-           "10^5, 1 crore = 10^7 rupees, ₹100 crore = ₹1 billion; 1 MMSCM = 10^6 SCM. Check each figure once "
-           "more by its order of magnitude before you send it. Keep the value of all that is lost apart from the "
-           "value a target recovers.")
+           "10^5, 1 crore = 10^7 rupees, ₹100 crore = ₹1 billion; 1 MMSCM = 10^6 SCM, so a price per SCM "
+           "divided by ten is what 1 MMSCM is worth in ₹ crore (₹28 per SCM: ₹2.8 crore per MMSCM). Check each "
+           "figure once more by its order of magnitude before you send it, in the title and the headings too. "
+           "Keep the value of all that is lost apart from the value a target recovers. No part is larger than "
+           "its whole: what the levers recover together is not more than what is lost, and no handful of "
+           "stations holds more of the loss than the largest ones do.")
 ANSWER_IS = ("The answer is one document in Markdown, kept in the project's Documents. Nobody approves it: it is "
              "advice, and the person who asked decides what to do with it.\n\n" + NUMBERS)
 RULES = """You answer as a senior independent consultant, of the kind a top strategy firm sends: no product to sell,

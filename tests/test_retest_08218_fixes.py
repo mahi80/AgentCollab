@@ -1,0 +1,376 @@
+"""What the 0.82.18 re-test (R17) found in the hub's own answers: rupee figures ten times too big in a title and a
+table, a correction that came back empty and a "Figures to check" note that was cut off with the model's own list
+of sources, earlier answers copied over the client's data (and the client's documents dropped once a project had
+twelve answers), a zone listing by percentage judged as a ranking by volume, and "15 stations hold 45%" where the
+15 largest hold a quarter."""
+from __future__ import annotations
+
+import json
+import time
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from agentcollab import consult, extract, figures, research
+from agentcollab.hub import create_app
+from tests.conftest import ADMIN
+
+H = {"X-Agent-Token": ADMIN}
+PRICE = {28.0}
+ZONES = ("North", "West", "Central", "East")
+SCOPE = {"audience": "Board", "sources": 10, "slides": 5, "out": "Both"}
+CFG = {"url": "https://models.example.com/v1", "model": "m", "key": "k", "searxng": ""}
+
+
+def workbook(price: str = "Gas cost (landed): 28.0 rupees per SCM.") -> str:
+    """Forty stations in four zones over two months: S-01 loses the most (0.40 million SCM), S-40 the least; 8.2
+    million SCM in all. Central takes in half of what the others do, so its rate is the highest though its loss
+    is third."""
+    rows = []
+    for month in ("2026-01", "2026-02"):
+        for i in range(1, 41):
+            zone = ZONES[(i - 1) % 4]
+            gas_in = 2_500_000 if zone == "Central" else 5_000_000
+            rows.append(f"{month} | S-{i:02d} | {zone} | {gas_in} | {gas_in - (41 - i) * 5000}")
+    return (f"--- Sheet README (2 rows) ---\nNorthgate City Gas: data for the UFG review.\n{price}\n\n"
+            f"--- Sheet DRS_Monthly ({len(rows) + 1} rows) ---\n"
+            "Month | DRS | Zone | Gas in (SCM) | Gas billed (SCM)\n" + "\n".join(rows))
+
+
+DRAFT = """# Northgate: bring UFG under 2% — ₹250 Crore a year at stake
+
+## The answer: measurement first — ₹250 Cr/year recoverable
+- UFG has held at 4.8% (15.3 MMSCM, ₹428 Cr/year) for 12 months [P1]
+- At a capex of ₹17 Cr the plan recovers 9 MMSCM [P1]
+
+## Measurement explains 9 MMSCM/year (₹250 Cr)
+- Every 1% of meter error at the city gate is 3.2 MMSCM = ₹90 Cr/year [P1]
+
+## Levers sized: measurement ₹250 Cr, leak repair ₹80 Cr, theft ₹40 Cr
+| Lever | Annual volume (MMSCM) | Annual value (₹ Cr) | Capex (₹ Cr) | Payback |
+|-------|----------------------|---------------------|--------------|---------|
+| Meter calibration | 6.5 | 182 | 2.5 | <1 month |
+| Estimated-bill purge | 2.5 | 70 | 8.0 | 5 months |
+| Leak survey and repair | 2.8 | 78 | 5.0 | 3 months |
+| **Total** | **11.8** | **330** | **15.5** | |
+"""
+
+
+def put_right(text: str, prices=PRICE, anchors=()) -> tuple[str, list[str]]:
+    """As the hub does it: a figure, then the lines that repeat it."""
+    changed = []
+    for _ in range(3):
+        text, done = figures.put_right(text, figures.money(text, prices, anchors))
+        changed += done
+        if not done:
+            break
+    return text, changed
+
+
+def test_a_price_is_read_however_the_client_writes_it():
+    assert figures.prices_in("Gas cost (landed): 28.0 rupees per SCM.") == {28.0}
+    assert figures.prices_in("₹28/SCM, or Rs. 31.5 per SCM next year; INR 30 a SCM") == {28.0, 31.5, 30.0}
+    assert figures.prices_in("₹2.8 crore per MMSCM, and 28 SCM per rupee") == set()
+
+
+def test_a_table_ten_times_out_is_caught_row_by_row():
+    wrong = figures.money(DRAFT, PRICE)
+    rows = [p for p in wrong if "the table's column \"Annual value (₹ Cr)\"" in p["msg"]]
+    assert [(p["old"], p["new"]) for p in rows] == [("182", "18.2"), ("70", "7"), ("78", "7.84"), ("330", "33.04")]
+    assert "6.5 MMSCM × ₹28 per SCM = ₹18.20 crore" in rows[0]["msg"]
+    right = DRAFT.replace("| 182 |", "| 18.2 |").replace("| 70 |", "| 7.0 |").replace("| 78 |", "| 7.8 |") \
+        .replace("**330**", "**33.0**")
+    assert not [p for p in figures.money(right, PRICE) if "the table's column" in p["msg"]]
+
+
+def test_what_arithmetic_can_put_right_it_puts_right_in_the_title_and_the_headings_too():
+    """R17, #250: ₹428 Cr and ₹250 Cr for ₹42.8 and ₹25.2 crore, in the title, three headings, the notes and the
+    whole table; the correction came back with nothing changed."""
+    text, changed = put_right(DRAFT)
+    assert figures.money(text, PRICE) == [] and len(changed) == 12
+    assert "# Northgate: bring UFG under 2% — ₹25.2 Crore a year at stake" in text
+    assert "measurement first — ₹25.2 Cr/year recoverable" in text
+    assert "(15.3 MMSCM, ₹42.84 Cr/year)" in text and "3.2 MMSCM = ₹8.96 Cr/year" in text
+    # the heading over the table lists the table's values: all of it was ten times out
+    assert "## Levers sized: measurement ₹25.2 Cr, leak repair ₹8 Cr, theft ₹4 Cr" in text
+    assert "| Meter calibration | 6.5 | 18.2 | 2.5 | <1 month |" in text
+    assert "| **Total** | **11.8** | **33.04** | **15.5** | |" in text
+    assert "At a capex of ₹17 Cr the plan recovers 9 MMSCM" in text          # what a remedy costs is left alone
+    assert changed[0].startswith("₹250 Crore is the figure that is wrong where it is worked out (9 MMSCM × ₹28")
+
+
+def test_a_title_ten_times_what_the_document_works_out_is_that_value_slipped():
+    """R17, #249: the body worked out ₹24.95 crore; the title and the first heading said ₹250 crore."""
+    text = ("# Cut UFG to under 2% — ₹250 Crore Annual Value Recoverable\n\n"
+            "## The answer: fix measurement first — ₹250 Cr/year recoverable\n"
+            "- Reduction needed = 8.91 MMSCM = ₹24.95 Cr/year recoverable [P1]\n"
+            "- A new ring main at ₹250 Cr is a separate decision [2]\n"
+            "- Capex of ₹42 Cr recovers 1.5 MMSCM a year [P1]\n")
+    wrong = figures.money(text, PRICE)
+    assert [p["line"] for p in wrong] == [0, 2] and all(p["new"] == "24.95" for p in wrong)
+    assert "is ten times ₹24.95 crore, which is what 8.91 MMSCM × ₹28 per SCM comes to" in wrong[0]["msg"]
+    fixed, _ = put_right(text)
+    assert "₹24.95 Crore Annual Value Recoverable" in fixed and "ring main at ₹250 Cr" in fixed
+    assert "Capex of ₹42 Cr" in fixed
+    # with nothing worked out in the document, what the client's own total is worth is the measure
+    lone = "# UFG costs ₹428 Crore a year\n\n- Fix the meters first [P1]\n"
+    assert figures.money(lone, PRICE) == []
+    anchor = ((15.28e6 * 28, "15.28 MMSCM (difference) × ₹28 per SCM"),)
+    assert [p["new"] for p in figures.money(lone, PRICE, anchor)] == ["42.78"]
+
+
+def test_arithmetic_changes_only_what_it_can_be_sure_of():
+    """A figure is put right here when the volume it is the worth of stands beside it, or when a title or a
+    heading restates one that is. Anything else that looks ten times out is said, not changed: it may be another
+    thing of the same size."""
+    text = ("## Measurement explains 9 MMSCM/year (₹250 Cr)\n"
+            "- Worked out: 15.3 MMSCM × ₹28 per SCM = ₹428 Cr [P1]\n"
+            "- North loses 2.93 MMSCM a year; the zone's revenue is ₹82 Cr [P1]\n"
+            "- A new ring main at ₹250 Cr is a separate decision [2]\n")
+    wrong = figures.money(text, PRICE)
+    assert [(p["old"], p["new"]) for p in wrong] == [("₹250 Cr", "25.2"), ("₹428 Cr", "42.84"), ("₹82 Cr", None),
+                                                    ("₹250 Cr", None)]
+    fixed, changed = put_right(text)
+    assert len(changed) == 2 and "(₹25.2 Cr)" in fixed and "= ₹42.84 Cr" in fixed
+    assert "revenue is ₹82 Cr" in fixed and "ring main at ₹250 Cr" in fixed
+    assert len(figures.money(fixed, PRICE)) == 1          # the revenue line is still said: it reads as ten times out
+
+
+def test_a_long_grouping_is_shown_by_its_largest_with_their_share_and_their_zone():
+    s = extract.table_summary(workbook())
+    assert "By DRS (the 20 largest of 40 by difference, each with its Zone): S-01 (Zone North): rows 2" in s
+    assert ("Of the whole difference: the 5 largest hold 23.2%, the 10 largest hold 43.3%, the 15 largest hold "
+            "60.4%, the 20 largest hold 74.4%") in s
+    assert "By Zone, largest difference first: North: rows 20" in s
+    drs = next(g for g in extract.group_sums(workbook()) if g["column"] == "DRS")
+    assert len(drs["sums"]) == 40 and drs["within"]["Zone"]["S-03"] == "Central" and drs["total"] == 8_200_000
+    zones = next(g for g in extract.group_sums(workbook()) if g["column"] == "Zone")
+    assert list(zones["sums"]) == ["North", "West", "Central", "East"] and round(zones["rates"]["Central"], 2) == 4.0
+    assert {"sheet": "DRS_Monthly", "name": "difference", "unit": "SCM", "total": 8_200_000.0} in \
+        extract.sheet_totals(workbook())
+
+
+def test_the_clients_volumes_are_valued_here_at_the_clients_price():
+    w = workbook()
+    said, anchors = figures.worth(extract.sheet_totals(w), extract.group_sums(w), PRICE)
+    assert "The client's price is ₹28 per SCM, so 1 MMSCM (a million SCM) is ₹2.8 crore" in said
+    assert "Sheet DRS_Monthly, difference: 8.20 MMSCM = ₹22.96 crore" in said
+    assert "difference by Zone: North 2.20 MMSCM = ₹6.16 crore; West 2.10 MMSCM = ₹5.88 crore" in said
+    assert "the 5 largest 1.90 MMSCM = ₹5.32 crore" in said
+    assert any(abs(a - 8.2e6 * 28) < 1 for a, _ in anchors)
+    assert figures.worth(extract.sheet_totals(w), extract.group_sums(w), {28.0, 45.0}) == ("", ())
+
+
+def test_no_handful_of_stations_holds_more_than_the_largest_do():
+    """R17: "15 DRSs … contribute 45% of total UFG" in all three answers; the 15 largest hold a quarter."""
+    groups = extract.group_sums(workbook())
+    wrong = figures.group_problems("- 5 DRSs across North and West contribute 45% of total UFG [P1]", groups)
+    assert len(wrong) == 1 and "The 5 largest of the 40 in DRS hold 23.2% of the difference (1.90 of 8.20 million " \
+        "SCM), and no 5 of them can hold more; the line says 45%" in wrong[0]
+    assert figures.group_problems("## Where the gas goes — 5 DRSs hold 45% of the loss", groups)
+    assert figures.group_problems("- these 5 of 40 DRSs = 1.9 MMSCM (23% of UFG) [P1]", groups) == []
+    # a share said of something else further on is not theirs
+    assert figures.group_problems("- The 5 worst DRSs are surveyed first; meter error is 60% of the loss", groups) \
+        == []
+    assert figures.group_problems("- Payback in 1 month; the plan recovers 80% of the loss", groups) == []
+
+
+def test_a_list_of_the_largest_names_the_largest():
+    groups = extract.group_sums(workbook())
+    wrong = figures.group_problems("- Top 5 DRSs by loss volume: S-01, S-02, S-03, S-20, S-31 [P1]", groups)
+    assert len(wrong) == 1 and "are S-01, S-02, S-03, S-04, S-05; the line also names S-20 (20th), S-31 (31st)" \
+        in wrong[0]
+    assert figures.group_problems("- Top 5 DRSs by loss volume: S-05, S-04, S-03, S-02, S-01 [P1]", groups) == []
+    # a list by something else the sheet does not rank (repair hours) is not judged by the gas lost
+    assert figures.group_problems("- Top 3 DRSs by repair hours lost: S-20, S-31, S-40", groups) == []
+    assert figures.group_problems("- The 3 worst DRSs are in North and East zones", groups) == [
+        "The 3 largest in DRS by difference sit in North (1), West (1), Central (1); none of them is in East: "
+        "\"- The 3 worst DRSs are in North and East zones\""]
+
+
+def test_a_listing_of_each_zones_percentage_is_not_a_ranking_by_volume():
+    """R17, #251: "Zone UFG: Central 5.85%, North 5.48%, …" was flagged against the ranking by volume lost."""
+    groups = [g for g in extract.group_sums(workbook()) if g["column"] == "Zone"]
+    assert figures.group_problems("- Zone UFG: Central 4.00%, North 2.20%, West 2.10%, East 1.90% [P1]", groups) == []
+    assert figures.group_problems("- Highest UFG: Central 4.0%, North 2.2% [P1]", groups) == []
+    assert figures.group_problems("- By loss rate the worst zones are Central and North", groups) == []
+    by_rate = figures.group_problems("- By loss rate the worst zones are North and West", groups)
+    assert len(by_rate) == 1 and "highest rates (difference as a share) are Central 4.00%, North 2.20%" in by_rate[0]
+    by_volume = figures.group_problems("- The worst zones are North and Central", groups)
+    assert len(by_volume) == 1 and "largest (difference) are North 2.20 million SCM, West 2.10 million SCM" \
+        in by_volume[0]
+
+
+def model(draft: str, corrected: str | None, calls: list | None = None) -> httpx.MockTransport:
+    """A model behind OpenRouter: a search that finds one page, the draft, and what a correction comes back as
+    (None: nothing at all)."""
+    def answer(r: httpx.Request) -> httpx.Response:
+        body = json.loads(r.content)
+        if calls is not None:
+            calls.append(body)
+        if body.get("plugins"):
+            return httpx.Response(200, json={"choices": [{"message": {"content": "- PNGRB sets norms [x]",
+                "annotations": [{"type": "url_citation", "url_citation": {
+                    "url": "https://pngrb.gov.in/ufg", "title": "UFG norms", "content": "India"}}]}}]})
+        if body["messages"][0]["content"].startswith("You correct"):
+            return httpx.Response(200, json={"choices": [{"message": {"content": corrected}}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": draft}}]})
+    return httpx.MockTransport(answer)
+
+
+def test_what_could_not_be_put_right_is_said_above_the_sources():
+    """R17, #250: the note was written, then cut off with the model's own "## Sources"."""
+    draft = ("# UFG\n\n## Where\n- The worst zones are North and Central [P1]\n- Norms [1]\n\n"
+             "## Sources\n1. made up. https://x.example\n")
+    notes: list[str] = []
+    text = research.on_hub(CFG, "Where is the gas lost?", SCOPE, model(draft, draft), alive=notes.append,
+                           project=[("Northgate data (doc)", workbook())])
+    assert text.count("## Sources") == 1 and "x.example" not in text
+    assert "> **Figures to check.** These did not hold when checked against the client's data: By Zone" in text
+    assert text.index("Figures to check") < text.index("## Sources")
+    assert "the correction came back unchanged: asking once more" in notes
+    assert "the correction came back unchanged" in notes
+
+
+def test_when_the_correction_comes_back_empty_arithmetic_still_puts_the_figures_right():
+    draft = "# UFG — ₹230 Crore a year\n\n## The loss\n- 8.2 MMSCM lost, ₹230 Cr/year [P1]\n- Norms [1]\n"
+    notes, told = [], []
+    text = research.on_hub(CFG, "Where is the gas lost?", SCOPE, model(draft, None), alive=notes.append,
+                           project=[("Northgate data (doc)", workbook())], told=told)
+    assert "# UFG — ₹22.96 Crore a year" in text and "8.2 MMSCM lost, ₹22.96 Cr/year" in text
+    assert "Figures to check" not in text and "230" not in text
+    assert told == ["2 rupee figure(s) were put right by arithmetic."]
+    assert "the correction came back empty: asking once more" in notes and "the correction came back empty" in notes
+    assert any(n.startswith("put right by arithmetic, 2 figure(s): ") and "8.2 MMSCM × ₹28 per SCM = ₹22.96 crore"
+               in n for n in notes)
+
+
+def test_a_model_that_writes_nothing_is_asked_once_more_and_an_empty_document_is_never_kept():
+    notes: list[str] = []
+    with pytest.raises(RuntimeError, match="the model wrote nothing"):
+        research.on_hub(CFG, "Where is the gas lost?", SCOPE, model("", None), alive=notes.append,
+                        project=[("Northgate data (doc)", workbook())])
+    assert "the model wrote nothing: asking once more" in notes
+    drafts = iter(["", "# UFG\n\n- North leads [P1]\n- Norms [1]\n"])
+
+    def second_time(r: httpx.Request) -> httpx.Response:
+        body = json.loads(r.content)
+        if body.get("plugins"):
+            return httpx.Response(200, json={"choices": [{"message": {"content": "- Norms [x]", "annotations": [
+                {"type": "url_citation", "url_citation": {"url": "https://pngrb.gov.in/ufg", "title": "UFG norms",
+                                                          "content": "India"}}]}}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": next(drafts)}}]})
+    text = research.on_hub(CFG, "Where is the gas lost?", SCOPE, httpx.MockTransport(second_time),
+                           project=[("Northgate data (doc)", workbook())])
+    assert text.startswith("# UFG") and "North leads [P1]" in text
+
+
+def test_an_earlier_answer_is_passed_on_only_when_its_figures_hold():
+    """R17: the three answers shared a title, a "45%" and a list of stations with an answer of five rounds
+    earlier; the writer was given the oldest answers, and copied them."""
+    calls, notes = [], []
+    project = [("Northgate data (doc)", workbook()), ("Kickoff notes (notes)", "The CEO wants UFG under 2%."),
+               ("Consulting #9 - Newest (doc)", "# Newest\n- 8.2 MMSCM lost, ₹22.96 crore a year\n"),
+               ("Deck #8 - Ten times out (doc)", "# Ten times out\n- 8.2 MMSCM lost, ₹230 Cr a year\n"),
+               ("Consulting #7 - Fine (doc)", "# Fine\n- North loses most\n"),
+               ("Consulting #6 - Older (doc)", "# Older\n- West is next\n"),
+               ("Consulting #3 - Named (doc)", "# Named\n- 5 DRSs hold 45% of UFG\n")]
+    research.on_hub(CFG, "Turn the answer to #3 into a board deck", SCOPE,
+                    model("# UFG\n\n- North leads [P1]\n", None, calls), alive=notes.append, project=project)
+    system, sent = (calls[-1]["messages"][k]["content"] for k in (0, 1))
+    assert "left out 1 earlier answer(s) whose figures do not hold against the client's data" in notes
+    assert "Ten times out" not in sent and "# Older" not in sent           # wrong, and one too many
+    order = [sent.index(x) for x in ("[P1] Northgate data", "[P2] Kickoff notes", "[P3] Consulting #3 - Named",
+                                     "[P4] Consulting #9 - Newest", "[P5] Consulting #7 - Fine")]
+    assert order == sorted(order)
+    assert "Write this document afresh" in system and "it was wrong" in system
+    assert sent.index("--- Money, worked out here from the client's own price") < sent.index("[P1]")
+    assert "Sheet DRS_Monthly, difference: 8.20 MMSCM = ₹22.96 crore" in sent
+    # with no earlier answer there is nothing to say of one
+    research.on_hub(CFG, "Where is the gas lost?", SCOPE, model("# UFG\n\n- North leads [P1]\n", None, calls),
+                    project=project[:2])
+    assert "Write this document afresh" not in calls[-1]["messages"][0]["content"]
+
+
+def test_a_deep_research_is_told_to_build_on_its_sources():
+    def net(r: httpx.Request) -> httpx.Response:
+        body = json.loads(r.content)
+        seen.append(body)
+        if body["model"] == "deep":
+            lines = ['data: {"choices": [{"delta": {"content": "- Norms [1]"}}]}',
+                     'data: {"choices": [{"delta": {}}], "citations": ["https://pngrb.gov.in/ufg"]}', "data: [DONE]"]
+            return httpx.Response(200, text="\n\n".join(lines) + "\n\n", headers={"content-type": "text/event-stream"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "# UFG\n\n- Norms [1]\n"}}]})
+    seen: list = []
+    told: list = []
+    research.on_hub({**CFG, "url": "https://openrouter.ai/api/v1", "deep": "deep"}, "UFG norms in Indian city gas",
+                    {**SCOPE, "deep": True}, httpx.MockTransport(net), told=told)
+    assert seen[0]["model"] == "deep" and told == ["Researched in depth: 1 of the 1 sources the research model "
+                                                   "named are cited."]
+    assert "The research was a deep one" in seen[-1]["messages"][0]["content"]
+
+
+def wait_done(c, tid):
+    for _ in range(100):
+        t = c.get(f"/api/tasks/{tid}", headers=H).json()
+        if t["status"] in ("done", "open"):
+            return t
+        time.sleep(0.05)
+    return t
+
+
+def test_the_clients_documents_are_never_crowded_out_by_earlier_answers(database, tmp_path):
+    """R17: with twelve answers in the project, the hub's writer was given twelve answers and neither of the
+    client's documents; and the oldest answers, not the newest."""
+    ask = "Our city gas network loses 4.8% of its gas as unaccounted-for gas. Find where it is lost."
+    calls: list = []
+    env = {"AGENTCOLLAB_SWARM_URL": "https://openrouter.ai/api/v1", "AGENTCOLLAB_SWARM_MODEL": "m",
+           "AGENTCOLLAB_DEEP_MODEL": "off"}
+    app = create_app(database, ADMIN, "mahi", files_dir=str(tmp_path / "f"), reap_interval=3600, env=env)
+    with TestClient(app) as c:
+        c.app.state.http_transport = model("# UFG\n\n## The loss\n- 8.2 MMSCM lost, ₹22.96 crore a year [P1]\n"
+                                           "- Norms [1]\n", None, calls)
+        c.post("/api/workspaces", headers=H, json={"name": "northgate", "repo": "local/northgate"})
+
+        def keep(name: str, text: str, kind: str = "doc") -> None:
+            r = c.post("/api/artifacts", headers=H, json={"workspace": "northgate", "name": name, "kind": kind,
+                                                          "text": text})
+            assert r.status_code == 200, r.text
+        for n in range(1, 14):
+            keep(f"Consulting #{n} - An older question {n}", f"# Answer {n}\n- answer number {n} said this\n")
+        same = consult.doc_name(consult.title(ask), 0).split(" - ", 1)[-1]
+        keep(f"Consulting #14 - {same}", "# The same question, answered before\n- copied forward\n")
+        keep("Northgate UFG data", workbook())
+        keep("Kickoff meeting notes", "The CEO wants UFG under 2% within a year.", "notes")
+        t = c.post("/api/workspaces/northgate/consult", headers=H, json={"question": ask}).json()
+        done = wait_done(c, t["id"])
+        assert done["status"] == "done", done
+        sent = calls[-1]["messages"][1]["content"]
+        assert "[P1] Northgate UFG data (doc)" in sent and "[P2] Kickoff meeting notes (notes)" in sent
+        assert "answer number 13 said this" in sent and "answer number 12 said this" in sent     # the newest two
+        assert "answer number 11 said this" not in sent and "answer number 1 said this" not in sent
+        assert "copied forward" not in sent                 # asked again, it is worked out afresh
+        assert "₹22.96 crore" in done["result"]
+
+
+def test_how_it_was_done_is_said_whole_and_the_answer_gives_way_at_a_word(database, tmp_path):
+    """R17: "… - Quick w Researched in depth: 7 of the 19 sources…" cut the answer in the middle of a word."""
+    ask = "Our city gas network loses 4.8% of its gas as unaccounted-for gas. Find where it is lost."
+    long = "# UFG — ₹230 Crore a year\n\n## The loss is in the measurement, and it is large\n" + "".join(
+        f"- Finding number {n}: the meters at the stations drift and nobody checks them, 8.2 MMSCM lost, "
+        f"₹230 Cr/year [P1]\n" for n in range(1, 9))
+    env = {"AGENTCOLLAB_SWARM_URL": "https://openrouter.ai/api/v1", "AGENTCOLLAB_SWARM_MODEL": "m",
+           "AGENTCOLLAB_DEEP_MODEL": "off"}
+    app = create_app(database, ADMIN, "mahi", files_dir=str(tmp_path / "f"), reap_interval=3600, env=env)
+    with TestClient(app) as c:
+        c.app.state.http_transport = model(long, None)
+        c.post("/api/workspaces", headers=H, json={"name": "northgate", "repo": "local/northgate"})
+        c.post("/api/artifacts", headers=H, json={"workspace": "northgate", "name": "Northgate UFG data",
+                                                  "kind": "doc", "text": workbook()})
+        t = c.post("/api/workspaces/northgate/consult", headers=H, json={"question": ask}).json()
+        done = wait_done(c, t["id"])
+        assert done["status"] == "done", done
+        assert done["result"].endswith("… 9 rupee figure(s) were put right by arithmetic.")
+        assert len(done["result"]) <= 600 and "₹22.96 Cr/year" in done["result"] and "230" not in done["result"]
+        assert "put right by arithmetic, 9 figure(s)" in done["progress"]

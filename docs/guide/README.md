@@ -113,7 +113,7 @@ work starts from them. Then click **Create and start**.
 
 | | Quick | Deep |
 |---|---|---|
-| What happens | The web is searched for about 10 sources | A research model reads the web by itself, following what it finds, and names 30 or more sources |
+| What happens | The web is searched for about 10 sources | A research model reads the web by itself, following what it finds, and names the pages it used (about 20 in our runs) |
 | How long | About a minute | Several minutes |
 | What it uses | A little of your plan's credits | Far more: one Deep research can use as much as many Quick ones |
 | Where | Every plan | Plans other than free. On the free plan Deep is a wider search, about 30 sources |
@@ -121,6 +121,12 @@ work starts from them. Then click **Create and start**.
 Quick is chosen unless your request asks for deep research in so many words. Either way the answer is written
 from your project's documents first, and its figures are checked the same way. Only your question is sent to the
 research model; the documents you attached are not.
+
+**How the figures are checked.** The client's Excel is totalled from every row, and where the client gives a price
+the volumes are valued at it. Each rupee figure in the answer, in the text, the tables, the title and the
+headings, is then checked by arithmetic, and so is every statement about which zones or stations lose the most.
+What arithmetic can put right is put right; anything else is listed under **Figures to check** at the end of the
+document, so you know what to look at before it goes to the client.
 
 ## 6. Read the consulting answer
 
@@ -141,8 +147,9 @@ document.
 ## 7. Make the board deck
 
 Ask for a deck in **Consult**, from Maya, or with **Deck** on the answer. The deck starts from **your project's
-own documents** (the kick-off notes, the client's data, the earlier answer) and uses the web only for outside
-facts such as benchmarks and rules. Every claim carries a citation, and the sources are listed at the end.
+own documents** (the kick-off notes, the client's data, and the answer you name, such as "the answer to #231")
+and uses the web only for outside facts such as benchmarks and rules. Every claim carries a citation, and the
+sources are listed at the end.
 
 ![A board deck](img/10-deck.jpg)
 

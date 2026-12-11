@@ -4253,17 +4253,27 @@ jobs:
                     if q["key"] == "depth":
                         q["why"] = "Deep runs a research model on the web for several minutes and uses far more credits"
 
-    def project_documents(workspace: str | None) -> list[tuple[str, str]]:
-        """The project's own documents, newest text of each, for work done on the hub: what the client gave and
-        what was answered before. Skills are not documents of the client."""
-        out = []
+    def project_documents(workspace: str | None, t: dict | None = None) -> list[tuple[str, str]]:
+        """The project's own documents, newest text of each, for work done on the hub (task `t`): what the client
+        gave, all of it first; then what was answered before, the newest first. An earlier answer to this same
+        question is left out unless the question names it: asked again, it is worked out afresh, not copied.
+        Skills are not documents of the client."""
+        from . import consult, research
+        again = consult.doc_name(t["title"].split(": ", 1)[-1], 0).split(" - ", 1)[-1] if t else None
+        named = set(re.findall(r"#(\d+)", (t or {}).get("detail", "").split("\n\n" + intake.SCOPE_HEAD)[0]))
+        given, past = [], []
         for a in store.list_artifacts(workspace) if workspace else []:
             if a["kind"] == "skill" or not a["versions"]:
                 continue
             body = store.skill_text(a["id"], a.get("current_version") or a["versions"][-1]["version"])
-            if body.strip():
-                out.append((f"{a['name']} ({a['kind']})", body))
-        return out[:12]
+            if not body.strip():
+                continue
+            if not research.earlier(a["name"]):
+                given.append((f"{a['name']} ({a['kind']})", body))
+            elif a["name"].split(" - ", 1)[-1] != again or research.answer_to(a["name"]) in named:
+                past.append((a["versions"][-1]["created_at"], f"{a['name']} ({a['kind']})", body))
+        past.sort(key=lambda d: (research.answer_to(d[1]) not in named, -d[0]))     # the named ones are kept
+        return given[:12] + [(n, b) for _, n, b in past[:8]]
 
     async def research_on_hub(tid: int, cfg: dict) -> None:
         """Do a researched deck on the hub: the task is held by the hub while it runs; if it fails, it goes back
@@ -4278,10 +4288,10 @@ jobs:
             store.note(tid, what)
         try:
             text = await asyncio.to_thread(research.on_hub, cfg, asked, scope, app.state.http_transport, alive,
-                                           project_documents(t["workspace"]), told)
+                                           project_documents(t["workspace"], t), told)
             said, more = research.summary(text), " ".join(told)
-            if more:
-                said = (said[:max(0, 590 - len(more))].rstrip() + " " + more).strip()
+            if more:        # how it was done is said whole; what the answer says gives way, at a word
+                said = (coach.cut(said, max(40, 598 - len(more))) + " " + more).strip()
             await consult_answered(store.require_task(tid), text, said, "", HUB)
         except Exception as e:  # noqa: BLE001  any failure hands the work to an agent instead
             if await wait_for_allowance(tid, e, "research"):

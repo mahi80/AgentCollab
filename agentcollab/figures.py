@@ -1,0 +1,428 @@
+"""Figures checked by arithmetic: what a model wrote about money and about groups, against what the client's own
+data comes to.
+
+A model that multiplies million SCM by rupees per SCM lands a factor of ten out as often as not, repeats the slip
+in its headings, and names "the worst zones" from the rows it happened to see. None of that is a matter of
+judgement: the sums of every row are known (extract.table_summary), the price is the client's, and a document's
+own working either holds or does not. So it is checked here, put right where arithmetic alone can do it, and said
+where it cannot.
+"""
+from __future__ import annotations
+
+import math
+import re
+
+from .extract import BIG
+
+_NUM = r"(\d[\d,]*(?:\.\d+)?)"
+_NUM_ONLY = re.compile(r"\d[\d,]*(?:\.\d+)?")
+_VOL = re.compile(_NUM + r"\s*(MMSCMD?|million\s+SCM|M\s?SCM|mn\s+SCM|lakh\s+SCM|crore\s+SCM)\b", re.I)
+_CUR = r"(?:₹|\b(?:Rs\.?|INR))"       # "Rs" as a word: not the end of "customers"
+_RS = re.compile(_CUR + r"\s*" + _NUM + r"\s*(crore|cr\b|lakh|million|mn\b|billion|bn\b)", re.I)
+# a price of gas as a client writes it: "₹28/SCM", "Rs. 28 per SCM", "28.0 rupees per SCM"
+_PRICE = re.compile(r"(?:" + _CUR + r"\s*" + _NUM + r"|" + _NUM + r"\s*(?:rupees?|Rs\.?|INR))\s*(?:/|per\s+|a\s+)"
+                    r"\s*SCM\b", re.I)
+SCALE = {"mmscm": 1e6, "mmscmd": 1e6, "million scm": 1e6, "m scm": 1e6, "mscm": 1e6, "mn scm": 1e6,
+         "lakh scm": 1e5, "crore scm": 1e7, "scm": 1.0, "crore": 1e7, "cr": 1e7, "lakh": 1e5, "million": 1e6,
+         "mn": 1e6, "billion": 1e9, "bn": 1e9, "": 1.0}
+# a table's columns, by what their headers say they hold
+_VOL_HEAD = re.compile(r"\b(MMSCMD?|million\s+SCM|M\s?SCM|mn\s+SCM|lakh\s+SCM|crore\s+SCM|SCM)\b", re.I)
+_RS_HEAD = re.compile(r"(?:₹|\b(?:Rs\.?|INR|rupees?))\s*\(?\s*(crore|cr|lakh|million|mn|billion|bn)?\b", re.I)
+_PER = re.compile(r"(?:/|\bper\b)\s*\(?\s*(?:MM)?SCM", re.I)
+_ROW = re.compile(r"^\s*\|")
+_RULE = re.compile(r"^\s*\|[\s:|-]+\|?\s*$")
+_HEADING = re.compile(r"^\s*#{1,6}\s")
+# money that is not the worth of the gas beside it: what a remedy costs
+_SPENT = re.compile(r"\b(capex|opex|invest\w*|budget\w*|outlay|spend\w*|fees?)\b", re.I)
+
+
+def _n(x: str) -> float:
+    return float(x.replace(",", ""))
+
+
+def _amount(x: float) -> str:
+    """A number as a document writes it: two decimals at most, none it does not need."""
+    return f"{x:,.0f}" if abs(x) >= 1000 else f"{x:,.2f}".rstrip("0").rstrip(".")
+
+
+def _rupees(x: float) -> str:
+    return f"₹{x / 1e7:,.2f} crore" if abs(x) >= 1e7 else f"₹{x / 1e5:,.2f} lakh" if abs(x) >= 1e5 else f"₹{x:,.0f}"
+
+
+def prices_in(text: str) -> set[float]:
+    """The prices per SCM a text states."""
+    return {_n(a or b) for a, b in _PRICE.findall(text or "")} - {0.0}
+
+
+def _near(x: float, y: float, by: float) -> bool:
+    return bool(y) and abs(x / y - 1) <= by
+
+
+def _tied(line: str, a: tuple[int, int], b: tuple[int, int]) -> bool:
+    """Do a volume and a value stand together on a line, as a figure and its worth do: a few words between them
+    at most (the price it is worked out at does not count), and no other sentence or sum of money."""
+    lo, hi = sorted((a, b))
+    gap = re.sub(r"[×x*]\s*(?:₹|Rs\.?|INR)\s*[\d.,]+(?:\s*(?:/|per)\s*SCM)?", "", line[lo[1]:hi[0]])
+    return len(gap) <= 40 and not re.search(r"[.;]\s|₹|\bRs\b|\bINR\b", gap)
+
+
+def _tables(lines: list[str]) -> list[tuple[int, list[int]]]:
+    """The Markdown tables in a text: (the header's line, its rows' lines)."""
+    out, i = [], 0
+    while i < len(lines):
+        if _ROW.match(lines[i]) and not _RULE.match(lines[i]):
+            j = i + 1
+            while j < len(lines) and _ROW.match(lines[j]):
+                j += 1
+            rows = [k for k in range(i + 1, j) if not _RULE.match(lines[k])]
+            if rows:
+                out.append((i, rows))
+            i = j
+        else:
+            i += 1
+    return out
+
+
+def _cells(line: str) -> list[tuple[int, int]]:
+    """Where each cell of a table's row lies in its line."""
+    bars = [m.start() for m in re.finditer(r"\|", line)]
+    return [(a + 1, b) for a, b in zip(bars, bars[1:], strict=False)]
+
+
+def _figure(line: str, span: tuple[int, int]) -> tuple[float, int, int] | None:
+    """A cell's one number, and where it lies: None when the cell holds words, a range or nothing."""
+    cell = line[span[0]:span[1]]
+    found = list(re.finditer(r"\d[\d,]*(?:\.\d+)?", cell))
+    if len(found) != 1 or re.search(r"[A-Za-z%]", re.sub(r"Rs\.?|INR", "", cell)):
+        return None
+    m = found[0]
+    return _n(m.group(0)), span[0] + m.start(), span[0] + m.end()
+
+
+def money(text: str, prices: set[float], anchors: tuple = ()) -> list[dict]:
+    """Rupee figures that arithmetic says are wrong. Each: {"line", "at": (from, to) in the line, "old", "new":
+    the figure put right, or None where arithmetic alone cannot tell, "msg"}.
+
+    Checked: a value beside the volume it is the worth of (volume × price, where a model slips a factor of ten);
+    a table whose value column is ten times its volume column at the price; the same wrong figure repeated on a
+    line with no working; and a heading's figure ten times one the document works out elsewhere (`anchors`: what
+    the client's own totals are worth, as (rupees, how it is worked out))."""
+    if not prices:
+        return []
+    lines = text.splitlines()
+    out: list[dict] = []
+    good: list[tuple[float, str]] = list(anchors)       # values that hold, with their working
+    bad: list[tuple[float, float, str, bool]] = []      # (as written, as it should be, its working, certain)
+    loose: list[tuple[int, re.Match]] = []              # values with no working beside them
+    in_table = {k for _, rows in _tables(lines) for k in rows}
+    known: list[float] = []         # what a table's rows come to, where the table's arithmetic holds
+    tenfold: set[int] = set()       # the tables (by their header's line) whose values are all ten times out
+    for i, line in enumerate(lines):
+        vols = [(m.group(0), _n(m.group(1)) * SCALE[" ".join(m.group(2).lower().split())], m.span())
+                for m in _VOL.finditer(line)]
+        for m in _RS.finditer(line):
+            unit = m.group(2).lower().rstrip(".")
+            said = _n(m.group(1)) * SCALE[unit]
+            if not said or _SPENT.search(line[max(0, m.start() - 30):m.start()]):
+                continue                    # what a remedy costs is not the worth of the gas beside it
+            fits = [(v, scm, p, at) for v, scm, at in vols for p in prices if scm * p]
+            ok = [(v, scm, p) for v, scm, p, _ in fits if 0.85 <= said / (scm * p) <= 1.15]
+            if ok:
+                v, scm, p = ok[0]
+                good.append((scm * p, f"{v} × ₹{p:g} per SCM"))
+                continue
+            off = [(v, scm, p, k, at) for v, scm, p, at in fits for k in (0.1, 10, 0.01, 100)
+                   if 0.85 <= said / (scm * p * k) <= 1.15]
+            if not off:
+                if i not in in_table:
+                    loose.append((i, m))
+                continue
+            v, scm, p, k, at = off[0]
+            # certain when it is a power of ten out to the digit, one volume explains it, and the two stand
+            # together as a figure and its worth do ("9 MMSCM/year (₹250 Cr)"), not in two halves of a sentence
+            sure = (_near(said, scm * p * k, 0.025) and _tied(line, at, m.span())
+                    and all(_near(s2 * p2, scm * p, 0.01) for _, s2, p2, *_ in off))
+            why = f"{v} × ₹{p:g} per SCM"
+            bad.append((said, scm * p, why, sure))
+            out.append({"line": i, "at": m.span(1), "old": m.group(0),
+                        "new": _amount(scm * p / SCALE[unit]) if sure else None,
+                        "msg": f"{why} = ₹{scm * p / 1e7:,.2f} crore, but the line says {m.group(0)}: "
+                               f"\"{line.strip()[:160]}\""})
+    for head, rows in _tables(lines):
+        spans = _cells(lines[head])
+        names = [lines[head][a:b].strip(" *") for a, b in spans]
+        vol_at = [(j, SCALE[" ".join(m.group(1).lower().split())]) for j, c in enumerate(names)
+                  if (m := _VOL_HEAD.search(c)) and not _RS_HEAD.search(c) and not _PER.search(c)]
+        rs_at = [(j, SCALE[(m.group(1) or "").lower()]) for j, c in enumerate(names)
+                 if (m := _RS_HEAD.search(c)) and not _PER.search(c)]
+        for rj, rscale in rs_at:
+            judged = []              # per volume column: the rows, each with how far out its value is
+            for vj, vscale in vol_at:
+                seen = []
+                for k in rows:
+                    at = _cells(lines[k])
+                    if max(vj, rj) >= len(at):
+                        continue
+                    v, r = _figure(lines[k], at[vj]), _figure(lines[k], at[rj])
+                    if not v or not r or not v[0] or not r[0]:
+                        continue
+                    scm, said = v[0] * vscale, r[0] * rscale
+                    p = min(prices, key=lambda q: abs((x := math.log10(said / (scm * q))) - round(x)))
+                    f = next((f for f in (1, 10, 0.1, 100, 0.01)
+                              if _near(said, scm * p * f, 0.15 if f == 1 else 0.05)), None)
+                    seen.append((k, f, scm, p, said, r))
+                judged.append(seen)
+            # the column is the worth of a volume column when at least half its rows (two or more) come to that
+            # volume × the price: then only the odd row out is wrong. Failing that, a column of which half the
+            # rows are out by the same power of ten is that column, slipped throughout
+            found = None
+            for seen in judged:
+                right = [s for s in seen if s[1] == 1]
+                if len(right) >= max(2, (len(seen) + 1) // 2):
+                    found = [s for s in seen if s[1] not in (1, None)]
+                    known += [s[4] for s in right]
+                    break
+            for seen in judged if found is None else []:
+                f = next((f for f in (10, 0.1, 100, 0.01)
+                          if sum(1 for s in seen if s[1] == f) >= max(2, (len(seen) + 1) // 2)), None)
+                if f:
+                    found = [s for s in seen if s[1] == f]
+                    if f == 10:
+                        tenfold.add(head)
+                    break
+            for k, _f, scm, p, said, r in found or []:
+                why = f"{scm / 1e6:g} MMSCM × ₹{p:g} per SCM"
+                bad.append((said, scm * p, why, True))
+                out.append({"line": k, "at": (r[1], r[2]), "old": lines[k][r[1]:r[2]],
+                            "new": _amount(scm * p / rscale),
+                            "msg": f"{why} = ₹{scm * p / 1e7:,.2f} crore, but the table's column "
+                                   f"\"{names[rj]}\" says {lines[k][r[1]:r[2]]}: \"{lines[k].strip()[:160]}\""})
+    holds = good + [(b[1], b[2]) for b in bad]            # what the document's own working comes to
+    slipped: dict[int, tuple[str, float]] = {}           # a heading's figure that is certainly out, and by how much
+    rest: list[tuple[int, re.Match, float, str]] = []
+    for i, m in loose:
+        unit = m.group(2).lower().rstrip(".")
+        said = _n(m.group(1)) * SCALE[unit]
+        twin = next((b for b in bad if _near(said, b[0], 0.005)), None)
+        if twin:            # the same figure as one that is wrong where its working is shown: in a title or a
+            sure = twin[3] and bool(_HEADING.match(lines[i]))       # heading it restates it; elsewhere, it may
+            out.append({"line": i, "at": m.span(1), "old": m.group(0),      # be another thing of the same size
+                        "new": _amount(twin[1] / SCALE[unit]) if sure else None,
+                        "msg": f"{m.group(0)} is the figure that is wrong where it is worked out ({twin[2]} = "
+                               f"₹{twin[1] / 1e7:,.2f} crore): \"{lines[i].strip()[:160]}\""})
+            if sure:
+                slipped.setdefault(i, (m.group(0), said / twin[1]))
+            continue
+        if not _HEADING.match(lines[i]):
+            continue
+        # a heading restates what the document works out: ten times a worked-out value is that value, slipped
+        tenth = [] if any(_near(said, g, 0.015) for g, _ in holds) else sorted(
+            ((abs(said / (g * 10) - 1), g, why) for g, why in holds if _near(said, g * 10, 0.015)),
+            key=lambda t: t[0])
+        if tenth:
+            _, g, why = tenth[0]
+            out.append({"line": i, "at": m.span(1), "old": m.group(0), "new": _amount(g / SCALE[unit]),
+                        "msg": f"{m.group(0)} is ten times ₹{g / 1e7:,.2f} crore, which is what {why} comes to: "
+                               f"\"{lines[i].strip()[:160]}\""})
+            slipped.setdefault(i, (m.group(0), 10.0))
+        else:
+            rest.append((i, m, said, unit))
+    for w in out:           # a heading's figure wrong beside its own working counts as well
+        if w["new"] and _HEADING.match(lines[w["line"]]) and w["line"] not in slipped:
+            was, now = _n(_NUM_ONLY.search(w["old"]).group(0)), _n(w["new"])
+            if now and _near(was / now, 10, 0.025):
+                slipped[w["line"]] = (w["old"], 10.0)
+    known += [g for g, _ in holds]
+    for i, m, said, unit in rest:
+        # the other figures of a heading in which one is ten times out. A heading lists like with like (the
+        # levers' values, one after another), so the slip is likely the same: certain where the heading stands
+        # over a table that is ten times out throughout, or where a tenth of the figure is what the document
+        # works out and the figure itself is not
+        if i not in slipped or not _near(slipped[i][1], 10, 0.025):
+            continue
+        as_is, a_tenth = (any(_near(x, k, 0.06) for k in known) for x in (said, said / 10))
+        if as_is and not a_tenth and not {i + 1, i + 2} & tenfold:
+            continue
+        sure = bool({i + 1, i + 2} & tenfold) or (a_tenth and not as_is)
+        out.append({"line": i, "at": m.span(1), "old": m.group(0),
+                    "new": _amount(said / 10 / SCALE[unit]) if sure else None,
+                    "msg": f"{m.group(0)} stands in the same heading as {slipped[i][0]}, which is ten times out: "
+                           + (f"by the same slip it is ₹{said / 1e8:,.2f} crore" if sure else "check it too")
+                           + f": \"{lines[i].strip()[:160]}\""})
+    return sorted(out, key=lambda p: (p["line"], p["at"]))
+
+
+def money_problems(text: str, more: str = "", anchors: tuple = ()) -> list[str]:
+    """Rupee values that do not follow from the volume and the price: a volume in million SCM times a price per
+    SCM, put in crore, is where a model slips a factor of ten. Checked by arithmetic. `more`: where else a price
+    is stated (the client's documents)."""
+    return [p["msg"] for p in money(text, prices_in(text) | prices_in(more[:400000]), anchors)]
+
+
+def put_right(text: str, problems: list[dict]) -> tuple[str, list[str]]:
+    """The text with each figure arithmetic can put right put right, and what was changed."""
+    lines, done = text.splitlines(), []
+    for p in sorted((p for p in problems if p["new"]), key=lambda p: (p["line"], p["at"]), reverse=True):
+        a, b = p["at"]
+        line = lines[p["line"]]
+        if line[a:b] and line[a:b] != p["new"]:
+            lines[p["line"]] = line[:a] + p["new"] + line[b:]
+            done.append(p["msg"].split(": \"")[0])
+    return "\n".join(lines), done[::-1]
+
+
+def worth(totals: list[dict], groups: list[dict], prices: set[float]) -> tuple[str, tuple]:
+    """What the client's volumes are worth at the client's own price, worked out here, for the writer to use as
+    they are; and the totals among them as anchors for checking what is written. Only where the client's
+    documents state one price: with two, which one a volume is worth is a judgement."""
+    if len(prices) != 1:
+        return "", ()
+    p = next(iter(prices))
+    lines, anchors = [], []
+    for t in totals:
+        if t["unit"].upper() == "SCM" and t["total"] > 0:
+            lines.append(f"Sheet {t['sheet']}, {t['name']}: {t['total'] / 1e6:,.2f} MMSCM = {_rupees(t['total'] * p)}")
+            if not any(_near(t["total"] * p, a, 0.001) for a, _ in anchors):
+                anchors.append((t["total"] * p, f"{t['total'] / 1e6:,.2f} MMSCM ({t['name']}) × ₹{p:g} per SCM"))
+    for g in groups:
+        if g["unit"].upper() != "SCM" or g.get("total", 0) <= 0:
+            continue
+        vals = list(g["sums"].values())
+        if len(vals) <= BIG:
+            lines.append(f"Sheet {g['sheet']}, {g['measure']} by {g['column']}: " + "; ".join(
+                f"{k} {v / 1e6:,.2f} MMSCM = {_rupees(v * p)}" for k, v in g["sums"].items()))
+        else:
+            lines.append(f"Sheet {g['sheet']}, {g['measure']} of the largest of the {len(vals)} in {g['column']}: "
+                         + "; ".join(f"the {n} largest {sum(vals[:n]) / 1e6:,.2f} MMSCM = {_rupees(sum(vals[:n]) * p)}"
+                                     for n in (5, 10, 15, 20) if n < len(vals)))
+    if not lines:
+        return "", ()
+    return ("--- Money, worked out here from the client's own price (use these figures as they are; do not "
+            f"multiply the units again) ---\nThe client's price is ₹{p:g} per SCM, so 1 MMSCM (a million SCM) is "
+            f"₹{p / 10:g} crore: MMSCM × {p / 10:g} = ₹ crore.\n" + "\n".join(lines) + "\n\n", tuple(anchors))
+
+
+# a line that ranks groups, or says which of them hold the problem ("North, Central and West contribute 45%")
+_WORST = re.compile(r"\b(worst|highest|largest|biggest|most|top|leading|heaviest|greatest|contribut\w*|account\w*"
+                    r"|concentrat\w*|bulk|majority|hot ?spots?|drive|driv\w+|focus|priority|priorit\w+)\b|%", re.I)
+# a ranking is checked against the sums only where the line is about what they measure (gas lost), not about
+# something else counted by the same groups ("Central 83 leaks, 269 hours of repair")
+_OTHER_MEASURE = re.compile(r"\b(leaks?|hours?|repairs?|complaints?|connections?|customers?|meters? read)\b", re.I)
+# a line that ranks by the rate (the loss as a share of each group's own intake), not by the volume lost
+_RATE = re.compile(r"\b(rates?|percentages?|per ?cent)\b|\bin % terms\b|\bby %|% ?UFG\b|\bUFG ?%|\bloss ?%", re.I)
+# a group's name with its own percentage straight after it: a listing, each with its figure, not a choice of some
+_OWN_PCT = re.compile(r"^\s*(?:zones?|areas?|regions?)?\s*[:(=–—-]?\s*~?\d+(?:\.\d+)?\s*%", re.I)
+_TOP = re.compile(r"\b(top|worst|largest|biggest|highest)\b", re.I)
+_LOSS = re.compile(r"\b(loss(?:es)?|lost|UFG|unaccounted|difference|gap|shrinkage|shortfall)\b", re.I)
+_SHARE = re.compile(r"(\d+(?:\.\d+)?)\s*%\s+of\s+(?:the\s+|total\s+|all\s+|annual\s+|network\s+|overall\s+)*"
+                    r"(?:UFG|loss(?:es)?|lost|unaccounted|leak\w*|difference|gap|shrinkage|shortfall|total)\b", re.I)
+
+
+_TIME = re.compile(r"^(months?|dates?|years?|weeks?|days?|quarters?|periods?)$", re.I)
+_BREAK = re.compile(r"[;:.!?]\s|\s[—–-]\s")
+
+
+def _count(column: str) -> re.Pattern:
+    """How a line says how many of a grouping it means: "15 DRSs", "the 15 worst DRSs", "15 of 156 DRSs", "top 15
+    DRS"."""
+    return re.compile(rf"\b(?:(\d{{1,4}})\s+(?:of\s+(?:the\s+)?\d+\s+)?(?:(?:worst|largest|biggest|top|highest"
+                      rf"|main|leading)[- ]+)?|(?:top|worst|largest|biggest)[- ]+(\d{{1,4}})\s+)"
+                      rf"{re.escape(column)}(?:s|es)?\b", re.I)
+
+
+def _nth(n: int) -> str:
+    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
+def group_problems(text: str, groups: list[dict]) -> list[str]:
+    """What a draft says about groups (zones, stations…) that the sums from every row of the client's data do not
+    bear out: a group's volume more than 5% off its sum; "the worst zones" naming others than the largest; "the
+    15 worst stations hold 45%" where the 15 largest hold less; a list of the largest that names others. The
+    sums are arithmetic; a model's sample, or an earlier answer it copied, is not."""
+    out: list[str] = []
+    for g in groups:
+        if g["unit"].upper() != "SCM" or len(g["sums"]) < 2:
+            continue
+        keys = sorted(g["sums"], key=len, reverse=True)
+        find = re.compile("|".join(rf"(?<!\w){re.escape(k)}(?!\w)" for k in keys), re.I)
+        lower = {k.lower(): k for k in keys}
+        order, vals = list(g["sums"]), list(g["sums"].values())
+        total = sum(vals)
+        rates = g.get("rates") or {}
+        by_rate = sorted(rates, key=lambda k: -rates[k]) if len(rates) == len(order) else []
+        few = len(order) <= BIG
+        count = _count(g["column"])
+        # the long groupings of the same sheet whose members each sit in one of these groups (stations in zones)
+        longs = [(L, _count(L["column"])) for L in groups if L is not g and L["sheet"] == g["sheet"]
+                 and L["unit"].upper() == "SCM" and g["column"] in (L.get("within") or {})]
+        for line in text.splitlines():
+            said_n = [int(m.group(1) or m.group(2)) for m in count.finditer(line)]
+            # however they are chosen, no N of a grouping hold more of the whole than its N largest do ("6 months"
+            # is a length of time, not six of the months)
+            for m in count.finditer(line) if not _TIME.match(g["column"]) else []:
+                n = int(m.group(1) or m.group(2))
+                share = _SHARE.search(line, m.end())
+                if not share or not 2 <= n < len(order) or total <= 0 \
+                        or share.start() - m.end() > 80 or _BREAK.search(line[m.end():share.start()]):
+                    continue        # no share said of them, or it is said of something else further on
+                most = 100 * sum(vals[:n]) / total
+                if float(share.group(1)) > most + max(3.0, 0.1 * most):
+                    out.append(f"The {n} largest of the {len(order)} in {g['column']} hold {most:.1f}% of the "
+                               f"{g['measure']} ({sum(vals[:n]) / 1e6:,.2f} of {total / 1e6:,.2f} million SCM), "
+                               f"and no {n} of them can hold more; the line says {share.group(1)}%: "
+                               f"\"{line.strip()[:160]}\"")
+            named = [(lower[mt.group(0).lower()], mt.end()) for mt in find.finditer(line)]
+            if not named:
+                continue
+            names = list(dict.fromkeys(k for k, _ in named))
+            if not few:
+                # a list of the largest: each one named is among them
+                if len(names) >= 3 and _TOP.search(line) and _LOSS.search(line) and not _OTHER_MEASURE.search(line):
+                    n = max([*said_n, len(names)])
+                    ranked = by_rate if _RATE.search(line) and by_rate else order
+                    out_of = [k for k in names if ranked.index(k) >= n]
+                    if out_of:
+                        out.append(f"The {n} largest in {g['column']} by {g['measure']}"
+                                   + (" as a rate" if ranked is by_rate else "") + " are "
+                                   + ", ".join(ranked[:n]) + "; the line also names "
+                                   + ", ".join(f"{k} ({_nth(ranked.index(k) + 1)})" for k in out_of)
+                                   + f": \"{line.strip()[:160]}\"")
+                continue
+            for key, end in named:
+                v = _VOL.match(line[end:end + 40].lstrip(" :–-—(|"))
+                if not v:
+                    continue
+                said = _n(v.group(1)) * SCALE[" ".join(v.group(2).lower().split())]
+                real = g["sums"][key]
+                if real and abs(said / real - 1) > 0.05:
+                    out.append(f"{key} in {g['column']}: the data gives {real / 1e6:,.2f} million SCM "
+                               f"({g['measure']}), the line says {v.group(0)}: \"{line.strip()[:160]}\"")
+            if _OTHER_MEASURE.search(line):
+                continue
+            # "the 15 worst stations are in North and Central": judged by where those stations are, and a group
+            # named for them holds at least one
+            of = next(((L, int(c.group(1) or c.group(2))) for L, find_n in longs
+                       if (c := find_n.search(line)) and (_TOP.search(line) or _LOSS.search(line))), None)
+            if of:
+                L, n = of
+                sit = [L["within"][g["column"]].get(k) for k in list(L["sums"])[:n]]
+                none = [k for k in names if k not in sit]
+                if none and 2 <= n < len(L["sums"]):
+                    out.append(f"The {n} largest in {L['column']} by {L['measure']} sit in "
+                               + ", ".join(f"{z} ({sit.count(z)})" for z in sorted(
+                                   dict.fromkeys(z for z in sit if z), key=lambda z: -sit.count(z)))
+                               + f"; none of them is in {', '.join(none)}: \"{line.strip()[:160]}\"")
+                continue
+            if len(names) < 2 or len(names) == len(order) or not _WORST.search(line) \
+                    or sum(1 for _, end in named if _OWN_PCT.match(line[end:end + 24])) >= 2:
+                continue        # nothing singled out, or each listed with its own percentage
+            if _RATE.search(line) and by_rate:
+                if set(names) != set(by_rate[:len(names)]):
+                    top = ", ".join(f"{k} {rates[k]:.2f}%" for k in by_rate[:len(names) + 1])
+                    out.append(f"By {g['column']} the data's highest rates ({g['measure']} as a share) are {top}; "
+                               f"the line names {', '.join(names)}: \"{line.strip()[:160]}\"")
+            elif set(names) != set(order[:len(names)]):
+                top = ", ".join(f"{k} {g['sums'][k] / 1e6:,.2f} million SCM" for k in order[:len(names) + 1])
+                out.append(f"By {g['column']} the data's largest ({g['measure']}) are {top}; the line names "
+                           f"{', '.join(names)}: \"{line.strip()[:160]}\"")
+    return list(dict.fromkeys(out))

@@ -8,6 +8,9 @@ Two ways it gets done:
   A research asked for as "Deep" goes to a deep-research model instead, where the hub has one (through OpenRouter):
   one call that searches and reads for minutes and names the pages it used. It is sent the question only, never
   the project's documents; the deck is still written, and its figures checked, here.
+  What the hub writes is checked by arithmetic against the client's own data (figures.py): the model is asked to
+  correct what was found, what arithmetic alone can put right is put right, and what is left is said in the
+  document. An earlier answer is passed on to the writer only when the question names it or its figures hold.
 Either way the result is one Markdown document: a `##` section per slide, a "Notes:" paragraph for what the
 presenter says, citations as [n], and a Sources section; the deck and the PDF are made from it (deck.py).
 """
@@ -20,6 +23,8 @@ import threading
 import time
 
 import httpx
+
+from . import figures
 
 MARK = "- Research and a deck:"         # how a task's scope says it wants this (intake.brief)
 
@@ -179,6 +184,21 @@ PROJECT_RULE = ("This work is for the client of this project. The project's own 
                 "what others did), and never write about another company, city or country as if it were this "
                 "client. Outside facts come from the client's own country and industry; leave out any web source "
                 "about another country unless the question asks for a comparison abroad.")
+EARLIER_RULE = ("An earlier answer among the documents is there for what was asked and concluded before, not as a "
+                "source of figures. Write this document afresh, with its own title and its own structure for "
+                "this question, and take every figure, ranking and list again from the client's data and the "
+                "sums and the money worked out from it; where an earlier answer says otherwise, it was wrong.")
+DEEP_RULE = ("The research was a deep one, and its sources are numbered below: build the evidence on them. Take "
+             "the outside facts (benchmarks, what the regulator requires, what others achieved and how, costs "
+             "and technology) from its findings, each with its [n]; a slide of evidence that rests on the "
+             "project's documents alone wastes it.")
+KEEP_EARLIER = 2          # earlier answers the writer is given, besides any the question names
+CORRECT = ("You correct a consulting document. Return the whole document in Markdown, with only what is listed "
+           "below changed: each wrong figure put right, and every figure worked out from it recomputed (1 MMSCM = "
+           "10^6 SCM; 1 crore = 10^7 rupees, so MMSCM × ₹ per SCM ÷ 10 = ₹ crore), in the title and the headings "
+           "too; each figure, ranking or list of a zone, station or other group set to the data's as given; each "
+           "line about another country removed, and nothing put in its place that is not in the project's "
+           "documents. Keep its citations. Reply with the document only.")
 
 
 # Countries a web source may be about, with what names them on a page: their people, and the companies a search
@@ -248,84 +268,19 @@ def _foreign_lines(text: str, home: str) -> list[str]:
     return out
 
 
-_VOL = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(MMSCMD?|million\s+SCM|M\s?SCM|mn\s+SCM|lakh\s+SCM|crore\s+SCM)\b", re.I)
-_RS = re.compile(r"(?:₹|Rs\.?|INR)\s*(\d[\d,]*(?:\.\d+)?)\s*(crore|cr\b|lakh|million|mn\b|billion|bn\b)", re.I)
-_PRICE = re.compile(r"(?:₹|Rs\.?|INR)\s*(\d+(?:\.\d+)?)\s*(?:/|per\s+)\s*(?:SCM|scm)\b", re.I)
-SCALE = {"mmscm": 1e6, "mmscmd": 1e6, "million scm": 1e6, "m scm": 1e6, "mscm": 1e6, "mn scm": 1e6,
-         "lakh scm": 1e5, "crore scm": 1e7, "crore": 1e7, "cr": 1e7, "lakh": 1e5, "million": 1e6, "mn": 1e6,
-         "billion": 1e9, "bn": 1e9}
+_EARLIER = re.compile(r"^(Consulting|Deck|Simulation) #(\d+) - ")
 
 
-def _n(x: str) -> float:
-    return float(x.replace(",", ""))
+def earlier(name: str) -> bool:
+    """Is a document of the project an answer given before (a consulting answer, a deck, a rehearsal), not
+    something the client gave?"""
+    return bool(_EARLIER.match(name or ""))
 
 
-def money_problems(text: str, more: str = "") -> list[str]:
-    """Rupee values that do not follow from the volume and the price on the same line: a volume in million SCM
-    times a price per SCM, put in crore, is where a model slips a factor of ten. Checked by arithmetic."""
-    prices = {_n(p) for p in _PRICE.findall(text + "\n" + more[:200000])}
-    if not prices:
-        return []
-    out = []
-    for line in text.splitlines():
-        vols, values = _VOL.findall(line), _RS.findall(line)
-        if not vols or not values:
-            continue
-        scms = [(v, vu, _n(v) * SCALE[" ".join(vu.lower().split())]) for v, vu in vols]
-        for r, ru in values:
-            said = _n(r) * SCALE[ru.lower().rstrip(".")]
-            if not said or any(0.85 <= said / (scm * p) <= 1.15 for *_, scm in scms for p in prices if scm * p):
-                continue
-            off = [(v, vu, scm, p) for v, vu, scm in scms for p in prices for k in (0.1, 10, 0.01, 100)
-                   if scm * p and 0.85 <= said / (scm * p * k) <= 1.15]
-            if off:
-                v, vu, scm, p = off[0]
-                out.append(f"{v} {vu} × ₹{p:g} per SCM = ₹{scm * p / 1e7:,.2f} crore, but the line says ₹{r} {ru}: "
-                           f"\"{line.strip()[:160]}\"")
-    return out
-
-
-# a line that ranks groups, or says which of them hold the problem ("North, Central and West contribute 45%")
-_WORST = re.compile(r"\b(worst|highest|largest|biggest|most|top|leading|heaviest|greatest|contribut\w*|account\w*"
-                    r"|concentrat\w*|bulk|majority|hot ?spots?|drive|driv\w+|focus|priority|priorit\w+)\b|%", re.I)
-EARLIER = ("Consulting", "Deck", "Simulation")
-# a ranking is checked against the sums only where the line is about what they measure (gas lost), not about
-# something else counted by the same groups ("Central 83 leaks, 269 hours of repair")
-_OTHER_MEASURE = re.compile(r"\b(leaks?|hours?|repairs?|complaints?|connections?|customers?|meters? read)\b", re.I)
-
-
-def group_problems(text: str, groups: list[dict]) -> list[str]:
-    """What a draft says about groups (zones, stations…) that the sums from every row of the client's data do not
-    bear out: a group's volume more than 5% off its sum, or "the worst zones" naming others than the largest. The
-    sums are arithmetic; a model's sample, or an earlier answer it copied, is not."""
-    out: list[str] = []
-    for g in groups:
-        if g["unit"].upper() != "SCM" or len(g["sums"]) < 2:
-            continue
-        keys = sorted(g["sums"], key=len, reverse=True)
-        find = re.compile("|".join(rf"(?<!\w){re.escape(k)}(?!\w)" for k in keys), re.I)
-        order = list(g["sums"])
-        for line in text.splitlines():
-            named = [(mt.group(0), mt.end()) for mt in find.finditer(line)]
-            if not named:
-                continue
-            names = list(dict.fromkeys(next(k for k in keys if k.lower() == n.lower()) for n, _ in named))
-            for (_, end), key in zip(named, (next(k for k in keys if k.lower() == n.lower()) for n, _ in named),
-                                     strict=True):
-                v = _VOL.match(line[end:end + 40].lstrip(" :–-—(|"))
-                if not v:
-                    continue
-                said = _n(v.group(1)) * SCALE[" ".join(v.group(2).lower().split())]
-                real = g["sums"][key]
-                if real and abs(said / real - 1) > 0.05:
-                    out.append(f"{key} in {g['column']}: the data gives {real / 1e6:,.2f} million SCM "
-                               f"({g['measure']}), the line says {v.group(0)}: \"{line.strip()[:160]}\"")
-            if len(names) >= 2 and _WORST.search(line) and not _OTHER_MEASURE.search(line) \
-                    and set(names) != set(order[:len(names)]):
-                top = ", ".join(f"{k} {g['sums'][k] / 1e6:,.2f} million SCM" for k in order[:len(names) + 1])
-                out.append(f"By {g['column']} the data's largest ({g['measure']}) are {top}; the line names "
-                           f"{', '.join(names)}: \"{line.strip()[:160]}\"")
-    return list(dict.fromkeys(out))
+def answer_to(name: str) -> str:
+    """The number of the task an earlier answer answered ("250" of "Consulting #250 - …"), or ""."""
+    m = _EARLIER.match(name or "")
+    return m.group(2) if m else ""
 
 
 # ---------- a deep research: one call to a model that searches and reads for minutes ----------
@@ -517,32 +472,67 @@ def _go_deep(client: httpx.Client, cfg: dict, question: str, home: str, key: str
     return True
 
 
+def _body(text: str | None) -> str:
+    """A written document without what is added here: from its title on, up to its own list of sources."""
+    text = (text or "").strip()
+    start = text.find("# ")
+    text = text[start:] if 0 <= start < 600 else text
+    return re.sub(r"\n```\s*$", "", re.split(r"^## Sources\s*$", text, flags=re.M)[0].rstrip()).rstrip()
+
+
 def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
            project: list[tuple[str, str]] | None = None, told: list | None = None) -> str:
     """Research on the web and write the deck, on the hub's model, from the project's own documents first.
-    Raises when nothing could be found. `told`: a list that gets what the person should hear of how it was
-    researched (a deep research that ran, or did not answer)."""
+    Raises when nothing could be found. `project`: the project's documents as (name, text), what the client gave
+    and then earlier answers, newest first. `told`: a list that gets what the person should hear of how it was
+    done (a deep research that ran, or did not answer; figures put right by arithmetic)."""
     from . import extract
     project = [(n, t) for n, t in (project or []) if t.strip()]
-    groups = [g for _, t in project for g in extract.group_sums(t)]
-    # the client's data first, with its sums; what the client wrote next; earlier answers last, and marked: an
-    # earlier answer's figures are a model's, and copied forward they outlive the data they got wrong
-    project = sorted(((n, extract.table_summary(t) + t) if not n.startswith(EARLIER) else
-                      (f"{n}, an earlier answer: where its figures differ from the sums of the client's data, the "
-                       f"sums are right", t) for n, t in project),
-                     key=lambda d: (d[0].startswith(EARLIER), "--- Sums computed" not in d[1][:80]))
+    given = [(n, t) for n, t in project if not earlier(n)]             # what the client gave
+    groups: list[dict] = []
+    totals: list[dict] = []
+    summed = [(n, extract.table_summary(t, groups, totals) + t) for n, t in given]
+    # the client's own price, where the question or a document states it
+    prices = figures.prices_in(question + "\n" + "\n".join(t for _, t in given)[:400000])
+    money, anchors = figures.worth(totals, groups, prices)
+
+    def wrong_in(text: str) -> tuple[list[dict], list[str]]:
+        return (figures.money(text, prices or figures.prices_in(text), anchors),
+                figures.group_problems(text, groups))
+
+    # An earlier answer's figures are a model's, and copied forward they outlive the data they got wrong: the
+    # writer is given the ones the question names, and besides them only the newest whose figures hold against
+    # the client's data as it is now.
+    asked_for = set(re.findall(r"#(\d+)", question))
+    named, past, left = [], [], 0
+    for n, t in project:
+        if not earlier(n):
+            continue
+        if answer_to(n) in asked_for:
+            named.append((n, t))
+        elif len(past) < KEEP_EARLIER:
+            if any(wrong_in(t)):
+                left += 1
+            else:
+                past.append((n, t))
+    if left and alive:
+        alive(f"left out {left} earlier answer(s) whose figures do not hold against the client's data")
+    # the client's data first, with its sums; what the client wrote next; earlier answers last, and marked
+    project = sorted(summed, key=lambda d: "--- Sums computed" not in d[1][:80])
+    project += [(f"{n}, an earlier answer: where its figures differ from the sums of the client's data, the sums "
+                 f"are right", t) for n, t in named + past]
     home = client_country(question, project)
     keep_abroad = abroad(question)
     headers = {"Authorization": f"Bearer {cfg['key']}"} if cfg.get("key") else {}
     sources: dict[str, dict] = {}
     findings: list[str] = []
-    deep_key, named = "", 0
+    deep_key, cited_of = "", 0
     with httpx.Client(timeout=180, headers=headers, transport=transport) as client:
         if scope.get("deep") and cfg.get("deep"):      # asked for as "Deep", and the hub has a model for it
             deep_key = _deep_key(cfg, question, "" if keep_abroad else home)
             if _go_deep(client, cfg, question, "" if keep_abroad else home, deep_key, sources, findings, alive,
                         told):
-                named = len(sources)
+                cited_of = len(sources)
             else:
                 deep_key = ""
         if deep_key:
@@ -576,60 +566,86 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                              for i, s in enumerate(listed, 1))
         if alive:
             alive(f"writing the deck from {len(listed)} sources")
-        own, room = [], 40000
-        for i, (name, body) in enumerate(project, 1):
-            part = body[:min(room, 16000)]
+        own, room = [], 56000
+        for i, (name, body) in enumerate(project, 1):   # an answer the question names is given whole, like the
+            part = body[:min(room, 20000 if i <= len(given) + len(named) else 8000)]    # client's own documents
             room -= len(part)
             own.append(f"[P{i}] {name}\n{part}")
             if room <= 0:
                 break
-        mine = ("The project's own documents, the primary source; cite as [P1], [P2]:\n" + "\n\n".join(own)
-                + "\n\n") if own else ""
-        msg = _ask(client, cfg, [
+        mine = (money + "The project's own documents, the primary source; cite as [P1], [P2]:\n"
+                + "\n\n".join(own) + "\n\n") if own else ""
+        write = [
             {"role": "system", "content": rules(scope, given=True) + ("\n\n" + PROJECT_RULE if own else "")
+             + ("\n\n" + EARLIER_RULE if named or past else "") + ("\n\n" + DEEP_RULE if deep_key else "")
              + "\n\n" + _numbers()},
             {"role": "user", "content": f"The subject:\n{question[:4000]}\n\n{mine}What the searches found:\n"
-             + "\n\n".join(findings)[:30000] + f"\n\nThe sources, numbered; cite only these, as [n]:\n{numbered}"}],
-            max_tokens=8000)
-        text = (msg.get("content") or "").strip()
-        own_text = "\n".join(b for _, b in project)
-        wrong = money_problems(text, own_text) + group_problems(text, groups)
-        if not keep_abroad:
-            wrong += [f"About {home}'s client, this line writes about another country: \"{ln[:160]}\""
-                      for ln in _foreign_lines(text, home)]
-        if wrong:       # one more go with what is wrong named; arithmetic and the country are checked, not trusted
+             + "\n\n".join(findings)[:30000] + f"\n\nThe sources, numbered; cite only these, as [n]:\n{numbered}"}]
+        text = _body(_ask(client, cfg, write, max_tokens=8000).get("content"))
+        if not text:            # a model that answers nothing is asked once more; an empty document is not kept
             if alive:
-                alive(f"correcting {len(wrong)} figure(s) or line(s) the checks found")
-            fixed = _ask(client, cfg, [
-                {"role": "system", "content": "You correct a consulting document. Return the whole document in "
-                 "Markdown, with only what is listed below changed: each wrong figure put right, and every figure "
-                 "worked out from it recomputed (1 MMSCM = 10^6 SCM; 1 crore = 10^7 rupees, so MMSCM × ₹ per SCM "
-                 "÷ 10 = ₹ crore); each figure or ranking of a zone, station or other group set to the data's "
-                 "as given; each line about another country removed, and nothing put in its place that is "
-                 "not in the project's documents. Keep its citations."},
-                {"role": "user", "content": "What is wrong:\n- " + "\n- ".join(wrong) + "\n\nThe document:\n\n"
-                 + text}], max_tokens=8000)
-            text = (fixed.get("content") or "").strip() or text
+                alive("the model wrote nothing: asking once more")
+            text = _body(_ask(client, cfg, write, max_tokens=8000).get("content"))
+            if not text:
+                raise RuntimeError("the model wrote nothing")
+        bad, off = wrong_in(text)
+        away = [] if keep_abroad else [f"About {home}'s client, this line writes about another country: "
+                                       f"\"{ln[:160]}\"" for ln in _foreign_lines(text, home)]
+        if bad or off or away:  # one more go with what is wrong named; arithmetic and the country are checked,
+            if alive:           # not trusted
+                alive(f"correcting {len(bad) + len(off) + len(away)} figure(s) or line(s) the checks found")
+            # what arithmetic is sure of, and what only looks ten times out (a revenue beside a volume, say)
+            wrong = [p["msg"] for p in bad if p["new"]] + off + away
+            maybe = [p["msg"] for p in bad if not p["new"]]
+            said = ("What is wrong:\n- " + "\n- ".join(wrong) if wrong else "") + (
+                "\n\nTo check, and to change only where the figure is the worth of the volume beside it (leave it "
+                "where it is something else, a cost or a revenue):\n- " + "\n- ".join(maybe) if maybe else "")
+            for again in (False, True):
+                fixed = _body(_ask(client, cfg, [
+                    {"role": "system", "content": CORRECT},
+                    {"role": "user", "content": said.strip() + "\n\nThe document:\n\n" + text}],
+                    max_tokens=8000).get("content"))
+                if fixed != text and len(fixed) >= 0.6 * len(text):
+                    text = fixed
+                    break
+                if alive:       # a model that answers nothing, or half: said, so that it can be seen afterwards
+                    alive("the correction came back " + ("unchanged" if fixed == text else "cut short" if fixed
+                                                         else "empty") + ("" if again else ": asking once more"))
     if not keep_abroad:
         text = "\n".join(ln for ln in text.splitlines() if not _foreign_lines(ln, home))
-    still = money_problems(text, own_text) + group_problems(text, groups)
+    put: list[str] = []
+    for _ in range(3):      # what arithmetic can put right, it puts right: a figure, then the lines that repeat it
+        text, done = figures.put_right(text, wrong_in(text)[0])
+        put += done
+        if not done:
+            break
+    if put:
+        if alive:
+            alive(f"put right by arithmetic, {len(put)} figure(s): " + "; ".join(put)[:1500])
+        if told is not None:
+            told.append(f"{len(put)} rupee figure(s) were put right by arithmetic.")
+    bad, off = wrong_in(text)
+    still: dict[str, list[str]] = {}        # what is wrong, said once, with the lines that say it
+    for p in [p["msg"] for p in bad] + off:
+        why, _, line = p.partition(": \"")
+        still.setdefault(why, []).append(line.rstrip("\""))
     if still:
-        text += ("\n\n> **Figures to check.** The arithmetic of these did not hold when checked: "
-                 + "; ".join(still) + "\n")
-    start = text.find("# ")
-    text = text[start:] if 0 <= start < 600 else text
-    text = re.split(r"^## Sources\s*$", text, flags=re.M)[0].rstrip()
+        text += ("\n\n> **Figures to check.** These did not hold when checked against the client's data: "
+                 + "; ".join(f"{why}: \"{lines[0]}\"" + (f" (and {len(lines) - 1} more line(s))"
+                                                          if len(lines) > 1 else "")
+                             for why, lines in still.items()))
     used = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text) if 1 <= int(n) <= len(listed)})
     text = re.sub(r"\[(\d+)\]", lambda m: m.group(0) if 1 <= int(m.group(1)) <= len(listed) else "", text)
     text += "\n\n## Sources\n" + "\n".join(f"{n}. {listed[n - 1]['title']}. {listed[n - 1]['url']}"
                                             for n in (used or range(1, len(listed) + 1)))
     cited = sorted({int(n) for n in re.findall(r"\[P(\d+)\]", text) if 1 <= int(n) <= len(project)})
     if cited:
-        text += "\n" + "\n".join(f"P{n}. {project[n - 1][0]} (the project's own document)" for n in cited)
+        text += "\n" + "\n".join(f"P{n}. {project[n - 1][0].split(', an earlier answer:')[0]} (the project's own "
+                                 f"document)" for n in cited)
     if deep_key:
         _keep(deep_key)             # written: the same question asked again is researched afresh
         if told is not None:
-            told.append(f"Researched in depth: {len(used) or len(listed)} of the {named} sources the research "
+            told.append(f"Researched in depth: {len(used) or len(listed)} of the {cited_of} sources the research "
                         "model named are cited.")
     return text + "\n"
 
