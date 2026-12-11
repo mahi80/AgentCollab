@@ -284,6 +284,56 @@ def test_a_ranking_by_what_the_other_sheet_counts_is_not_a_ranking_of_the_loss()
         "- The 10 DRS with meter error above 1% hold 60% of the loss.", groups)[0]["msg"]
 
 
+# ---------- what 0.82.34 showed, run once more ----------
+
+def test_a_share_of_the_repair_hours_is_no_share_of_the_loss():
+    """The answer had it right, from the sums: "Top 20 DRSs by repair hours = 57% of total hours". The check that
+    no 20 stations hold more of the loss than the 20 largest do read "57% of total" as of the loss, and arithmetic
+    "put it right" to the 30.7% of the loss. In the forty stations of the test, the 10 largest hold 43.3%."""
+    groups = extract.group_sums(workbook())
+    for line in ("- **Top 10 DRSs by repair hours** = 57% of total hours. S-05 (North) 42.3 hrs [P1].",
+                 "- The top 10 DRS hold 57% of total repair hours.",
+                 "- 10 DRS account for 57% of all leak repair hours [P1].",
+                 "- 10 DRS (57% of total leak hours) need a dedicated crew.",
+                 "- 10 DRS hold 57% of the loss events and 57% of total connections."):
+        assert figures.group_checks(line, groups) == [], line
+    for line in ("- 10 DRS hold 57% of the loss.", "- 10 DRS hold 57% of total UFG.", "- 10 DRS hold 57% of the total.",
+                 "- 10 DRS hold 57% of leakage [P1]."):
+        found = figures.group_checks(line, groups)
+        assert len(found) == 1 and found[0]["new"] == "43.3", line
+
+
+def test_a_name_written_with_another_hyphen_is_the_same_name():
+    """One model writes every station as "DRS‑115", with a hyphen that does not break: no check knew the names."""
+    groups = extract.group_sums(workbook())
+    plain = "- The worst stations: S-01 (West) 0.40 MMSCM, S-03 (Central) 0.90 MMSCM"
+    other = plain.replace("S-", "S\u2011")
+    assert other != plain and len(other) == len(plain)
+    assert sorted(m.split(": \"")[0] for m in figures.group_problems(other, groups)) == [
+        "S-01 is in North (Zone), the line says West",
+        "S-03 in DRS: the data gives 0.38 million SCM (difference), the line says 0.90 MMSCM"]
+    assert said("Recovery = 69k × 12 × 120 × 0.20 = 1.99 MMSCM at S\u201103.") == said(
+        "Recovery = 69k × 12 × 120 × 0.20 = 1.99 MMSCM at S-03.")
+
+
+def test_the_stations_of_each_zone_are_given_and_a_bare_figure_under_a_unit_is_checked():
+    """Asked for the zones, the answer gave each its "Top 5 DRSs in zone (diff MMSCM)". The writer had the 20
+    largest of all 156: two or three a zone were right, and the rest were made up, one station twice."""
+    sums = extract.table_summary(workbook())
+    assert ("  The 5 largest in each Zone by difference: North: S-01 400,000, S-05 360,000, S-09 320,000, S-13 "
+            "280,000, S-17 240,000; West: S-02 390,000, S-06 350,000, S-10 310,000, S-14 270,000, S-18 230,000; "
+            "Central: S-03 380,000, S-07 340,000, S-11 300,000, S-15 260,000, S-19 220,000; East: S-04 370,000, "
+            "S-08 330,000, S-12 290,000, S-16 250,000, S-20 210,000") in sums.splitlines()
+    groups = extract.group_sums(workbook())
+    table = ("| Zone | Difference (MMSCM) | UFG% | Top 3 DRSs in zone (diff MMSCM) |\n|---|---|---|---|\n"
+             "| North | 2.20 | 2.20% | S\u201101 (0.40), S\u201105 (0.36), S\u201121 (0.31) |\n"
+             "| West | 2.10 | 2.10% | S-02 (0.39), S-06 (0.35), S-10 (0.3) |\n")
+    assert [p["msg"].split(": \"")[0] for p in figures.group_checks(table, groups)] == [
+        "S-21 in DRS: the data gives 0.20 million SCM (difference), the line says 0.31 (in a column of MMSCM)"]
+    # the same figures under a header that gives no unit say nothing of what they are
+    assert figures.group_checks(table.replace("(diff MMSCM)", "(share)"), groups) == []
+
+
 # ---------- a source whose title is a line of its text ----------
 
 def pages(calls: list, found: list[tuple[str, str]], cites: str = "[1] [2]") -> httpx.MockTransport:

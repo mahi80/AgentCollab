@@ -38,6 +38,11 @@ _HEADING = re.compile(r"^\s*#{1,6}\s")
 _SPENT = re.compile(r"\b(capex|opex|invest\w*|budget\w*|outlay|spend\w*|fees?)\b", re.I)
 
 
+# A name written with another hyphen than the data's ("DRS‑115", non-breaking, as one model writes every station) is
+# the same name. One character for one, so a place in the line stays where it was
+_HYPHENS = {0x2010: "-", 0x2011: "-", 0x2212: "-"}
+
+
 def _n(x: str) -> float:
     return float(x.replace(",", ""))
 
@@ -518,7 +523,7 @@ def working(text: str) -> list[dict]:
     a power of ten out, to the digit. Gas times its price is the business of `money`, which knows the client's
     price. Each: {"line", "old", "new": None, "msg"}; nothing here is put right."""
     out: list[dict] = []
-    lines = text.splitlines()
+    lines = text.translate(_HYPHENS).splitlines()
 
     def add(i: int, shown: str, comes: float, kind: str, said: str, k: int | None, at: int = 0) -> None:
         how = "" if not k else f": {'ten' if abs(k) == 1 else 'a hundred'} times apart, so one of the two is wrong"
@@ -794,8 +799,15 @@ _RATE = re.compile(r"\b(rates?|percentages?|per ?cent)\b|\bin % terms\b|\bby %|%
 _OWN_PCT = re.compile(r"^\s*(?:zones?|areas?|regions?)?\s*[:(=–—-]?\s*~?\d+(?:\.\d+)?\s*%", re.I)
 _TOP = re.compile(r"\b(top|worst|largest|biggest|highest)\b", re.I)
 _LOSS = re.compile(r"\b(loss(?:es)?|lost|UFG|unaccounted|difference|gap|shrinkage|shortfall)\b", re.I)
+# A share of the gas lost: "30.7% of the loss", "58% of total UFG", "45% of leakage", "30% of the total". Not a
+# share of something else the data counts: "57% of total hours" and "57% of all leak repair hours" are of the
+# hours it took to repair leaks, and a line that had the right 57% of them was "put right" to the 30.7% of the loss
 _SHARE = re.compile(r"(\d+(?:\.\d+)?)\s*%\s+of\s+(?:the\s+|total\s+|all\s+|annual\s+|network\s+|overall\s+)*"
-                    r"(?:UFG|loss(?:es)?|lost|unaccounted|leak\w*|difference|gap|shrinkage|shortfall|total)\b", re.I)
+                    r"(?:UFG|loss(?:es)?|lost|unaccounted|leakage|difference|gap|shrinkage|shortfall"
+                    r"|leaks?(?!\s+(?:repairs?|hours?|hrs?|events?|incidents?|reports?|counts?|log|calls?)\b)"
+                    r"|total(?=\s*(?:[.,;:)\]|*\[]|$)))\b"
+                    r"(?!\s+(?:repair\s+)?(?:hours?|hrs?|events?|incidents?|reports?|counts?|bills?|meters?"
+                    r"|connections?|customers?|complaints?)\b)", re.I)
 
 
 _TIME = re.compile(r"^(months?|dates?|years?|weeks?|days?|quarters?|periods?)$", re.I)
@@ -941,11 +953,22 @@ def group_checks(text: str, groups: list[dict]) -> list[dict]:
     is not. Each: {"line", "msg", "at", "new"}, `at` and `new` being what to write instead and where in the line,
     where the data says it (the share, the names of a ranking), else None."""
     out: list[dict] = []
-    lines = text.splitlines()
+    lines = text.translate(_HYPHENS).splitlines()
+    under = {row: head for head, rows in _tables(lines) for row in rows}       # a table's row, and its header
 
     def add(i: int, msg: str, at: tuple[int, int] | None = None, new: str | None = None) -> None:
         if not any(o["line"] == i and o["msg"].startswith(msg + ": \"") for o in out):
             out.append({"line": i, "at": at, "new": new, "msg": f"{msg}: \"{lines[i].strip()[:160]}\""})
+
+    def unit_above(i: int, at: int) -> str:
+        """The unit a table's header gives the column a place of one of its rows lies in: "MMSCM" for "DRS-091
+        (0.15)" under "Top 5 DRSs in zone (diff MMSCM)"."""
+        if i not in under:
+            return ""
+        k = next((n for n, (a, b) in enumerate(_cells(lines[i])) if a <= at <= b), None)
+        heads = _cells(lines[under[i]])
+        m = _VOL_HEAD.search(lines[under[i]][slice(*heads[k])]) if k is not None and k < len(heads) else None
+        return " ".join(m.group(1).lower().split()) if m else ""
     for g in groups:
         if g["unit"].upper() != "SCM" or len(g["sums"]) < 2:
             continue
@@ -999,6 +1022,17 @@ def group_checks(text: str, groups: list[dict]) -> list[dict]:
                                           - 1) > 0.05:
                         add(i, f"{key} in {g['column']}: the data gives {real / 1e6:,.2f} million SCM "
                                f"({g['measure']}), the line says {v.group(0)}")
+                    # and a bare figure in brackets after it, in a table whose column gives the unit: "DRS-091
+                    # (0.15)" under "Top 5 DRSs in zone (diff MMSCM)". Right to the digits it is written to
+                    bare = None if v else re.match(r"\s*\(\s*(\d+(?:\.(\d+))?)\s*\)", line[end:end + 20])
+                    unit = unit_above(i, end) if bare and real else ""
+                    if unit in SCALE and SCALE[unit] > 1:
+                        said = float(bare.group(1))
+                        if abs(said * SCALE[unit] / real - 1) > 0.05 \
+                                and abs(said - real / SCALE[unit]) > 0.6 * 10 ** -len(bare.group(2) or ""):
+                            add(i, f"{key} in {g['column']}: the data gives {real / 1e6:,.2f} million SCM "
+                                   f"({g['measure']}), the line says {bare.group(1)} (in a column of "
+                                   f"{_VOL_HEAD.search(lines[under[i]]).group(1)})")
                 # "the top 15 stations: …": each one named is among the 15 largest. It takes the count: "the
                 # highest-rate stations: A, B, C" does not say they are the three highest. A list that names the
                 # first in full and the rest by number ("DRS-059, 089, 029") names them all

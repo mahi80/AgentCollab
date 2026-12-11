@@ -403,7 +403,9 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   research?* is asked of a consulting answer as well as of a deck.
 - **What the hub writes from, and what it checks.** The client's documents come first, all of them. A workbook
   is totalled from every row, by each grouping (zone, station); of a long grouping the 20 largest are shown, each
-  with its zone, the share of the whole the 5, 10, 15 and 20 largest hold, and the 10 highest rates. A column
+  with its zone, the share of the whole the 5, 10, 15 and 20 largest hold, the 10 highest rates, and the 5 largest
+  within each zone (asked for "the top 5 stations of each zone", a writer with the 20 largest of all made up
+  the rest). A column
   that is added up also says what one row of it runs from and to and its average (`Hours to repair from 0.60
   (L-0141) to 8.40 (L-0010), average 3.23`: a total does not say how long the longest repair took). A column of
   rates (`UFG %`, `Error found (%)`) is never added up: its range, its rows' average and median and, of a long
@@ -423,8 +425,10 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   year`, the next cell of a table under a header that says *value*, the line under it in a diagram's box), down a
   table's columns and in the title and headings; what a sum said of the target says reaching it saves; a zone's
   or a station's
-  figure, a station's zone and any ranking against the sums; "the 15 worst hold 45%" (or "45% of the loss sits in
-  15 stations") against what the 15 largest hold. What the data settles is put right here first (a rupee figure,
+  figure (also a bare one in brackets where the table's column gives the unit: `DRS-091 (0.15)` under `diff
+  MMSCM`), a station's zone and any ranking against the sums; "the 15 worst hold 45%" (or "45% of the loss sits in
+  15 stations") against what the 15 largest hold, where the share is said of the loss (`57% of total hours` is a
+  share of the repair hours, and is left alone). A name written with another hyphen (`DRS‑115`) is the same name. What the data settles is put right here first (a rupee figure,
   such a share, a station's zone, the names in a ranking of zones where the zones' own clause makes the claim), and
   the task's notes list those figures. Zones named as where work is done ("pressure-test Central/North steel") are
   not a ranking, and a ranking that names the amount and the rate at once, or gives each zone its own figure, is

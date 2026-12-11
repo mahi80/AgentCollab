@@ -135,6 +135,7 @@ BIG = 30         # a grouping of more kinds than this is shown by its largest on
 SHOWN = 20       # how many of them
 RATED = 10       # and how many of the highest rates
 MARKS = 12       # a column of at most this many kinds marks each row ("Above 1%": Yes or No; a pipe's material)
+WITHIN = 5       # how many of a long grouping are shown for each of what they sit in (the stations of each zone)
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+Z?)?$")
 
 
@@ -363,6 +364,15 @@ def table_summary(text: str, collect: list | None = None, totals: list | None = 
                 lines.append(f"  The {len(rated)} highest rates ({names[rank]} as a share of {head[pair[0]]}): "
                              + "; ".join(f"{k}" + (f" ({tag} {inside[tag].get(k, '?')})" if tag else "")
                                          + f" {r:.2f}% ({names[rank]} {_fmt(v)})" for k, r, v in rated))
+            if long and tag and total[rank] > 0 and len(set(inside[tag].values())) <= MARKS:
+                # and the largest of each: asked for "the top 5 stations of each zone", a writer with the 20
+                # largest of all had two or three a zone, and made up the rest
+                per: dict[str, list[tuple[str, float]]] = {}
+                for key, x in order:
+                    per.setdefault(inside[tag].get(key, "?"), []).append((key, x[rank]))
+                lines.append(f"  The {WITHIN} largest in each {tag} by {names[rank]}: " + "; ".join(
+                    f"{kind}: " + ", ".join(f"{key} {_fmt(v)}" for key, v in members[:WITHIN])
+                    for kind, members in per.items()))
         out.append(lines)
     # One sheet's marks against another's sums, where both speak of the same things: the stations a calibration
     # sheet marks "Above 1%", and what the monthly sheet's difference comes to at those stations. The second sheet
