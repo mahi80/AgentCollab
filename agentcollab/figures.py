@@ -767,19 +767,26 @@ def _of_another(part: str) -> bool:
 
 
 # what a station's meter is out by: the other thing a client's data has a percentage of for each station
-_ITS_METER = re.compile(r"\b(?:errors?|calibrat\w*|drift\w*|inaccura\w*|bias|deviation|tolerance|accuracy"
-                        r"|meters?|readings?|estimated|bills?)\b", re.I)
+_ITS_METER = re.compile(r"\b(?:errors?|drift\w*|inaccura\w*|bias|deviation|tolerance|accuracy|meters?|readings?"
+                        r"|estimated|bills?)\b", re.I)
+# the ten highest by what their meters are out by ("the 10 DRS with the highest error rates are …"): not by the loss.
+# "Calibrate DRS-089, DRS-059, … (top 5 by rate)" is by the loss: to calibrate is what is to be done about it
+_BY_ITS_ERROR = re.compile(r"\b(?:highest|largest|biggest|worst|greatest|most)[\s-]+(?:[A-Za-z-]+\s+){0,2}?"
+                           r"(?:errors?|drift|bias|inaccurac\w*)\b|\b(?:errors?|drift|bias)\s+(?:rates?|found)\b", re.I)
 
 
 def _of_its_meter(part: str, at: tuple[int, int]) -> bool:
     """A line drawn at so many per cent that is not drawn through the loss: "the 41 DRS with meter error above 1%
-    hold 39.9% of the loss", "41 meters read more than 1% out", "above 1% error". Judged by what stands nearest
-    before the figure, the meter or the loss ("12 DRS meters with loss rates above 10%" is of the loss)."""
+    hold 39.9% of the loss", "41 meters read more than 1% out", "above 1% error". Judged by what stands right
+    before the figure, the meter or the loss: "12 DRS meters with loss rates above 10%" is of the loss, and so is
+    "replace the meters at the 10 DRS above 10%", where a number stands between."""
     lead = part[max(0, at[0] - 40):at[0]]
-    meter = max((m.end() for m in _ITS_METER.finditer(lead)), default=-1)
+    meter = max(_ITS_METER.finditer(lead), key=lambda m: m.end(), default=None)
     loss = max((m.end() for rx in (_RATE, _LOSS) for m in rx.finditer(lead)), default=-1)
-    return meter > loss or bool(re.match(r"\s*(?:meter(?:ing)?\s+|calibration\s+)?(?:errors?|drift\w*|bias|out\b)",
-                                         part[at[1]:], re.I))
+    near = bool(meter) and meter.end() > loss and not re.search(r"\d", lead[meter.end():]) \
+        and len(lead[meter.end():].split()) <= 4
+    return near or bool(re.match(r"\s*(?:meter(?:ing)?\s+|calibration\s+)?(?:errors?|drift\w*|bias|out\b)",
+                                 part[at[1]:], re.I))
 
 
 _RATE = re.compile(r"\b(rates?|percentages?|per ?cent)\b|\bin % terms\b|\bby %|% ?UFG\b|\bUFG ?%|\bloss ?%", re.I)
@@ -1001,8 +1008,7 @@ def group_checks(text: str, groups: list[dict]) -> list[dict]:
                     here = list(dict.fromkeys(lower[mt.group(0).lower()] for mt in find.finditer(part)))
                     if n < 2 or len(here) < 3 or not _TOP.search(part) or _of_another(part) \
                             or not (_LOSS.search(part) or (_RATE.search(part) and by_rate)) \
-                            or re.search(r"\b(?:errors?|calibrat\w*|drift\w*|inaccura\w*|bias)\b",
-                                         part[:find.search(part).start()], re.I):
+                            or _BY_ITS_ERROR.search(part):
                         continue        # the last: the ten highest by what their meters are out by, not by the loss
                     ranked = by_rate if _RATE.search(part) and by_rate else order
                     out_of = [k for k in here if ranked.index(k) >= max(n, len(here))]

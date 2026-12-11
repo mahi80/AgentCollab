@@ -403,7 +403,9 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   research?* is asked of a consulting answer as well as of a deck.
 - **What the hub writes from, and what it checks.** The client's documents come first, all of them. A workbook
   is totalled from every row, by each grouping (zone, station); of a long grouping the 20 largest are shown, each
-  with its zone, the share of the whole the 5, 10, 15 and 20 largest hold, and the 10 highest rates. A column of
+  with its zone, the share of the whole the 5, 10, 15 and 20 largest hold, and the 10 highest rates. A column
+  that is added up also says what one row of it runs from and to and its average (`Hours to repair from 0.60
+  (L-0141) to 8.40 (L-0010), average 3.23`: a total does not say how long the longest repair took). A column of
   rates (`UFG %`, `Error found (%)`) is never added up: its range, its rows' average and median and, of a long
   sheet, its ten highest are given, and a column of dates by its first and last. A sheet with nothing to add up
   (a meter's last calibration, the error found, `Above 1%`: Yes or No) is counted by what marks its rows, and

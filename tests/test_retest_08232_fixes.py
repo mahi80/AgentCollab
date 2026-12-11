@@ -203,6 +203,21 @@ def test_a_rate_is_given_by_its_range_and_never_added_up():
     assert ("UFG % (a rate: not added up): from 4.71 (2026-01) to 4.82 (2026-12); the rows' plain average 4.76, "
             "their median 4.76") in sums.splitlines()
     assert "highest UFG %" not in sums                  # twelve rows are all shown: no need of their highest
+    # and what one row of a column that is added up runs from and to, with whose row it is
+    assert ("Each row: Gas bought (SCM) from 1,001 (2026-01) to 1,012 (2026-12), average 1,006; Gas billed (SCM) "
+            "from 901 (2026-01) to 912 (2026-12), average 906") in sums.splitlines()
+
+
+def test_what_one_row_runs_to_is_given_with_the_totals():
+    """An answer of the run: "Repair hours exceed 24 h for several leaks". The log's longest repair took 8.4 hours;
+    the writer had the 776 hours of all 240 and no way to know."""
+    leaks = "\n".join(f"L-{i:04d} | {ZONES[i % 4]} | {'Steel' if i % 3 else 'PE'} | {0.6 + (i % 14) * 0.6:.1f}"
+                      for i in range(1, 41))
+    sums = extract.table_summary(f"--- Sheet Leak_Log (41 rows) ---\nLeak | Zone | Pipe | Hours to repair\n{leaks}")
+    assert "Each row: Hours to repair from 0.60 (L-0014) to 8.40 (L-0013), average 4.50" in sums.splitlines()
+    # a sheet of many rows for each station names no row: the months of forty stations
+    assert "Each row: Gas in (SCM) from 2,500,000 to 5,000,000, average 4,375,000; Gas billed (SCM) from " \
+        in extract.table_summary(workbook())
 
 
 def test_marks_are_set_against_another_sheet_only_where_both_are_about_the_same_things():
@@ -256,6 +271,14 @@ def test_a_ranking_by_what_the_other_sheet_counts_is_not_a_ranking_of_the_loss()
     by_error = "- The 5 DRS with the highest error rates are S-10, S-09, S-08, S-07 and S-06 [P1]."
     assert figures.group_checks(by_error, groups) == []
     assert len(figures.group_checks(by_error.replace("error rates", "loss rates"), groups)) == 1
+    # to calibrate is what is done about a loss, not what the stations are ranked by: the answers to #252 to #261
+    # have "Week 1: Calibrate DRS-089, DRS-059, DRS-029, DRS-115, DRS-137 (top 5 by rate)", two of them 8th and 9th
+    plan = "- Week 1: Calibrate S-03, S-07, S-11, S-01, S-02 (top 5 by rate) — immediate [P1]"
+    assert [p["msg"].split(": \"")[0] for p in figures.group_checks(plan, groups)] == [
+        "The 5 largest in DRS by difference as a rate are S-03, S-07, S-11, S-15, S-19; the line also names S-01 "
+        "(6th), S-02 (7th)"]
+    assert len(figures.group_checks("- Calibrate the 30 DRS with loss rates above 1% first.", groups)) == 1
+    assert len(figures.group_checks("- Replace the meters at the 30 DRS above 1% loss rate.", groups)) == 1
     # and what no ten stations can hold is still said, whatever they are picked by
     assert "no 10 of them can hold more; the line says 60%" in figures.group_checks(
         "- The 10 DRS with meter error above 1% hold 60% of the loss.", groups)[0]["msg"]

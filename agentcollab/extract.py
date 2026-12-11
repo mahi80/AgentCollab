@@ -286,7 +286,23 @@ def table_summary(text: str, collect: list | None = None, totals: list | None = 
                  + "; ".join(f"{n} {_fmt(t)}" for n, t in zip(names, total, strict=True))
                  + (f" (difference = {head[pair[0]]} − {head[pair[1]]}, "
                     f"{100 * total[-1] / total[sums.index(pair[0])]:.2f}% of {head[pair[0]]})"
-                    if pair and total[sums.index(pair[0])] else "")] + of_days() + of_rates()
+                    if pair and total[sums.index(pair[0])] else "")]
+        # what one row of each such column runs from and to: a total does not say that the longest repair took 8.4
+        # hours, and an answer said that "repair hours exceed 24 h for several leaks"
+        each = []
+        for i in sums:
+            vals = [(v, j) for j, c in enumerate(cols[i]) if (v := _num(c)) is not None]
+            if len(vals) > 1:
+                lo, hi = min(vals), max(vals, key=lambda vj: (vj[0], -vj[1]))
+                whole = all(v == int(v) for v, _ in vals)       # a count of meters is "5", not "5.00"
+                each.append(f"{head[i]} from " + (f"{lo[0]:,.0f}" if whole else _fmt(lo[0]))
+                            + (f" ({data[lo[1]][one_each]})" if one_each is not None else "")
+                            + " to " + (f"{hi[0]:,.0f}" if whole else _fmt(hi[0]))
+                            + (f" ({data[hi[1]][one_each]})" if one_each is not None else "")
+                            + f", average {_fmt(sum(v for v, _ in vals) / len(vals))}")
+        if each:
+            lines.append("Each row: " + "; ".join(each))
+        lines += of_days() + of_rates()
         for g in range(width):
             if g in nums:
                 continue
