@@ -4295,19 +4295,42 @@ jobs:
                  "advice": not research.wanted(t["detail"])}
         told: list[str] = []         # how it was researched, when that is worth hearing (a deep research)
         kept: dict = {}              # what a deep research found, to keep beside the answer
+        used: list[dict] = []        # what each call to a model used
+        started = time.time()
 
         def alive(what: str) -> None:
             store.note(tid, what)
+
+        def spent(code: int) -> int:
+            """What the run used, kept with its task as an agent's run is, and in credits as the platform's
+            gateway counts them: the tokens of each call at its model's rate, a deep-research call at what it
+            cost. Before this a hub-run answer showed no tokens and no run, and nobody could say what a "Deep"
+            had cost (R22, R23)."""
+            calls, total, rates = list(used), 0, credits.table(env)
+            used.clear()            # kept once: a run that fails after it was kept is not kept again
+            for u in calls:
+                n = credits.of(u["in"] + u["out"], u["model"], "openrouter", rates)
+                total += max(n, credits.of_cost(u["cost"])) if credits.by_cost(u["model"]) else n
+            if calls:
+                store.record_run(tid, HUB, "work", sum(u["in"] for u in calls), sum(u["out"] for u in calls),
+                                 time.time() - started, code, round(sum(u["cost"] for u in calls), 4) or None,
+                                 estimated=False)
+            return total
         try:
-            text = await asyncio.to_thread(research.on_hub, cfg, asked, scope, app.state.http_transport, alive,
-                                           project_documents(t["workspace"], t), told, kept)
+            text = await asyncio.to_thread(research.on_hub, {**cfg, "used": used}, asked, scope,
+                                           app.state.http_transport, alive, project_documents(t["workspace"], t),
+                                           told, kept)
             if kept.get("research"):
                 told.append(f"What the research found is in Documents as “Research #{tid}”.")
+            cost = spent(0)
+            if cost and hosted:
+                told.append(f"It used about {cost:,} credits.")
             said, more = research.summary(text), " ".join(told)
             if more:        # how it was done is said whole; what the answer says gives way, at a word
                 said = (coach.cut(said, max(40, 598 - len(more))) + " " + more).strip()
             await consult_answered(store.require_task(tid), text, said, "", HUB, kept.get("research", ""))
         except Exception as e:  # noqa: BLE001  any failure hands the work to an agent instead
+            spent(1)                # what a run that failed used is kept too
             if await wait_for_allowance(tid, e, "research"):
                 return
             store.note(tid, f"the hub could not research it ({str(e)[:200] or type(e).__name__}): an agent takes it")

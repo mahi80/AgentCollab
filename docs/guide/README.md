@@ -141,8 +141,11 @@ whether that is above 1%) is counted instead, and set against the sheet it expla
 error is above 1% hold 39.9% of the loss*. The answer is written from those counts, so it should not ask you for a
 sheet you have already uploaded. Each rupee figure in the answer, in the text, the tables, the title and the
 headings, is then checked by arithmetic, and so is every statement about which zones or stations lose the most.
-What arithmetic can put right is put right; anything else is listed under **Figures to check** at the end of the
-document, so you know what to look at before it goes to the client. A rupee figure is held against a volume only
+A number arithmetic can put right is put right; anything else is listed under **Figures to check** at the end of
+the document, so you know what to look at before it goes to the client. Vajra never changes a name in your answer:
+if a station is listed under the wrong zone, or a "top 15" names seventeen stations, or the zones said to lose
+the most are not the ones the data has, the note says so and gives what the data has, and the line stays as it
+was written for you to settle. A rupee figure is held against a volume only
 where the answer says it is that volume's worth ("9.2 MMSCM = ₹25.8 crore"); what a remedy costs, written beside
 what it recovers, is the model's estimate and is left as written.
 
@@ -150,9 +153,20 @@ Vajra also re-does the sums the answer shows of its own: "69k meters at ₹4,000
 is listed under **Figures to check** as ten times apart. It does not change such a line, because it cannot know
 which number the slip is in (the price, the count or the total). The same goes for a share ("5.8 MMSCM; 50%
 recoverable → 0.5 MMSCM") and for a price given in one place and the cost of so many in another ("AMR ₹2,200 a
-meter" under Assumptions, "69k meters, ₹1.5 cr capex" under the levers). You can: it takes a minute, and it is the kind of
+meter" under Assumptions, "69k meters, ₹1.5 cr capex" under the levers), for a sum written out that does not add
+up, for a total whose parts come to more than it ("₹6.5 crore total: ₹3.0 cr, ₹4.5 cr, ₹1.3 cr") and for a part
+larger than its whole ("510 of 505 steel hours"). You can: it takes a minute, and it is the kind of
 slip a client spots first. The task's result tells you how many figures were left for you. A source that is a post
 on a social network is marked *(a social-media post)* in the list of sources.
+
+**Earlier answers.** A new answer is worked out from the client's data and fresh research. It is told what your
+earlier answers in the project concluded (each one's title and recommendation), so that it does not contradict
+them unawares, but it is not given their tables or their sources and does not cite them. To build on an earlier
+answer, name it in the question: *Turn the answer to #252 into a board deck*, or *Take #264 further: …*. Then the
+whole of that answer and its sources are used.
+
+**What an answer used.** The result of an answer ends with about how many credits it used, and the task's history
+shows the run and its tokens. A Deep answer uses far more than a Quick one.
 
 ## 6. Read the consulting answer
 

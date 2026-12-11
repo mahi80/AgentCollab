@@ -20,12 +20,15 @@ def test_zones_named_as_where_work_is_done_are_not_a_ranking_of_zones():
     assert figures.group_checks(HEADING, groups) == []
     assert figures.group_checks("- Pressure-test the old steel in Central and East, where most repairs were [P1]",
                                 groups) == []
-    # a ranking said in the zones' own clause is checked, and put right
-    sure = figures.group_checks("- North and Central zones hold the largest losses [P1]", groups)
-    assert [p["new"] for p in sure] == ["- North and West zones hold the largest losses [P1]"]
-    assert figures.put_right("- UFG is concentrated in North, Central and East [P1]",
-                             figures.group_checks("- UFG is concentrated in North, Central and East [P1]", groups))[0] \
-        == "- UFG is concentrated in North, Central and West [P1]"      # East gives way to West
+    # a ranking said of the zones themselves is checked. It is said, and no longer put right: the next re-test
+    # but two (R23) had "Steel mains corrosion in Central/North is the single largest network loss" turned into
+    # "West/North" by this very substitution
+    for line in ("- North and Central zones hold the largest losses [P1]",
+                 "- UFG is concentrated in North, Central and East [P1]"):
+        sure = figures.group_checks(line, groups)
+        assert len(sure) == 1 and sure[0]["say"] and sure[0]["new"] is None and sure[0]["at"] is None
+        assert sure[0]["msg"].startswith("By Zone the data's largest (difference) are North 2.20 million SCM, West")
+        assert figures.put_right(line, sure) == (line, [])
 
 
 def test_what_arithmetic_cannot_settle_is_said_and_left_as_written():
@@ -74,7 +77,7 @@ def test_a_model_whose_reasoning_cannot_be_turned_off_is_asked_for_a_low_effort(
     import json
 
     import httpx
-    whole = ("# UFG\n\n## Recommendation\n- Top 5 DRSs by loss volume: S-01, S-02, S-03, S-20, S-31 [P1]\n\n"
+    whole = ("# UFG\n\n## Recommendation\n- S-03: 0.90 MMSCM lost [P1]\n\n"
              "## Next steps\n- Calibrate the meters first [P1]\n")
 
     def net(asked: list):
@@ -108,7 +111,7 @@ def test_a_model_whose_reasoning_cannot_be_turned_off_is_asked_for_a_low_effort(
                            "Where is the gas lost?", advice, net(asked), project=project)
     assert asked[:3] == [(16000, None), (32000, {"enabled": False}), (32000, {"effort": "low"})]
     assert "Calibrate the meters first" in text and "vendor/must-think" in research._MUST_THINK
-    # the correction (of the list of stations, which only a model can rewrite) is not refused first
+    # the correction (of a station's own figure, which only a model can rewrite) is not refused first
     assert len(asked) > 3 and all(r != {"enabled": False} for _, r in asked[3:])
     # a model behind no OpenRouter is asked nothing of its reasoning
     assert research._reasoning({**CFG, "model": "anthropic/claude-sonnet-x"}, False, 4000) is None

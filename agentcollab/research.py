@@ -208,6 +208,15 @@ def _reasoning(cfg: dict, think: bool, max_tokens: int) -> dict | None:
     return None if think else {"enabled": False}
 
 
+def _count(cfg: dict, model: str, seen: dict) -> None:
+    """One call's use, for a caller that keeps count (cfg["used"], a list it gave): what the answer used can then
+    be said, and kept with its task. A hub-run answer showed no tokens and no run, and the usage page's total
+    could not be traced to it (R22, R23)."""
+    if isinstance(cfg.get("used"), list) and (seen.get("in") or seen.get("out") or seen.get("cost")):
+        cfg["used"].append({"model": model, "in": int(seen.get("in") or 0), "out": int(seen.get("out") or 0),
+                            "cost": float(seen.get("cost") or 0.0)})
+
+
 def _ask(client: httpx.Client, cfg: dict, messages: list, web: int = 0, max_tokens: int = 6000,
          think: bool = True) -> dict:
     """One call to the hub's model. `think=False`: with its reasoning turned off, where the model is behind
@@ -226,7 +235,13 @@ def _ask(client: httpx.Client, cfg: dict, messages: list, web: int = 0, max_toke
         r = client.post(cfg["url"] + "/chat/completions", json=body)
     if r.status_code >= 400:     # what the gateway said (the model allowance and when it frees up), not just a code
         raise RuntimeError(f"HTTP {r.status_code}: {r.text[:400]}")
-    choice = r.json()["choices"][0]
+    answer = r.json()
+    if isinstance(cfg.get("used"), list):
+        from .gateway import scan
+        seen: dict = {"in": 0, "out": 0}
+        scan(answer, seen)
+        _count(cfg, cfg["model"], seen)
+    choice = answer["choices"][0]
     return {**choice["message"], "cut": choice.get("finish_reason") == "length"}    # cut: it ran out of tokens
 
 
@@ -257,7 +272,8 @@ def _titled(url: str, title: str = "") -> str:
     for a book of the regulator's) is named by its file, and so is one whose title is a line out of its text (a
     clause of a regulation), where the file has a name; a post on a social network is marked as one."""
     host = re.sub(r"^https?://(?:www\.)?", "", url).split("/")[0].lower()
-    title = " ".join((title or "").split())
+    # "[PDF] Leverage Global Innovations …": a search engine's mark of the file's kind, which is no part of its title
+    title = re.sub(r"^\[(?:PDF|DOCX?|XLSX?|PPTX?|HTML?)\]\s*", "", " ".join((title or "").split()), flags=re.I)
     name = unquote(re.sub(r"^https?://[^/]+", "", re.sub(r"[?#].*$", "", url)).rstrip("/").rsplit("/", 1)[-1])
     name = re.sub(r"\.(?:pdf|html?|aspx?|php|docx?|xlsx?|pptx?)$", "", name, flags=re.I)
     name = " ".join(re.sub(r"^\d{6,8}(?=[_\- ])", "", name).replace("_", " ").replace("-", " ").split())
@@ -363,10 +379,12 @@ PROJECT_RULE = ("This work is for the client of this project. The project's own 
                 "only in part, but the sums computed from every row speak of every sheet of it: a sheet they "
                 "speak of is in hand. Use what they say of it (its counts, its averages, what it marks), and do "
                 "not list that sheet under data still needed.")
-EARLIER_RULE = ("An earlier answer among the documents is there for what was asked and concluded before, not as a "
-                "source of figures. Write this document afresh, with its own title and its own structure for "
-                "this question, and take every figure, ranking and list again from the client's data and the "
-                "sums and the money worked out from it; where an earlier answer says otherwise, it was wrong.")
+EARLIER_RULE = ("Answers given before in this project are listed by what each concluded, so that this document "
+                "knows what the client has been told. They are not sources: cite none of them, and take no figure, "
+                "list or outside fact from them. Write this document afresh, with its own title and its own "
+                "structure for this question, and take every figure, ranking and list from the client's data, the "
+                "sums and the money worked out from it, and every outside fact from the numbered sources; where "
+                "an earlier answer says otherwise, it was wrong.")
 NAMED_RULE = ("The subject names an earlier answer, and it is among the documents: this document is built on it. "
               "Keep what it concluded, its figures, and the number in brackets after each of its facts: those "
               "numbers are the numbered sources given below. Where a figure of its differs from the client's "
@@ -385,23 +403,29 @@ FIGURES_NOTE = "**Figures to check.**"      # heads the note under a document wh
 CORRECT = ("You correct lines of a consulting document. Each item gives a line by its number, the line itself, "
            "and what is wrong in it, checked against the client's own data. Reply with the corrected lines only, "
            "one to a line, each as L<number>: <the whole line, corrected>. Put the wrong figure right (1 MMSCM = "
-           "10^6 SCM; 1 crore = 10^7 rupees, so MMSCM × ₹ per SCM ÷ 10 = ₹ crore), set a ranking or a list of "
-           "zones or stations to what the data gives, and change nothing else in the line: keep its heading or "
-           "bullet mark and its citations. Leave out a line that is right as it stands. No explanations.")
+           "10^6 SCM; 1 crore = 10^7 rupees, so MMSCM × ₹ per SCM ÷ 10 = ₹ crore) and change nothing else in the "
+           "line: keep every name in it, its heading or bullet mark and its citations. Leave out a line that is "
+           "right as it stands. No explanations.")
 _GIVEN = re.compile(r"^\s*L(\d+):[ \t]?(.*)$")
 _MARK = re.compile(r"\s*(?:#{1,6} |[-*] |\d+\. |\||Notes: ?|> ?)?")
 
 
 def _to_correct(bad: list[dict], off: list[dict]) -> dict[int, list[str]]:
-    """What a correction is asked: for each line that is wrong (by its number, from 1), what is wrong in it. A
-    rupee figure arithmetic is not sure of is to be checked, not taken as wrong."""
+    """What a correction is asked: for each line with a wrong figure (by its number, from 1), what is wrong in it.
+    A rupee figure arithmetic is not sure of is to be checked, not taken as wrong. A matter of names (which zone a
+    station is in, which zones or stations lead) is never asked: twice in one re-test (R23) a line that was right
+    was changed on the word of a check that had misread it, "Central (DRS-095, 119, 089), North (DRS-127, 139)"
+    into "Central (…), Central (DRS-127, 139)" and "steel mains corrosion in Central/North" into "West/North", and
+    the result called put right. A model told "Wrong:" does as it is told. Names go to the reader, with what the
+    data says of them, under Figures to check."""
     items: dict[int, list[str]] = {}
     for p in bad:
         items.setdefault(p["line"] + 1, []).append(
             ("Wrong: " if p["new"] else "To check, and to change only if the figure is what the line says it "
              "is (leave it if it is something else, a cost or a revenue): ") + p["msg"].partition(": \"")[0])
     for p in off:
-        items.setdefault(p["line"] + 1, []).append("Wrong: " + p["msg"].partition(": \"")[0])
+        if not p.get("say"):
+            items.setdefault(p["line"] + 1, []).append("Wrong: " + p["msg"].partition(": \"")[0])
     return items
 
 
@@ -628,7 +652,9 @@ def _deep(client: httpx.Client, cfg: dict, question: str, home: str, alive=None,
              "figure only as a comparison, and named as one.") if home else ""
     body = {"model": cfg["deep"], "stream": True, "max_tokens": 8000,
             "messages": [{"role": "user", "content": DEEP_ASK + question[:4000] + where}]}
+    from .gateway import scan
     got: dict = {"text": [], "notes": [], "cites": [], "results": []}
+    seen: dict = {"in": 0, "out": 0}            # what it used: a stream says so as it goes, the largest stands
     started = said = clock()
     with client.stream("POST", cfg["url"] + "/chat/completions", json=body) as r:
         if r.status_code >= 400:     # what the gateway said (the model allowance and when it frees up)
@@ -636,6 +662,7 @@ def _deep(client: httpx.Client, cfg: dict, question: str, home: str, alive=None,
             raise RuntimeError(f"HTTP {r.status_code}: {r.text[:400]}")
         if "text/event-stream" not in r.headers.get("content-type", ""):
             r.read()
+            scan(r.json(), seen)
             _deep_event(r.json(), got)          # a server that does not stream answers in one piece
         else:
             for line in r.iter_lines():
@@ -654,7 +681,9 @@ def _deep(client: httpx.Client, cfg: dict, question: str, home: str, alive=None,
                     ev = json.loads(data)
                 except ValueError:
                     continue
+                scan(ev, seen)
                 _deep_event(ev, got)
+    _count(cfg, cfg["deep"], seen)
     text, pages = _deep_answer(got)
     if not text:
         raise RuntimeError("it answered nothing")
@@ -727,6 +756,46 @@ def _carry(answer: str, sources: dict[str, dict]) -> str:
     return re.sub(r"\[(\d+)\]", lambda m: f"[{now[m.group(1)]}]" if m.group(1) in now else "", body).rstrip()
 
 
+# the mark of a source in a document: "[5]", "[1, 6]", "[P1]", "[P1 Leak_Log]", "[P1, P2]"
+_A_MARK = re.compile(r"[ \t]*\[(?:P\d+(?:[ ,][^\]\n]{0,40})?|\d+(?:\s*,\s*\d+)*)\]")
+_CONCLUDES = re.compile(r"#{2,3}\s*(?:\d+[.)]\s*)?(?:the\s+|our\s+)?(?:recommendations?|answer|executive summary"
+                        r"|summary|bottom line|key messages?|in short)\b", re.I)
+CONCLUDED = 1500        # how much of an earlier answer is given: its title and what it recommended
+
+
+def _concluded(answer: str, room: int = CONCLUDED) -> str:
+    """What an earlier answer concluded, for a writer who is to know of it and not to copy it: its title, which a
+    consulting answer makes its answer in a sentence, and its recommendation (the first section, of a document
+    that has none by that name), in running text, without the marks of its sources. Given whole (8,000
+    characters, with its tables and its marks), the answer to one re-test went into the next: a table's "Central +
+    North zones (steel): 510 hrs (66% of steel hours)", where 510 is the hours on every pipe; "the top 15 DRS by
+    steel leak hours", seventeen of them; and a benchmark marked [5], which in the new document was another page
+    (R23). A rule that said "not a source of figures" stood over all of it."""
+    lines = answer.partition("\n## Sources")[0].split("\n> " + FIGURES_NOTE)[0].strip().splitlines()
+    title = next((ln.lstrip("# ").strip() for ln in lines if ln.startswith("# ")), "")
+    heads = [i for i, ln in enumerate(lines) if re.match(r"#{2,3} ", ln)]
+    at = next((i for i in heads if _CONCLUDES.match(lines[i])), heads[0] if heads else None)
+    said = []
+    if at is None:                      # no sections: how it begins, under its title
+        room, body = room // 3, [ln for ln in lines if not ln.startswith("# ")]
+    else:
+        head = lines[at].lstrip("# ").strip()
+        if len(head.split()) > 3:       # a slide's heading is its message; "Recommendation" is only a name
+            said.append(head.rstrip(".") + ".")
+        body = lines[at + 1:next((i for i in heads if i > at), len(lines))]
+    said += [ln if ln[-1] in ".;:!?" else ln + ";" for ln in (
+        _A_MARK.sub("", re.sub(r"^(?:[-*•]|\d+[.)])\s+|^Notes:\s*", "", raw.strip())).rstrip()
+        for raw in body if raw.strip() and not raw.lstrip().startswith(("|", "```", ">"))) if ln]
+    text = _A_MARK.sub("", re.sub(r"[*_`]+", "", " ".join([title.rstrip(".") + "."] * bool(title) + said)))
+    # a long aside in brackets is detail (a list of seventeen stations, a split of the capex), not the conclusion
+    text = " ".join(re.sub(r"\s*\([^()]{50,}\)", "", text).split()).rstrip(";")
+    text = re.sub(r"\s+([.,;:)])", r"\1", text)
+    if len(text) > room:                # up to the end of a sentence, where one ends in the second half
+        cut = max(text.rfind(". ", 0, room), text.rfind("; ", 0, room))
+        text = text[:cut + 1].rstrip(";") if cut > room // 2 else text[:room].rsplit(" ", 1)[0] + "…"
+    return text
+
+
 def _body(text: str | None) -> str:
     """A written document without what is added here: from its title on, up to its own list of sources."""
     text = (text or "").strip()
@@ -740,16 +809,20 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
            kept: dict | None = None) -> str:
     """Research on the web and write the deck, on the hub's model, from the project's own documents first.
     Raises when nothing could be found. `project`: the project's documents as (name, text), what the client gave
-    and then earlier answers, newest first. `told`: a list that gets what the person should hear of how it was
-    done (a deep research that ran, or did not answer; figures put right by arithmetic). `kept`: a dict that gets
-    "research", what a deep research found as a document of its own, when one ran. `scope["advice"]`: what is
-    asked for is a consulting answer, not a deck: the consultant's document (advice_rules)."""
+    and then earlier answers, newest first. An earlier answer the question names ("#252") is built on, whole; of
+    the others, the newest two that hold against the data are given by what they concluded (_concluded). `told`:
+    a list that gets what the person should hear of how it was done (a deep research that ran, or did not answer;
+    figures put right by arithmetic). `kept`: a dict that gets "research", what a deep research found as a
+    document of its own, when one ran. `scope["advice"]`: what is asked for is a consulting answer, not a deck:
+    the consultant's document (advice_rules)."""
     from . import extract
     project = [(n, t) for n, t in (project or []) if t.strip() and not is_research(n)]
     given = [(n, t) for n, t in project if not earlier(n)]             # what the client gave
     groups: list[dict] = []
     totals: list[dict] = []
-    summed = [(n, extract.table_summary(t, groups, totals) + t) for n, t in given]
+    sums_of = [extract.table_summary(t, groups, totals) for _, t in given]
+    summed = [(n, s_ + t) for (n, t), s_ in zip(given, sums_of, strict=True)]
+    lead = {n: len(s_) for (n, _), s_ in zip(given, sums_of, strict=True)}     # how long each one's sums run
     # the client's own price, where the question or a document states it
     prices = figures.prices_in(question + "\n" + "\n".join(t for _, t in given)[:400000])
     money, anchors, aim = figures.worth(totals, groups, prices, question)
@@ -763,8 +836,8 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
 
     def by_arithmetic(text: str) -> tuple[str, list[str]]:
         """What arithmetic and the client's data can put right, put right: a rupee figure, then the lines that
-        repeat it; then a share, a station's zone or the names of a ranking, each on its own and only if the
-        document is left with less wrong (the names of a ranking may have figures beside them that are theirs)."""
+        repeat it; then the share the largest of a grouping hold, each on its own and only if the document is left
+        with less wrong. Numbers only: no name is changed here (see _to_correct)."""
         put: list[str] = []
         for _ in range(3):
             text, done = figures.put_right(text, wrong_in(text)[0])
@@ -782,8 +855,8 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                 text, put = trial, put + done
 
     # An earlier answer's figures are a model's, and copied forward they outlive the data they got wrong: the
-    # writer is given the ones the question names, and besides them only the newest whose figures hold against
-    # the client's data as it is now.
+    # writer is given the ones the question names, and besides them, of the newest whose figures hold against
+    # the client's data as it is now, what each concluded and no more.
     asked_for = set(re.findall(r"#(\d+)", question))
     named, past, out = [], [], 0
     for n, t in project:
@@ -810,7 +883,8 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
     # the client's data first, with its sums; what the client wrote next; earlier answers last, and marked
     project = sorted(summed, key=lambda d: "--- Sums computed" not in d[1][:80])
     project += [(f"{n}, an earlier answer: where its figures differ from the sums of the client's data, the sums "
-                 f"are right", t) for n, t in named + past]
+                 f"are right", t) for n, t in named]
+    before = [(n, c) for n, t in past if (c := _concluded(t))]      # not documents of this one: not cited
     home = client_country(question, project)
     keep_abroad = abroad(question)
     headers = {"Authorization": f"Bearer {cfg['key']}"} if cfg.get("key") else {}
@@ -874,17 +948,22 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
             alive(f"writing the {'answer' if advice else 'deck'} from {len(listed)} sources")
         own, room = [], 56000
         for i, (name, body) in enumerate(project, 1):   # an answer the question names is given whole, like the
-            part = body[:min(room, 20000 if i <= len(given) + len(named) else 8000)]    # client's own documents
+            # client's own documents. A workbook's sums are never all of what is given of it: the README and the
+            # first rows that follow say what the sheets are, and what the gas costs
+            part = body[:min(room, max(20000, lead.get(name, 0) + 4000))]
             room -= len(part)
             own.append(f"[P{i}] {name}\n{part}")
             if room <= 0:
                 break
         mine = (money + "The project's own documents, the primary source; cite as [P1], [P2]:\n"
                 + "\n\n".join(own) + "\n\n") if own else ""
+        if before:
+            mine += ("Answers given before in this project, each by what it concluded (not sources: cite none of "
+                     "them, and take no figure from them):\n" + "\n".join(f"- {n}: {c}" for n, c in before) + "\n\n")
         write = [
             {"role": "system", "content": (advice_rules(scope) if advice else rules(scope, given=True))
              + ("\n\n" + PROJECT_RULE if own else "")
-             + ("\n\n" + NAMED_RULE if named else "") + ("\n\n" + EARLIER_RULE if past else "")
+             + ("\n\n" + NAMED_RULE if named else "") + ("\n\n" + EARLIER_RULE if before else "")
              + ("\n\n" + DEEP_RULE if scope.get("deep") and found.strip() else "")
              + ("\n\n" + POST_RULE if any(A_POST in s_["title"] for s_ in listed) else "")
              + "\n\n" + _numbers()},
@@ -919,8 +998,9 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
         away = [] if keep_abroad else _foreign_lines(text, home)
         put: list[str] = []
         if bad or off or away:  # arithmetic and the country are checked, not trusted. A line about another
-            if alive:           # country is taken out below
-                alive(f"correcting {len(bad) + len(off) + len(away)} figure(s) or line(s) the checks found")
+            fix = len(bad) + sum(not p.get("say") for p in off) + len(away)     # country is taken out below
+            if alive and fix:
+                alive(f"correcting {fix} figure(s) or line(s) the checks found")
             text, put = by_arithmetic(text)         # first what needs no model
             bad, off = wrong_in(text)
             items = _to_correct(bad, off)           # then the model, for the lines still wrong, line by line

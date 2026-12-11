@@ -515,26 +515,73 @@ def _as_said(x: float, kind: str) -> str:
     return _rupees(x) if kind == "money" else f"{x / 1e6:,.2f} MMSCM" if x >= 5e3 else f"{x:,.0f} SCM"
 
 
+# "510 of 505 steel hours": a part, and the whole it is said to be part of. Not a share ("40% of 505"), a year
+# ("Act 19 of 2006" has the smaller number first in any case), or money
+_A_PART = re.compile(r"(?<![A-Za-z.\d₹/,-])(?P<a>\d[\d,]*(?:\.\d+)?)(?:\s*(?:hrs?|hours?|MMSCM|SCM|km))?\s+"
+                     r"(?:out\s+)?of\s+(?:the\s+|all\s+|a\s+total\s+of\s+)?(?P<b>\d[\d,]*(?:\.\d+)?)(?![\d,.]*\d)"
+                     r"(?!\s*(?:%|per\s?cent|x\b|times\b))", re.I)
+# "₹6.5 crore total: ₹3.0 cr Priority 1, ₹4.5 cr Priority 2, ₹1.3 cr Priority 3": a total, and the parts it is made of
+_IN_TOTAL = re.compile(r"\s*(?:in\s+|a\s+)?total\b\s*(?:capex|opex|cost|investment|budget|spend|outlay)?\s*[:(—–]\s*",
+                       re.I)
+
+
+# a number that numbers something: "Stage 1 + Stage 2 = 12 months" adds no 1 to a 2
+_NUMBERED = re.compile(r"(?:\b(?:stage|phase|step|priority|lever|option|year|yr|week|wk|month|day|tier|level|wave"
+                       r"|sprint|round|item|point|part|scenario|case|plan|line|no\.?|number|lot|batch|zone|block"
+                       r"|section|slide|page|table|figure|fig\.?|q|h|fy)[ -]?|#)$", re.I)
+
+
+def _decimals(num: str) -> int:
+    return len(num.split(".")[1]) if "." in num else 0
+
+
 def working(text: str) -> list[dict]:
     """The lines whose own working does not come to what they say. A product written out ("a × b × c = d", or "d (a
     × b)") in money or in gas: said when it is a power of ten out, and when it is otherwise more than a quarter
     out. What one costs and what so many come to ("₹4,000/unit …; 69k = ₹2.8 cr"), and what each uses in a month
     and what that comes to in a year for the number on the line ("4,823 … at 120 SCM/mo → 0.69 MMSCM"): said when
-    a power of ten out, to the digit. Gas times its price is the business of `money`, which knows the client's
-    price. Each: {"line", "old", "new": None, "msg"}; nothing here is put right."""
+    a power of ten out, to the digit. A sum written out ("a + b + c = d"), a total with parts that add up to more
+    ("₹6.5 crore total: ₹3.0 cr …, ₹4.5 cr …, ₹1.3 cr …") and a part larger than its whole ("510 of 505 steel
+    hours"): said when out by more than rounding. Gas times its price is the business of `money`, which knows the
+    client's price. Each: {"line", "old", "new": None, "msg"}; nothing here is put right."""
     out: list[dict] = []
     lines = text.translate(_HYPHENS).splitlines()
 
-    def add(i: int, shown: str, comes: float, kind: str, said: str, k: int | None, at: int = 0) -> None:
-        how = "" if not k else f": {'ten' if abs(k) == 1 else 'a hundred'} times apart, so one of the two is wrong"
-        msg = (f"{shown} comes to {_as_said(comes, kind)}, and the line says {said}{how}" if k else
-               f"{shown} comes to {_as_said(comes, kind)}; the line says {said}")
+    def note(i: int, msg: str, said: str, at: int = 0) -> None:
         quote = lines[i].strip()
         if len(quote) > 160:        # of a long line (a cell of a table with five levers in it), the part that says it
             a, b = _span(lines[i], at)
             quote = lines[i][a:b].strip()
         if not any(o["line"] == i and o["old"] == said for o in out):
             out.append({"line": i, "old": said, "new": None, "msg": f"{msg}: \"{quote[:200]}\""})
+
+    def add(i: int, shown: str, comes: float, kind: str, said: str, k: int | None, at: int = 0) -> None:
+        how = "" if not k else f": {'ten' if abs(k) == 1 else 'a hundred'} times apart, so one of the two is wrong"
+        note(i, f"{shown} comes to {_as_said(comes, kind)}, and the line says {said}{how}" if k else
+             f"{shown} comes to {_as_said(comes, kind)}; the line says {said}", said, at)
+
+    def added(terms: list[re.Match], result: re.Match) -> tuple[float, float, float, str] | None:
+        """What terms written with plus signs come to, what the line says they do, how far apart rounding alone
+        could leave the two (half of the last digit of each, as written), and the sum as it would be written;
+        None where they are not all one kind of thing. In the numbers as written where no term has a unit of its
+        own ("2.8 + 2.5 + 2.0 = 7.3 MMSCM"), else each with its scale ("₹50 lakh + ₹1.5 cr = ₹2 cr")."""
+        vals, said = [_value(t) for t in terms], _value(result)
+        kinds = {k for _, k in vals}
+        shares = {bool(t["pct"] or t["bps"]) for t in terms}
+        if kinds == {"plain"} and len(shares) == 1 and not any(t["k"] or t["scale"] for t in terms):
+            if True in shares and not (result["pct"] or result["bps"]):
+                return None         # shares that add up to something that is no share
+            comes = sum(_n(t["num"]) for t in terms)
+            slack = sum(0.5 * 10.0 ** -_decimals(t["num"]) for t in [*terms, result])
+            return comes, _n(result["num"]), slack, \
+                f"{comes:,.{max(1, *(_decimals(t['num']) for t in terms))}f}".removesuffix(".0" * (True in shares)) \
+                + "%" * (True in shares)
+        if len(kinds) == 1 and kinds != {"plain"} and said[1] in kinds and all(_n(t["num"]) for t in [*terms, result]):
+            comes = sum(v for v, _ in vals)
+            slack = sum(0.5 * 10.0 ** -_decimals(t["num"]) * v / _n(t["num"])
+                        for t, (v, _) in zip([*terms, result], [*vals, said], strict=True))
+            return comes, said[0], slack, _as_said(comes, said[1])
+        return None
 
     def product(pieces: list[str], result: re.Match) -> tuple[str, float, str] | None:
         """What a written-out product comes to, in the terms of its result: (as shown, the amount, the kind)."""
@@ -573,6 +620,20 @@ def working(text: str) -> list[dict]:
             pieces = _TIMES_SIGN.split(line[start:eq.start()])
             got = product(pieces, result) if len(pieces) > 1 else None
             if not got:
+                # no product: a sum, "42.3+32.8+21.8 = 96.9", each term one number
+                parts_ = re.split(r"\+", line[start:eq.start()])
+                plus = [list(_TOKEN.finditer(x)) for x in parts_]
+                terms = [t[-1] for t in plus if t]
+                if len(plus) > 1 and len(terms) == len(plus) and all(len(t) == 1 for t in plus[1:]) \
+                        and not re.search(r"[×*]", line[start:eq.start()]) \
+                        and not any(_NUMBERED.search(line, 0, start + sum(len(x) + 1 for x in parts_[:n])
+                                                     + t.start("num")) for n, t in enumerate(terms)) \
+                        and (sums := added(terms, result)):
+                    comes, said, slack, written = sums
+                    if abs(said - comes) > max(0.02 * abs(comes), 1.02 * slack):
+                        note(i, " + ".join(" ".join(t.group(0).split()) for t in terms) + f" comes to {written}; "
+                             f"the line says {' '.join(result.group(0).split())}",
+                             " ".join(result.group(0).split()), result.start())
                 continue
             shown, comes, kind = got
             said = _value(result)[0]
@@ -636,6 +697,39 @@ def working(text: str) -> list[dict]:
             if k or (k is None and 0.1 < said / comes < 10 and not 0.75 <= said / comes <= 1.33):
                 add(i, f"{p}% of {' '.join(base.group(0).split())}", comes, "money" if kind == "money" else "volume",
                     " ".join(result.group(0).split()), k, result.start())
+        # a total and the parts it is said to be made of: they may be some of its parts, and cannot be more than it
+        for whole in _TOKEN.finditer(line):
+            lead = _IN_TOTAL.match(line, whole.end())
+            amount, kind = _value(whole)
+            if not lead or kind == "plain" or not amount:
+                continue
+            depth, end = 0, len(line)
+            for at in range(lead.end(), len(line)):     # to the end of its sentence, its brackets or its cell
+                ch = line[at]
+                depth += (ch == "(") - (ch == ")")
+                if depth < 0 or ch == "|" or (ch in ".!?" and line[at + 1:at + 2] in ("", " ")):
+                    end = at
+                    break
+            parts, depth, last = [], 0, lead.end()
+            for t in _TOKEN.finditer(line, lead.end(), end):
+                depth += line.count("(", last, t.start()) - line.count(")", last, t.start())
+                last = t.start()
+                if depth == 0 and _value(t)[1] == kind and not _RANGE.search(line[max(0, t.start() - 2):t.end() + 6]):
+                    parts.append(t)
+            comes = sum(_value(t)[0] for t in parts)
+            slack = sum(0.5 * 10.0 ** -_decimals(t["num"]) * _value(t)[0] / _n(t["num"]) for t in [*parts, whole]
+                        if _n(t["num"]))
+            if len(parts) > 1 and comes - amount > max(0.05 * amount, 1.02 * slack):
+                note(i, " + ".join(" ".join(t.group(0).split()) for t in parts)
+                     + f" comes to {_as_said(comes, kind)}; the line says {' '.join(whole.group(0).split())} in total",
+                     " ".join(whole.group(0).split()), whole.start())
+        # a part larger than its whole
+        for part in _A_PART.finditer(line):
+            a, b = _n(part["a"]), _n(part["b"])
+            year = re.fullmatch(r"(?:19|20)\d\d", part["a"]) or re.fullmatch(r"(?:19|20)\d\d", part["b"])
+            if b > 0 and a > b * 1.001 and not year and a < 100 * b:
+                note(i, f"{part['a']} of {part['b']}: the part is larger than the whole it is said to be part of",
+                     " ".join(part.group(0).split()), part.start())
     # What one costs, said in one place ("AMR ₹2,200/meter", among the assumptions), and so many of them with what
     # they cost in another ("AMR on estimated-bill domestics (69k meters) — … ₹1.5 cr capex", among the levers): the
     # model that writes both does not multiply. Only of the same thing by name, where the line that counts them
@@ -834,8 +928,6 @@ _HARD_END = re.compile(_HARD)
 _CLAUSE_END = re.compile(_HARD + r"|,\s")
 # a ranking by the amount itself, said in so many words: judged by the amount even where a rate is named too
 _ABS = re.compile(r"\babsolute\b|\b(?:by|in) volume\b", re.I)
-# a name with its own figure straight after it: "Central (2.53 MMSCM)", "North: ₹8.21 cr", "West 5.12%"
-_FIGURED = re.compile(r"\s*(?:zones?|areas?|regions?)?\s*[(:=–—-]?\s*~?(?:₹|Rs\.?\s*)?\d")
 
 
 def _claims(x: str, ranks: re.Pattern) -> bool:
@@ -844,13 +936,13 @@ def _claims(x: str, ranks: re.Pattern) -> bool:
     return bool(ranks.search(x) or (_LOSS.search(x) and _PUTS.search(x)))
 
 
-def _clauses(part: str, find: re.Pattern) -> list[tuple[int, int, int, list[str]]]:
+def _clauses(part: str, find: re.Pattern) -> list[tuple[int, int, int, list[str], tuple[int, int]]]:
     """The names a sentence gives, each run of them that is one list ("North, West and Central"), with where the
     stretch they stand in starts (after a colon, a semicolon, a dash), where their own clause starts (a comma too)
-    and where it ends. What their clause says is what the sentence says of those names; another clause of the same
-    sentence is about something else ("calibrate the 5 worst DRS meters, …, and pressure-test Central/North
-    pre-2005 steel" ranks no zones). The stretch before is for what governs a list ("the loss is concentrated in
-    20 stations, Central and North zones, and estimated bills")."""
+    and where it ends, and where the run itself stands. What their clause says is what the sentence says of those
+    names; another clause of the same sentence is about something else ("calibrate the 5 worst DRS meters, …, and
+    pressure-test Central/North pre-2005 steel" ranks no zones). The stretch before is for what governs a list
+    ("the loss is concentrated in 20 stations, Central and North zones, and estimated bills")."""
     runs: list[list[re.Match]] = []
     for mt in find.finditer(part):
         if runs and _BETWEEN.match(part[runs[-1][-1].end():mt.start()]):
@@ -864,8 +956,171 @@ def _clauses(part: str, find: re.Pattern) -> list[tuple[int, int, int, list[str]
         cut = [m.end() for m in _CLAUSE_END.finditer(part, 0, a)]
         end = _CLAUSE_END.search(part, b)
         out.append((hard[-1] if hard else 0, cut[-1] if cut else 0, end.start() if end else len(part),
-                    [m.group(0) for m in run]))
+                    [m.group(0) for m in run], (a, b)))
     return out
+
+
+# How a sentence has to be built to say of the zones it names that the loss is theirs. Twice a sentence that only
+# had zones, the loss and a word like "largest" in it was taken for one and changed: a heading on "Central/North
+# pre-2005 steel" (R20), and "Steel mains corrosion in Central/North is the single largest network loss" (R23).
+# Both became "West/North": the steel is in Central and North, and what is largest is the corrosion.
+_MARKUP = re.compile(r"[*_#>`]|^\s*(?:[-•]|\d+[.)])\s+")
+_LOSS_WORD = r"(?:loss(?:es)?|UFG|leakage|difference|unaccounted(?:[- ]for)?(?:\s+gas)?|shrinkage|gas\s+lost)"
+# the names are what the sentence is about: nothing before them in their clause but a word like "both" or "in"
+_NAMES_FIRST = re.compile(r"^\s*(?:(?:so what|note|notes|verdict|finding|key point|result)\s*:?\s*)?"
+                          r"(?:(?:both|the|in|at|across|within|only|zones?|areas?|regions?)\s+)*$", re.I)
+# and what follows them says something of them: a verb, or a mark that sets them apart. Not another thing they
+# only describe ("Central/North pre-2005 steel …", "Central and North crews …")
+_SAID_OF_THEM = re.compile(r"^\s*(?:zones?|areas?|regions?)?\s*(?:\([^()]*\)\s*)?(?:are|is|were|was|have|has|had|hold"
+                           r"|holds|held|account|accounts|lead|leads|show|shows|carry|carries|remain|remains|rank"
+                           r"|ranks|top|dominate|dominates|drive|drives|together|combined|contribute|contributes"
+                           r"|lose|loses|lost|make|makes|=|:|—|–|-|,|\()", re.I)
+# the loss is put in them: "UFG is concentrated in …", "the largest loss is in …", "losses sit in …"
+_LOSS_IS_IN = re.compile(
+    r"\b" + _LOSS_WORD + r"\s+(?:is|are|was|were|sits?|lies?|remains?|concentrates?|clusters?)\s+"
+    r"(?:(?:mostly|largely|heavily|mainly|primarily|most)\s+)?"
+    r"(?:(?:concentrated|highest|largest|worst|greatest|biggest|heaviest|found|located)\s+)?"
+    r"(?:in|at|across|within)\s+(?:the\s+)?(?:zones?\s+)?$"
+    r"|\b(?:largest|highest|worst|biggest|greatest|most|heaviest)\s+(?:(?:absolute|gas|network|volume|UFG)\s+)*"
+    + _LOSS_WORD + r"(?:\s+(?:rates?|volumes?))?\s*(?:(?:is|are|was|were|sits?|lies?)\s+)?"
+    r"(?:in|at|across|within|:|—|–|-)\s*(?:the\s+)?(?:zones?\s+)?$", re.I)
+_AFTER_RANKING = re.compile(r"^(?:\s+by\s+[\w ]{1,20}?)?\s*(?:are|is|were|was|:|—|–|-|,|\()\s*(?:the\s+)?$", re.I)
+# a list the loss was put in further back: "the loss is concentrated in 20 stations, Central and North zones, and …"
+_PUT_IN_A_LIST = re.compile(r"\b" + _LOSS_WORD + r"\b.*\b(?:concentrat\w*|sits?|lies?|found|located)\b.*\bin\b", re.I)
+# by the amount, said in so many words; with neither this nor a rate named ("the worst zones"), either may be meant
+_BY_AMOUNT = re.compile(r"\b(?:largest|biggest|most|bulk|majority|concentrat\w*|holds?|held|account\w*\s+for"
+                        r"|contribut\w*|by\s+loss|loss\s+volume)\b", re.I)
+
+
+def _says_of_them(part: str, hs: int, cs: int, ce: int, span: tuple[int, int], ranks: re.Pattern) -> str:
+    """How a sentence says of the names at `span` that the loss is theirs, or "" where it does not. "subject": they
+    are its subject and something is said of them that ranks them or puts the loss on them ("Central and North hold
+    the largest losses"). "put": the loss, or a ranking of the grouping, is put in them in so many words right
+    before ("UFG is concentrated in …", "the worst zones are …"). "apposed": the ranking follows them at once
+    ("Central and North, the two worst zones, …"). "listed": they stand alone in a list the loss was put in further
+    back."""
+    a, b = span
+    lead, before, after = _MARKUP.sub("", part[cs:a]), _MARKUP.sub("", part[hs:a]), part[b:ce]
+    if _NAMES_FIRST.match(lead) and _SAID_OF_THEM.match(after) and _claims(after, ranks):
+        return "subject"
+    if _LOSS_IS_IN.search(before) or any(_AFTER_RANKING.match(before[m.end():]) for m in ranks.finditer(before)):
+        return "put"
+    apposed = re.match(r"\s*(?:zones?)?\s*[,(—–-]\s*", part[b:])
+    then = ranks.search(part, b + apposed.end(), b + apposed.end() + 44) if apposed else None
+    if _NAMES_FIRST.match(lead) and then and re.fullmatch(
+            r"(?:(?:the|our|its|two|three|four|five|\d+)\s+)*", part[b + apposed.end():then.start()], re.I):
+        return "apposed"
+    if not lead.strip() and re.fullmatch(r"\s*(?:zones?|areas?|regions?)?\s*", after) \
+            and _PUT_IN_A_LIST.search(_MARKUP.sub("", part[hs:cs])):
+        return "listed"
+    return ""
+
+
+# what stands between two names of one plain list: "DRS-095, DRS-119 and DRS-089", "Central/North", "North and West"
+_LISTED = re.compile(r"\s*(?:zones?|areas?|regions?)?\s*(?:,\s*(?:and\s+)?|and\s+|or\s+|&\s*|/\s*|\+\s*)")
+# what ties a station to the zone named right after it: "DRS-134 (South, 4.43%)", "DRS-095 | Central", "DRS-063 in
+# East", "DRS-127 – North". Not a comma: "fix DRS-095 and DRS-119, North and West follow" ties nothing
+_TIE = re.compile(r"\s*(?:[(\[|:]|[–—-]|\bin\b|\bat\b|\bof\b)\s*(?:the\s+)?", re.I)
+
+
+def _runs(text: str, found: list[re.Match]) -> list[list[re.Match]]:
+    """Names that stand in one plain list, with nothing between them but what joins a list."""
+    runs: list[list[re.Match]] = []
+    for m in found:
+        if runs and _LISTED.fullmatch(text, runs[-1][-1].end(), m.start()):
+            runs[-1].append(m)
+        else:
+            runs.append([m])
+    return runs
+
+
+def _homes(line: str, g: dict, longs: list, find: re.Pattern, lower: dict) -> list[str]:
+    """The stations a line puts in a zone that is not theirs. A zone belongs to a station where the line ties the
+    two: right after it or after the list it ends ("DRS-134 (South, 4.43%)", "DRS-095 | Central", "DRS-127, 061,
+    151 (North)"), before the brackets it stands in ("Central (DRS-095, 119, 089), North (DRS-127, 139)"), or at
+    the head of its line or of its row ("North: DRS-127 …"). Where several zones are named there ("Central and
+    North zones (…)", "(North/Central)"), the station is in one of them. A zone that only comes next in the
+    sentence is the next group's: taken for the station's, the line above was "put right" into "Central (DRS-127,
+    139), North (DRS-094)" (R23)."""
+    out: list[str] = []
+    for L, _, _ in longs:
+        full = _in_full(line, L["sums"])
+        canon = {k.lower(): k for k in L["sums"]}
+        stations = list(_named(L["sums"]).finditer(full))
+        if not stations:
+            continue
+        zones = _runs(full, list(find.finditer(full)))
+        tied: dict[int, tuple[list[re.Match], str]] = {}        # where a station stands: its zones, and how said
+        for run in _runs(full, stations):                       # a zone right after the list
+            tie = _TIE.match(full, run[-1].end())
+            after = next((z for z in zones if tie and z[0].start() == tie.end()), None)
+            for st in run if after else []:
+                tied[st.start()] = (after, "says")
+        for br in re.finditer(r"\(([^()]*)\)", full):           # a zone before the brackets
+            label = next((z for z in zones if z[-1].end() <= br.start() and re.fullmatch(
+                r"\s*(?:zones?\s*)?[:—–-]?\s*", full[z[-1].end():br.start()])), None)
+            for st in stations if label else []:
+                if br.start(1) <= st.start() < br.end(1):
+                    tied.setdefault(st.start(), (label, "has it under"))
+        head = re.match(r"\s*(?:(?:[-*•>]|\d+[.)])\s+)*\**\s*", full)
+        row = re.match(r"\s*\|\s*\**\s*", full)
+        label = next((z for z in zones if z[0].start() == head.end()
+                      and re.match(r"\s*\**\s*(?:zones?\s*)?\**\s*:", full[z[-1].end():])), None) \
+            or next((z for z in zones if row and z[0].start() == row.end()
+                     and re.match(r"\s*\**\s*\|", full[z[-1].end():])), None)
+        for st in stations if label else []:                    # a zone at the head of the line, or of the row
+            if st.start() >= label[-1].end():
+                tied.setdefault(st.start(), (label, "has it under"))
+        amiss: dict[tuple[str, str, str], list[str]] = {}        # said once of all the stations it is true of
+        for st in stations:
+            home = L["within"][g["column"]].get(canon[st.group(0).lower()])
+            where, how = tied.get(st.start(), ([], ""))
+            if home and where and home not in {lower[z.group(0).lower()] for z in where}:
+                names = amiss.setdefault((home, how, full[where[0].start():where[-1].end()]), [])
+                if canon[st.group(0).lower()] not in names:
+                    names.append(canon[st.group(0).lower()])
+        for (home, how, said), names in amiss.items():
+            one = len(names) == 1
+            out.append(f"{', '.join(names)} {'is' if one else 'are'} in {home} ({g['column']}), the line "
+                       + (f"says {said}" if how == "says" else f"has {'it' if one else 'them'} under {said}"))
+    return out
+
+
+def _the_list(full: str, end: int, lines: list[str], i: int, find: re.Pattern, keys) -> str:
+    """The list a count introduces, from where the count ends: what stands in brackets right after it ("the 15
+    DRS with the highest leak hours (Central: …; North: …)"), what follows a colon to the end of the sentence, or,
+    where the line ends at the colon, the lines under it down to the first that names none. "" where it
+    introduces none."""
+    rest, at = full[end:], 0
+    for _ in range(3):
+        lead = re.match(r"[^.;:()|]{0,60}?([(:])", rest[at:])
+        if not lead:
+            return ""
+        at += lead.end()
+        if lead.group(1) == "(":
+            depth, close = 1, at
+            while close < len(rest) and depth:
+                depth += (rest[close] == "(") - (rest[close] == ")")
+                close += 1
+            if find.search(rest, at, close):
+                return rest[at:close]
+            at = close              # brackets that name none ("(73% of steel hours)"): what follows them
+            continue
+        after = rest[at:]
+        if re.sub(r"[*_\s]", "", after):
+            return re.split(r"(?<=[.!?])\s+(?=[A-Z*])", after)[0]
+        under: list[str] = []
+        for nxt in lines[i + 1:i + 31]:
+            named = find.search(_in_full(nxt, keys))
+            if not named and not under and nxt.lstrip().startswith("|"):
+                continue            # a table's header and the rule under it
+            if not nxt.strip() or nxt.lstrip().startswith("#") or not named:
+                break
+            under.append(_in_full(nxt, keys))
+        return "\n".join(under)
+    return ""
+
+
 
 
 def _named(keys) -> re.Pattern:
@@ -935,14 +1190,14 @@ def _over(i: int, part: str, g: dict, rates: dict, by_rate: list, count, find, l
         the = f"{len(over)} of the {len(by_rate)} in {g['column']} have a rate above {th['x']}% " \
               f"({g['measure']} as a share): {', '.join(over[:15])}{'…' if len(over) > 15 else ''}"
         if said and int(said[-1].group(1) or said[-1].group(2)) != len(over):
-            add(i, f"{the}; the line says {said[-1].group(1) or said[-1].group(2)}")
+            add(i, f"{the}; the line says {said[-1].group(1) or said[-1].group(2)}", say=True)
         # the list given for them: in brackets right after, or after a colon
         after = re.match(r"[^().;:]{0,30}(?:\(([^()]*)\)|:\s*([^.;]*))", part[th.end():])
         listed = list(dict.fromkeys(lower[m.group(0).lower()] for m in find.finditer(after.group(1) or after.group(2)
                                                                                       or ""))) if after else []
         under = [k for k in listed if k not in over]
         if under:
-            add(i, f"{the}; the line lists as such {', '.join(f'{k} ({rates[k]:.2f}%)' for k in under)}")
+            add(i, f"{the}; the line lists as such {', '.join(f'{k} ({rates[k]:.2f}%)' for k in under)}", say=True)
 
 
 def group_checks(text: str, groups: list[dict]) -> list[dict]:
@@ -950,15 +1205,19 @@ def group_checks(text: str, groups: list[dict]) -> list[dict]:
     bear out: a group's volume more than 5% off its sum; a station put in another zone than its own; "the worst
     zones" naming others than the largest; "the 15 worst stations hold 45%" where the 15 largest hold less; a list
     of "the top 15" that names others. The sums are arithmetic; a model's sample, or an earlier answer it copied,
-    is not. Each: {"line", "msg", "at", "new"}, `at` and `new` being what to write instead and where in the line,
-    where the data says it (the share, the names of a ranking), else None."""
+    is not. Each: {"line", "msg", "at", "new", "say"}. `at` and `new`: what to write instead and where in the
+    line, for a number the data gives (the share the largest hold), else None. `say`: a matter of names (which
+    zone, which stations): it is said to the reader, and neither arithmetic nor a model changes it."""
     out: list[dict] = []
     lines = text.translate(_HYPHENS).splitlines()
     under = {row: head for head, rows in _tables(lines) for row in rows}       # a table's row, and its header
 
-    def add(i: int, msg: str, at: tuple[int, int] | None = None, new: str | None = None) -> None:
+    def add(i: int, msg: str, at: tuple[int, int] | None = None, new: str | None = None, say: bool = False) -> None:
+        # `say`: a matter of names (which zone, which stations). It is said to the reader and never changed, by
+        # arithmetic or by a model asked to correct the line: both have made a right line wrong
         if not any(o["line"] == i and o["msg"].startswith(msg + ": \"") for o in out):
-            out.append({"line": i, "at": at, "new": new, "msg": f"{msg}: \"{lines[i].strip()[:160]}\""})
+            out.append({"line": i, "at": at, "new": new, "say": say,
+                        "msg": f"{msg}: \"{lines[i].strip()[:160]}\""})
 
     def unit_above(i: int, at: int) -> str:
         """The unit a table's header gives the column a place of one of its rows lies in: "MMSCM" for "DRS-091
@@ -1006,6 +1265,19 @@ def group_checks(text: str, groups: list[dict]) -> list[dict]:
                            f"{g['measure']} ({sum(vals[:n]) / 1e6:,.2f} of {total / 1e6:,.2f} million SCM), and no "
                            f"{n} of them can hold more; the line says {share.group(1)}%", share.span(1),
                         f"{most:.1f}".removesuffix(".0"))
+            # a list said to be of so many, that names more: "the 15 DRS with the highest leak hours (Central:
+            # … ; North: …)", seventeen of them, and "Top 15 DRS by steel leak hours:" over two lines that name
+            # seventeen (R22 and R23, the second copied from the first). Which do not belong is not said here
+            full = _in_full(line, g["sums"])
+            for m in count.finditer(full) if not _TIME.match(g["column"]) else []:
+                n = int(m.group(1) or m.group(2))
+                if n < 2 or re.match(r"[^.;:()|]{0,40}\b(?:each|per|every)\b", full[m.end():], re.I):
+                    continue        # "the 5 largest DRS in each zone:" introduces five a zone
+                listed = {lower[x.group(0).lower()] for x in find.finditer(_the_list(full, m.end(), lines, i, find,
+                                                                                     g["sums"]))}
+                if len(listed) > n:
+                    add(i, f"The line speaks of {n} in {g['column']}, and the list it gives names {len(listed)}",
+                        say=True)
             # a line drawn through the grouping's rates ("12 DRS >10%"): how many are above it, and who
             if by_rate and not _TIME.match(g["column"]) and _ABOVE.search(line):
                 for _, part in _sentences(_in_full(line, g["sums"])):
@@ -1050,19 +1322,12 @@ def group_checks(text: str, groups: list[dict]) -> list[dict]:
                         add(i, f"The {max(n, len(here))} largest in {g['column']} by {g['measure']}"
                                + (" as a rate" if ranked is by_rate else "") + " are "
                                + ", ".join(ranked[:max(n, len(here))]) + "; the line also names "
-                               + ", ".join(f"{k} ({_nth(ranked.index(k) + 1)})" for k in out_of))
+                               + ", ".join(f"{k} ({_nth(ranked.index(k) + 1)})" for k in out_of), say=True)
                 continue
             # a line that names stations: a zone beside one is where that station is, not a ranking of zones
-            about = [(L, mt) for L, _, find_l in longs for mt in find_l.finditer(line)]
-            for k, (L, mt) in enumerate(about):
-                home = L["within"][g["column"]].get(next(x for x in L["sums"] if x.lower() == mt.group(0).lower()))
-                upto = about[k + 1][1].start() if k + 1 < len(about) and about[k + 1][1].start() > mt.end() \
-                    else len(line)
-                z = find.search(line[mt.end():min(mt.end() + 24, upto)])
-                if z and home and lower[z.group(0).lower()] != home:
-                    add(i, f"{mt.group(0)} is in {home} ({g['column']}), the line says {z.group(0)}",
-                        (mt.end() + z.start(), mt.end() + z.end()), home)
-            if about:
+            if any(find_l.search(line) for _, _, find_l in longs):
+                for why in _homes(line, g, longs, find, lower):
+                    add(i, why, say=True)
                 continue
             for key, end in named:
                 v = _VOL.match(line[end:end + 40].lstrip(" :–-—(|"))
@@ -1075,7 +1340,7 @@ def group_checks(text: str, groups: list[dict]) -> list[dict]:
                            f"({g['measure']}), the line says {v.group(0)}")
             # which groups a sentence says hold the loss: judged sentence by sentence ("steel mains in North and
             # Central. … the two worst zones." names no zones as the worst)
-            for start, part in _sentences(line):
+            for _, part in _sentences(line):
                 names = list(dict.fromkeys(lower[mt.group(0).lower()] for mt in find.finditer(part)))
                 first = find.search(part)
                 if not names or _of_another(part):
@@ -1094,44 +1359,40 @@ def group_checks(text: str, groups: list[dict]) -> list[dict]:
                         add(i, f"The {n} largest in {L['column']} by {L['measure']} sit in "
                                + ", ".join(f"{z} ({sit.count(z)})" for z in sorted(
                                    dict.fromkeys(z for z in sit if z), key=lambda z: -sit.count(z)))
-                               + f"; none of them is in {', '.join(none)}")
+                               + f"; none of them is in {', '.join(none)}", say=True)
                     continue
                 # each list of names, judged by the clause it stands in (0.82.26 put "West/North pre-2005 steel"
                 # in a heading for "Central/North", because "the 5 worst DRS" and "the loss" were in the same
                 # sentence: the steel is in Central and North)
-                for hs, cs, ce, said in _clauses(part, find):
+                for hs, cs, ce, said, span in _clauses(part, find):
                     names = list(dict.fromkeys(lower[k.lower()] for k in said))
-                    clause, led = part[cs:ce], part[hs:ce]
-                    if len(names) < 2 or len(names) == len(order) or not _claims(led, ranks) \
-                            or sum(1 for mt in find.finditer(clause)
-                                   if _OWN_PCT.match(clause[mt.end():mt.end() + 24])) >= 2:
+                    clause = part[cs:ce]
+                    how = "" if len(names) < 2 or len(names) == len(order) else \
+                        _says_of_them(part, hs, cs, ce, span, ranks)
+                    if not how or sum(1 for mt in find.finditer(clause)
+                                      if _OWN_PCT.match(clause[mt.end():mt.end() + 24])) >= 2:
                         continue    # nothing singled out as where the loss is, or each listed with its own figure
-                    # Put right only where the names' own clause makes the claim: one made further back in the
-                    # sentence may govern this list or another. "The highest absolute loss and the highest rate" is
-                    # judged by the amount, and only said: which names would hold both is not a matter of
-                    # arithmetic. Nor is a name with its own figure beside it ("Central (2.53 MMSCM)"): another name
-                    # would take a figure that is not its own
-                    both = not _claims(clause, ranks) or bool(_ABS.search(clause) and _RATE.search(clause)) or any(
-                        _FIGURED.match(clause, mt.end()) for mt in find.finditer(clause))
-                    by = by_rate if _RATE.search(clause) and by_rate and not _ABS.search(clause) else order
+                    # By the rate where the clause names one, by the amount where it says so ("the largest loss",
+                    # "concentrated in", "by volume"). "The worst zones" says neither: by the rate Central and
+                    # North are, by the amount North and West, and a line that has either is left alone
+                    rated = bool(_RATE.search(clause)) and bool(by_rate) and not _ABS.search(clause)
+                    amount = bool(_ABS.search(clause) or _BY_AMOUNT.search(clause)
+                                  or (how == "listed" and _BY_AMOUNT.search(part[hs:cs])))
+                    by = by_rate if rated else order
                     want = by[:len(names)]
-                    if set(names) == set(want):
+                    if set(names) == set(want) or (not rated and not amount and by_rate
+                                                   and set(names) == set(by_rate[:len(names)])):
                         continue
-                    # what to write instead, where it is a matter of names: the ones that do not belong give way
-                    # to the ones that do, in this clause and nowhere else
-                    wrong, missing = [k for k in names if k not in want], [k for k in want if k not in names]
-                    new = clause
-                    for w, m in zip(wrong, missing, strict=True):
-                        new = re.sub(rf"(?<!\w){re.escape(w)}(?!\w)", m, new, flags=re.I)
-                    at = None if both else (start + cs, start + ce)
+                    # Said, and never changed: which names belong is the reader's to settle. Changed by
+                    # arithmetic, "Steel mains corrosion in Central/North" became "West/North"
                     if by is by_rate:
                         top = ", ".join(f"{k} {rates[k]:.2f}%" for k in by[:len(names) + 1])
                         add(i, f"By {g['column']} the data's highest rates ({g['measure']} as a share) are {top}; "
-                               f"the line names {', '.join(names)}", at, None if both else new)
+                               f"the line names {', '.join(names)}", say=True)
                     else:
                         top = ", ".join(f"{k} {g['sums'][k] / 1e6:,.2f} million SCM" for k in by[:len(names) + 1])
                         add(i, f"By {g['column']} the data's largest ({g['measure']}) are {top}; the line names "
-                               f"{', '.join(names)}", at, None if both else new)
+                               f"{', '.join(names)}", say=True)
     return out
 
 

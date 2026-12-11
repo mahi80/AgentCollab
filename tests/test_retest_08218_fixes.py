@@ -260,9 +260,14 @@ def test_a_listing_of_each_zones_percentage_is_not_a_ranking_by_volume():
     assert figures.group_problems("- By loss rate the worst zones are Central and North", groups) == []
     by_rate = figures.group_problems("- By loss rate the worst zones are North and West", groups)
     assert len(by_rate) == 1 and "highest rates (difference as a share) are Central 4.00%, North 2.20%" in by_rate[0]
-    by_volume = figures.group_problems("- The worst zones are North and Central", groups)
+    by_volume = figures.group_problems("- The worst zones by volume are North and Central", groups)
     assert len(by_volume) == 1 and "largest (difference) are North 2.20 million SCM, West 2.10 million SCM" \
         in by_volume[0]
+    # "the worst zones", with neither named: by the rate Central and North are, by the amount North and West. A
+    # line that has either pair is right in one reading and is left alone; one that has neither is not
+    assert figures.group_problems("- The worst zones are North and Central", groups) == []
+    assert figures.group_problems("- The worst zones are North and West", groups) == []
+    assert len(figures.group_problems("- The worst zones are East and West", groups)) == 1
 
 
 def model(draft: str, corrected: str | None, calls: list | None = None) -> httpx.MockTransport:
@@ -282,22 +287,34 @@ def model(draft: str, corrected: str | None, calls: list | None = None) -> httpx
     return httpx.MockTransport(answer)
 
 
-TOP5 = "- Top 5 DRSs by loss volume: S-01, S-02, S-03, S-20, S-31 [P1]"         # only a model can rewrite this
-TOP5_WRONG = ("Wrong: The 5 largest in DRS by difference are S-01, S-02, S-03, S-04, S-05; the line also names "
-              "S-20 (20th), S-31 (31st)")
+# A list of names: said under Figures to check, and never changed (0.82.36, see test_retest_08235_fixes)
+TOP5 = "- Top 5 DRSs by loss volume: S-01, S-02, S-03, S-20, S-31 [P1]"
+# A station's own figure: the data gives the number, and only a model can rewrite the line around it
+OWN = "- S-03: 0.90 MMSCM lost [P1]"
+OWN_WRONG = "Wrong: S-03 in DRS: the data gives 0.38 million SCM (difference), the line says 0.90 MMSCM"
 
 
 def test_what_could_not_be_put_right_is_said_above_the_sources():
     """R17, #250: the note was written, then cut off with the model's own "## Sources"."""
     draft = f"# UFG\n\n## Where\n{TOP5}\n- Norms [1]\n\n## Sources\n1. made up. https://x.example\n"
-    notes: list[str] = []
-    text = research.on_hub(CFG, "Where is the gas lost?", SCOPE, model(draft, draft), alive=notes.append,
+    notes, calls = [], []
+    text = research.on_hub(CFG, "Where is the gas lost?", SCOPE, model(draft, draft, calls), alive=notes.append,
                            project=[("Northgate data (doc)", workbook())])
     assert text.count("## Sources") == 1 and "x.example" not in text
     assert "> **Figures to check.** These did not hold when checked against the client's data: The 5 largest" in text
     assert text.index("Figures to check") < text.index("## Sources")
-    # it answered: asking again gets the same. What is left is said to the person, in the progress and the result
-    assert notes[-2:] == ["the correction came back unchanged",
+    # which stations a list names is the reader's to settle: the line stands as written, no model is asked to
+    # change it, and nothing says a correction was made
+    assert TOP5 in text and not any(b["messages"][0]["content"].startswith("You correct") for b in calls)
+    assert not any(n.startswith("correcting") or "the correction" in n for n in notes)
+    assert notes[-1] == ("left for the reader under Figures to check: 1 figure(s) against the client's data, "
+                         "0 line(s) of the document's own working")
+    # a figure a model was asked about and left as it was: it answered, and asking again gets the same
+    draft = f"# UFG\n\n## Where\n{OWN}\n- Norms [1]\n"
+    notes = []
+    research.on_hub(CFG, "Where is the gas lost?", SCOPE, model(draft, draft), alive=notes.append,
+                    project=[("Northgate data (doc)", workbook())])
+    assert notes[-3:] == ["correcting 1 figure(s) or line(s) the checks found", "the correction came back unchanged",
                           "left for the reader under Figures to check: 1 figure(s) against the client's data, "
                           "0 line(s) of the document's own working"]
 
@@ -305,27 +322,35 @@ def test_what_could_not_be_put_right_is_said_above_the_sources():
 def test_arithmetic_goes_first_and_the_model_is_asked_only_for_what_is_left():
     """The dry runs on the hosted platform. Asked for the whole document, the reasoning model spent 8,000 tokens
     thinking and wrote nothing; asked for the wrong lines with its reasoning off, it answered in 355 tokens, and
-    left the plainest one as it was. So what the data settles is settled here, and the model gets the rest."""
-    draft = ("# UFG — ₹230 Crore a year\n\n## Where the gas goes\n- North and Central zones hold the largest "
-             f"losses; Central has the highest loss rate [P1]\n{TOP5}\n- 8.2 MMSCM lost, ₹230 Cr/year [P1]\n"
-             "- 5 DRSs hold 45% of the loss [P1]\n- Norms [1]\n")
+    left the plainest one as it was. So what the data settles is settled here, and the model gets the rest: a
+    figure in a line that has to be reworded. Names are for neither (0.82.36)."""
+    zones = "- North and Central zones hold the largest losses; Central has the highest loss rate [P1]"
+    draft = (f"# UFG — ₹230 Crore a year\n\n## Where the gas goes\n{zones}\n{TOP5}\n{OWN}\n"
+             "- 8.2 MMSCM lost, ₹230 Cr/year [P1]\n- 5 DRSs hold 45% of the loss [P1]\n- Norms [1]\n")
     calls, notes, told = [], [], []
-    reply = ("Here are the lines.\nL5: Top 5 DRSs by loss volume: S-01, S-02, S-03, S-04, S-05 [P1]\n"
-             "L8: - Norms, rewritten [1]")
+    reply = ("Here are the lines.\nL6: S-03: 0.38 MMSCM lost [P1]\nL9: - Norms, rewritten [1]\n"
+             "L5: - Top 5 DRSs by loss volume: S-01, S-02, S-03, S-04, S-05 [P1]\n"
+             "L4: - North and West zones hold the largest losses; Central has the highest loss rate [P1]")
     cfg = {**CFG, "url": "https://openrouter.ai/api/v1"}
     text = research.on_hub(cfg, "Where is the gas lost?", SCOPE, model(draft, reply, calls), alive=notes.append,
                            told=told, project=[("Northgate data (doc)", workbook())])
-    # by arithmetic: the title, the value, the two zones that lose the most, the share of the five largest
+    # by arithmetic: the title, the value, the share of the five largest
     assert "# UFG — ₹22.96 Crore a year" in text and "8.2 MMSCM lost, ₹22.96 Cr/year" in text
-    assert "- North and West zones hold the largest losses; Central has the highest loss rate [P1]" in text
     assert "- 5 DRSs hold 23.2% of the loss [P1]" in text
-    assert told == ["4 figure(s) were put right by arithmetic."]
-    # by the model: the one line left, with its reasoning off, and only that line is taken from its reply
+    assert told == ["3 figure(s) were put right by arithmetic.",
+                    "2 figures could not be settled: see “Figures to check” at the end of the document."]
+    # by the model: the one figure left, with its reasoning off, and only that line is taken from its reply
     asked = [b for b in calls if b["messages"][0]["content"].startswith("You correct")]
     assert len(asked) == 1 and asked[0]["reasoning"] == {"enabled": False} and asked[0]["max_tokens"] == 4000
-    assert asked[0]["messages"][1]["content"] == f"L5: {TOP5}\n  {TOP5_WRONG}"
-    assert "- Top 5 DRSs by loss volume: S-01, S-02, S-03, S-04, S-05 [P1]" in text      # its bullet mark kept
-    assert "- Norms [1]" in text and "rewritten" not in text and "Figures to check" not in text
+    assert asked[0]["messages"][1]["content"] == f"L6: {OWN}\n  {OWN_WRONG}"
+    assert "- S-03: 0.38 MMSCM lost [P1]" in text                       # its bullet mark kept
+    assert "- Norms [1]" in text and "rewritten" not in text
+    # by neither: which zones lead and which stations a list names. They stand as written, though the reply
+    # rewrote them unasked, and the note says what the data has
+    assert zones in text and TOP5 in text
+    note = text[text.index("> **Figures to check.**"):]
+    assert "By Zone the data's largest (difference) are North 2.20 million SCM, West 2.10 million SCM" in note
+    assert "The 5 largest in DRS by difference are S-01, S-02, S-03, S-04, S-05; the line also names S-20" in note
     assert "reasoning" not in next(b for b in calls if not b.get("plugins") and b not in asked)   # the writer thinks
     # a hub whose model is not behind OpenRouter is not sent a field its server may not know
     calls.clear()
@@ -335,25 +360,25 @@ def test_arithmetic_goes_first_and_the_model_is_asked_only_for_what_is_left():
 
 
 def test_a_corrected_line_is_taken_only_if_it_leaves_less_wrong():
-    draft = f"# UFG\n\n## Where\n{TOP5}\n{TOP5.replace('Top 5', 'The top 5')}\n- Norms [1]\n"
+    draft = f"# UFG\n\n## Where\n{OWN}\n{OWN.replace('S-03', 'S-07')}\n- Norms [1]\n"
     notes: list[str] = []
     cfg = {**CFG, "url": "https://openrouter.ai/api/v1"}
-    worse = "L4: - Top 5 DRSs by loss volume: S-01, S-02, S-03, S-04, S-33 [P1]"
+    worse = "L4: - S-03: 0.95 MMSCM lost [P1]"
     text = research.on_hub(cfg, "Where is the gas lost?", SCOPE, model(draft, worse), alive=notes.append,
                            project=[("Northgate data (doc)", workbook())])
-    assert "the correction came back no better" in notes and "S-33" not in text and "Figures to check" in text
+    assert "the correction came back no better" in notes and "0.95" not in text and "Figures to check" in text
     # each line on its own: the one that leaves less wrong is kept, the other is not
-    mixed = worse + "\nL5: - The top 5 DRSs by loss volume: S-01, S-02, S-03, S-04, S-05 [P1]"
+    mixed = worse + "\nL5: - S-07: 0.34 MMSCM lost [P1]"
     text = research.on_hub(cfg, "Where is the gas lost?", SCOPE, model(draft, mixed),
                            project=[("Northgate data (doc)", workbook())])
-    assert "- The top 5 DRSs by loss volume: S-01, S-02, S-03, S-04, S-05 [P1]" in text and "S-33" not in text
-    assert TOP5 in text and text.count("Figures to check") == 1
+    assert "- S-07: 0.34 MMSCM lost [P1]" in text and "0.95" not in text
+    assert OWN in text and text.count("Figures to check") == 1
 
 
 def test_a_correction_that_cannot_be_asked_does_not_fail_the_document():
     """A provider that will not take the request (a model whose reasoning cannot be turned off, an allowance
     that ran out between the writing and the second look): the document is kept, checked and said."""
-    draft = f"# UFG\n\n## The loss\n- 8.2 MMSCM lost, ₹230 Cr/year [P1]\n{TOP5}\n"
+    draft = f"# UFG\n\n## The loss\n- 8.2 MMSCM lost, ₹230 Cr/year [P1]\n{OWN}\n"
     seen: list = []
 
     def net(r: httpx.Request) -> httpx.Response:
@@ -372,12 +397,12 @@ def test_a_correction_that_cannot_be_asked_does_not_fail_the_document():
     # likewise
     assert seen == [{"enabled": False}, {"effort": "low"}, {"effort": "low"}]
     assert sum(n.startswith("the correction could not be asked (HTTP 400") for n in notes) == 2
-    assert "₹22.96 Cr/year" in text and "Figures to check" in text and TOP5 in text
+    assert "₹22.96 Cr/year" in text and "Figures to check" in text and OWN in text
 
 
 def test_when_the_correction_comes_back_empty_arithmetic_has_still_put_the_figures_right():
     """R17, #250: ₹428 crore for ₹42.8 crore in the title and the body, and a correction that changed nothing."""
-    draft = f"# UFG — ₹230 Crore a year\n\n## The loss\n- 8.2 MMSCM lost, ₹230 Cr/year [P1]\n{TOP5}\n- Norms [1]\n"
+    draft = f"# UFG — ₹230 Crore a year\n\n## The loss\n- 8.2 MMSCM lost, ₹230 Cr/year [P1]\n{OWN}\n- Norms [1]\n"
     notes, told = [], []
     text = research.on_hub(CFG, "Where is the gas lost?", SCOPE, model(draft, None), alive=notes.append,
                            project=[("Northgate data (doc)", workbook())], told=told)
@@ -388,7 +413,7 @@ def test_when_the_correction_comes_back_empty_arithmetic_has_still_put_the_figur
     assert "the correction came back empty: asking once more" in notes and "the correction came back empty" in notes
     assert any(n.startswith("put right by arithmetic, 2 figure(s): ") and "8.2 MMSCM × ₹28 per SCM = ₹22.96 crore"
                in n for n in notes)
-    assert "Figures to check" in text and "S-20 (20th)" in text         # what only a model could rewrite is said
+    assert "Figures to check" in text and "the line says 0.90 MMSCM" in text    # what only a model could rewrite
 
 
 def test_a_model_that_writes_nothing_is_asked_once_more_and_an_empty_document_is_never_kept():
@@ -452,11 +477,17 @@ def test_an_earlier_answer_is_passed_on_only_when_its_figures_hold():
                     model("# UFG\n\n- North leads [P1]\n", None, calls), alive=notes.append, project=project)
     system, sent = (calls[-1]["messages"][k]["content"] for k in (0, 1))
     assert "left out 1 earlier answer(s) whose figures do not hold against the client's data" in notes
-    assert "Ten times out" not in sent and "# Older" not in sent           # wrong, and one too many
+    assert "Ten times out" not in sent and "Older" not in sent             # wrong, and one too many
+    # the one the question names is a document of this one, whole; the newest two of the others are given by what
+    # they concluded, after the documents, and are no [P] of anything (0.82.36)
     order = [sent.index(x) for x in ("[P1] Northgate data", "[P2] Kickoff notes", "[P3] Consulting #3 - Named",
-                                     "[P4] Consulting #9 - Newest", "[P5] Consulting #7 - Fine")]
-    assert order == sorted(order)
+                                     "Answers given before in this project, each by what it concluded (not "
+                                     "sources: cite none of them, and take no figure from them):",
+                                     "- Consulting #9 - Newest (doc): Newest. 8.2 MMSCM lost, ₹22.96 crore a year",
+                                     "- Consulting #7 - Fine (doc): Fine. North loses most")]
+    assert order == sorted(order) and "[P4]" not in sent and "# Named\n- 5 DRSs hold 45% of UFG" in sent
     assert "Write this document afresh" in system and "it was wrong" in system
+    assert "They are not sources: cite none of them" in system
     assert sent.index("--- Money, worked out here from the client's own price") < sent.index("[P1]")
     assert "Sheet DRS_Monthly, difference: 8.20 MMSCM = ₹22.96 crore" in sent
     assert "The target in the question" not in sent                 # this question sets none

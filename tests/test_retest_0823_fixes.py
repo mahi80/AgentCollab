@@ -145,15 +145,21 @@ def test_earlier_answers_come_after_the_data_and_are_marked():
                                                        ("Northgate data (data)", SHEET)])
     sent = json.dumps(seen[-1])
     assert sent.index("Northgate data") < sent.index("Consulting #211")
-    assert "an earlier answer: where its figures differ from the sums of the client" in sent
+    # marked as what it is: an answer given before, by what it concluded, and no source of this document's
+    assert "each by what it concluded (not sources: cite none of them, and take no figure from them)" in sent
+    assert "- Consulting #211 - UFG (doc): North leads, West next" in sent and "[P2] Consulting" not in sent
 
 
 def test_a_line_saying_which_zones_hold_the_loss_is_checked_too():
     """0.82.10 re-test R3: "15 DRSs across North, Central and West zones contribute 45% of total UFG"."""
     zones = next(g for g in extract.group_sums(SHEET) if g["column"] == "Zone")
     big = [{**zones, "sums": {"North": 2.93e6, "West": 2.74e6, "Industrial Belt": 2.63e6, "Central": 2.53e6}}]
-    wrong = figures.group_problems("15 DRSs across North, Central and West zones contribute 45% of total UFG", big)
+    wrong = figures.group_problems("North, Central and West zones contribute 45% of total UFG", big)
     assert len(wrong) == 1 and "North 2.93 million SCM, West 2.74 million SCM, Industrial Belt" in wrong[0]
+    # as it was written, the zones are where the 15 stations are and the stations are what contributes: with the
+    # stations' own sums in hand it is judged by where the 15 largest sit and what they hold; without, by nothing
+    assert figures.group_problems("15 DRSs across North, Central and West zones contribute 45% of total UFG",
+                                  big) == []
     assert figures.group_problems("North and West contribute most of the loss.", big) == []
     assert figures.group_problems("We met the North and Central teams.", big) == []
 

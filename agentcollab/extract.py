@@ -128,6 +128,7 @@ def _num(v: str) -> float | None:
 
 
 def _fmt(x: float) -> str:
+    x = round(x, 6)     # the same sum added up in another order is the same number: 171.5, not 171.49999999999997
     return f"{x:,.0f}" if abs(x) >= 100 else f"{x:,.2f}"
 
 
@@ -136,6 +137,11 @@ SHOWN = 20       # how many of them
 RATED = 10       # and how many of the highest rates
 MARKS = 12       # a column of at most this many kinds marks each row ("Above 1%": Yes or No; a pipe's material)
 WITHIN = 5       # how many of a long grouping are shown for each of what they sit in (the stations of each zone)
+UNDER = 15       # and for each kind of a mark with two or three kinds (the stations with the most hours on steel)
+CELLS = 40       # two marks are set against each other while they make no more cells than this
+# a column that says when: its kinds are a run of time, not kinds of thing, and are not crossed with the marks
+_WHEN = re.compile(r"^(?:months?|dates?|years?|weeks?|days?|quarters?|periods?|fy|financial year)\b", re.I)
+_A_WHEN = re.compile(r"^(?:\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?|(?:Q[1-4]|FY)[ -]?\d{2,4}|[A-Za-z]{3,9}[ -]\d{2,4})$")
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+Z?)?$")
 
 
@@ -373,6 +379,48 @@ def table_summary(text: str, collect: list | None = None, totals: list | None = 
                 lines.append(f"  The {WITHIN} largest in each {tag} by {names[rank]}: " + "; ".join(
                     f"{kind}: " + ", ".join(f"{key} {_fmt(v)}" for key, v in members[:WITHIN])
                     for kind, members in per.items()))
+        # Two marks at once, and the largest of a long grouping under each kind of a mark. "By Zone" and "By
+        # Pipe" side by side do not say how many of a zone's hours are on steel: an answer took two zones' whole
+        # hours for their steel ("Central + North zones (steel): 510 hrs (66% of steel hours)", where their steel
+        # is 462 of 505), and ranked "the top 15 by steel leak hours" by the hours on every pipe (R23)
+        rank = len(names) - 1 if pair else 0
+        small = [g for g, kinds in kinds_of.items()
+                 if g != one_each and 2 <= len(kinds) <= min(MARKS, len(data) / 2) and not _WHEN.match(head[g])
+                 and sum(bool(_A_WHEN.match(v)) for v in kinds) < 0.9 * len(kinds)]
+
+        def crossed(a: int, b: int, data=data, values=values, rank=rank) -> dict[str, dict[str, list[float]]]:
+            """For each kind of column `a`, what each kind of column `b` under it comes to: [rows, the sum]."""
+            got: dict[str, dict[str, list[float]]] = {}
+            for r in data:
+                if a < len(r) and b < len(r) and r[a] and r[b]:
+                    c = got.setdefault(r[a], {}).setdefault(r[b], [0, 0.0])
+                    c[0], c[1] = c[0] + 1, c[1] + values(r)[rank]
+            return got
+        for x, a in enumerate(small):
+            for b in small[x + 1:]:
+                got = crossed(a, b)
+                cells = [((ka, kb), c) for ka, under in got.items() for kb, c in under.items()]
+                if len(kinds_of[a]) * len(kinds_of[b]) > CELLS \
+                        or len(cells) <= max(len(kinds_of[a]), len(kinds_of[b])):
+                    continue        # too many to read; or one says the other again (each zone in one region)
+                lines.append(f"By {head[a]} and {head[b]} (rows, {names[rank]}), largest first: " + "; ".join(
+                    f"{ka}, {kb}: {c[0]}, {_fmt(c[1])}" for (ka, kb), c in sorted(cells, key=lambda kc: -kc[1][1])))
+        for g, kinds in kinds_of.items():
+            if g == one_each or not BIG < len(kinds) <= len(data) / 2:
+                continue
+            for a in small:
+                got = crossed(a, g)
+                if sum(len(under) for under in got.values()) <= len(kinds) or total[rank] <= 0:
+                    continue        # each sits under one kind only: their largest in each are given above
+                n = UNDER if len(kinds_of[a]) <= 3 else WITHIN
+                parts = []
+                for kind, under in sorted(got.items(), key=lambda ku: -sum(c[1] for c in ku[1].values())):
+                    whole = sum(c[1] for c in under.values())
+                    top = sorted(under.items(), key=lambda kc: -kc[1][1])[:n]
+                    parts.append(f"{kind}: " + ", ".join(f"{key} {_fmt(c[1])}" for key, c in top)
+                                 + (f" (these {len(top)} hold {100 * sum(c[1] for _, c in top) / whole:.1f}% of "
+                                    f"its {_fmt(whole)})" if whole > 0 and len(top) < len(under) else ""))
+                lines.append(f"Under each {head[a]}, the {n} largest {head[g]} by {names[rank]}: " + "; ".join(parts))
         out.append(lines)
     # One sheet's marks against another's sums, where both speak of the same things: the stations a calibration
     # sheet marks "Above 1%", and what the monthly sheet's difference comes to at those stations. The second sheet

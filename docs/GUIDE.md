@@ -416,9 +416,16 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   neither sheet says alone. The writer is told that a sheet the sums speak of is in hand, and is not to be
   listed under data still needed. Where the client states one price
   per SCM, the volumes are valued at it for the writer, and so is the target the question sets ("bring it under
-  2%": what would still be lost, and what reaching it recovers). An earlier answer is given to the writer only
-  when the question names it (`#231`) or its figures still hold against the data and it was not kept with a
-  *Figures to check* note, the newest two at most, and an
+  2%": what would still be lost, and what reaching it recovers). Two marks of a sheet are set against each
+  other (`By Zone and Pipe (rows, Hours to repair)`: how many of a zone's repair hours are on steel, which "By
+  Zone" and "By Pipe" side by side do not say), and the largest of a long grouping are given under each kind of
+  a mark they are not each under one of (`Under each Pipe, the 15 largest DRS by Hours to repair`); a column that
+  says when is not crossed with the others. A workbook is never given as its sums alone: its first rows follow,
+  however long the sums run. An earlier answer the question names (`#231`) is built on, whole. Of the others,
+  the newest two whose figures still hold against the data, and that were not kept with a *Figures to check*
+  note, reach the writer by what they concluded and no more: the title and the recommendation, without source
+  marks, listed apart from the project's documents and not to be cited (given whole, one answer's table, its list
+  of stations and a source's number went into the next two answers). An
   earlier answer to the same question is left out: asked again, it is worked out afresh. The draft is then
   checked by arithmetic (`figures.py`): a rupee value against volume × price where the document says the sum is
   that volume's worth (`9.2 MMSCM = ₹25.8 crore`, `9 MMSCM/year (₹25 crore)`, `15.3 MMSCM lost, ₹42.8 crore a
@@ -428,18 +435,27 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   figure (also a bare one in brackets where the table's column gives the unit: `DRS-091 (0.15)` under `diff
   MMSCM`), a station's zone and any ranking against the sums; "the 15 worst hold 45%" (or "45% of the loss sits in
   15 stations") against what the 15 largest hold, where the share is said of the loss (`57% of total hours` is a
-  share of the repair hours, and is left alone). A name written with another hyphen (`DRS‑115`) is the same name. What the data settles is put right here first (a rupee figure,
-  such a share, a station's zone, the names in a ranking of zones where the zones' own clause makes the claim), and
-  the task's notes list those figures. Zones named as where work is done ("pressure-test Central/North steel") are
-  not a ranking, and a ranking that names the amount and the rate at once, or gives each zone its own figure, is
-  said and not rewritten. A sum that stands beside a volume without being called its worth is not checked
+  share of the repair hours, and is left alone). A name written with another hyphen (`DRS‑115`) is the same name.
+  What the data settles as a number is put right here first (a rupee figure, such a share), and the task's notes
+  list those figures. **No name is changed.** Which zone a station is in, which zones lead, which stations a
+  list names and how many run above a rate are said under *Figures to check* with what the data has, and are
+  rewritten neither by arithmetic nor by the model asked to correct a line: twice in one re-test a line that was
+  right was changed on the word of a check that had misread it. A zone is a station's where the line ties the
+  two: right after the station or the list it ends (`DRS-134 (South, 4.43%)`, `DRS-127, 061, 151 (North)`),
+  before the brackets it stands in (`Central (DRS-095, 119, 089), North (DRS-127, 139)`), at the head of its line
+  or its row; where several zones are named there, the station is in one of them. A sentence ranks zones where
+  it is built to (`Central and North hold the largest losses`, `UFG is concentrated in …`, `the worst zones are
+  …`); zones named as where something else is (`steel mains corrosion in Central/North is the largest network
+  loss`, `pressure-test Central/North steel`) are not a ranking, and "the worst zones" with neither the amount
+  nor the rate named is left alone where it holds by either. A list said to be of so many that names more (`the
+  15 DRS with the highest leak hours (…)`, seventeen of them) is said too. A sum that stands beside a volume without being called its worth is not checked
   against it: what a remedy costs (`3.2 MMSCM, ₹1.2 cr, 2 mo`; a *Cost* column; `capex`, `the cost is`), a
   threshold (`≥1 MMSCM`), a volume elsewhere in the paragraph. A consultant's answer is full of these, each within
   15% of a tenth or ten times some volume's worth about one time in eight, and a model asked to "correct" one
   writes the worth over the cost. Where the words only may mean a worth (brackets or a comma with no year, *is*,
   *saving*) the sum is said when it is ten times out to the digit, and never changed by arithmetic. The model is
   then asked about the lines
-  still wrong, line by line and with its reasoning off (asked for the whole document, a reasoning model thinks
+  whose figures are still wrong, line by line and with its reasoning off (asked for the whole document, a reasoning model thinks
   its tokens away and answers nothing), and a corrected line is taken only if it leaves less wrong. Anything
   left is listed under *Figures to check*, above the sources, and the task's result says how many. Stations said
   to run above a rate are counted and checked against the data's rates (`12 DRS >10%`; `rates above 10% (DRS-018,
@@ -451,7 +467,10 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   MMSCM`; what is left after a cut is not a share), and what one costs said in one place against so many of them
   and their cost in another (`AMR ₹2,200/meter` among the assumptions, `AMR on … (69k meters) — ₹1.5 cr capex`
   among the levers: only of the same thing by name, a sum called a cost, and a power of ten apart). A share
-  written in words is a share (`1.8 points × 318.46 MMSCM`, percentage points, basis points). A power of ten apart, or otherwise more than a quarter out, it is listed under *Figures to
+  written in words is a share (`1.8 points × 318.46 MMSCM`, percentage points, basis points). Also a sum written
+  out (`41.0+27.9+23.4+13.5+16.6 = 122.4`, to what its terms are rounded to), a total whose named parts come to
+  more than it (`₹6.5 crore total: ₹3.0 cr …, ₹4.5 cr …, ₹1.3 cr …`; parts that come to less may be some of
+  them) and a part larger than its whole (`510 of 505 steel hours`). A power of ten apart, or otherwise more than a quarter out, it is listed under *Figures to
   check* in a paragraph of its own, and no model is asked to change it: the data does not say which side is wrong
   (in one answer it was the 120 SCM a month, not the volume it was said to give), and a model asked makes the line
   consistent, right or not. An earlier answer whose working does not hold is not built on.
@@ -467,7 +486,13 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   from 1 in the order they were found (of ten pages found, citing the 1st, 2nd and 6th gives `[1] [2] [3]`).
   Citations written together (`[P1, 4, 5]`) are taken apart, so each is counted and listed. A deck
   asked of an earlier answer (*Turn the answer to #252 into a board deck*) is built on that answer: it keeps the
-  answer's sources and their numbers, and the web is not searched again unless *Deep* is chosen.
+  answer's sources and their numbers, and the web is not searched again unless *Deep* is chosen. A title a search
+  engine marks with the file's kind (`[PDF] …`) is listed without the mark.
+- **What an answer used.** The calls the hub makes for an answer (the searches, the deep research, the writing,
+  a correction) are counted, and kept with the task as an agent's run is: the task's history shows the run, its
+  tokens and how long it took, also for a run that failed. On the hosted platform the result ends with about how
+  many credits that was, counted as the gateway counts them (each call's tokens at its model's rate; a
+  deep-research call at what it cost).
 
 ### Social posts: drafted for you, approved by you
 
