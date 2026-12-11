@@ -4334,7 +4334,7 @@ jobs:
             return False
         mode = store.require_workspace(t["workspace"]).get("model") or credits.DEFAULT_MODE
         if mode != credits.DEFAULT_MODE and "openrouter" in cfg["url"]:
-            cfg = {**cfg, "model": credits.MODES[mode]["open"]}
+            cfg = {**cfg, "model": credits.MODES[mode]["open"], "search_model": cfg["model"]}     # as when asked
         u = store.update_task(t["id"], status="claimed", claimed_by=HUB, lease_expires=time.time() + 3600,
                               result=HUB_JOB.sub("", ALLOWANCE_UNTIL.sub("[allowance freed up]", t["result"])))
         await task_changed(u)
@@ -4497,7 +4497,10 @@ jobs:
                 cfg, job = (await asyncio.to_thread(research_here) if hub_does else None), research_on_hub
             mode = store.require_workspace(name).get("model") or credits.DEFAULT_MODE
             if cfg and mode != credits.DEFAULT_MODE and "openrouter" in cfg["url"]:
-                cfg = {**cfg, "model": credits.MODES[mode]["open"]}      # the project's chosen model
+                # the project's chosen model writes; the searches stay on the hub's own. On Accurate the web
+                # searches cost ten times the writing (a dry run: $1.21 of $1.33, Claude Sonnet reading every page
+                # it found), and what they bring back is the same pages
+                cfg = {**cfg, "model": credits.MODES[mode]["open"], "search_model": cfg["model"]}
             if cfg:                                   # the hub does it itself, on its own model
                 t = store.update_task(t["id"], status="claimed", claimed_by=HUB, lease_expires=time.time() + 3600)
                 run = asyncio.create_task(job(t["id"], cfg))

@@ -482,7 +482,8 @@ Under **Team → Model** a lead picks how strong (and how costly) the project's 
 
 Each mode shows what a week of the workspace's plan buys on it and what a million tokens past the plan costs, and
 Consult shows the same for the project's mode before work starts. Agents on the platform's models pick it up on
-their next task. `AGENTCOLLAB_CLAUDE_MODEL`, `AGENTCOLLAB_QWEN_MODEL` and `AGENTCOLLAB_HERMES_MODEL` on a runner still
+their next task. On the hub, the project's model writes the answer or the deck; the web searches before it run on
+the hub's own model in every mode (on Sonnet they read every page they found and cost ten times the writing). `AGENTCOLLAB_CLAUDE_MODEL`, `AGENTCOLLAB_QWEN_MODEL` and `AGENTCOLLAB_HERMES_MODEL` on a runner still
 override it.
 
 ### Open models and open search (the platform)

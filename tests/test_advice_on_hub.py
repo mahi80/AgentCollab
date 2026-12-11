@@ -73,7 +73,7 @@ def test_a_consulting_answer_on_the_hub_is_written_to_the_consultants_brief():
     assert "On this hub the research is done" in system and "name no source that is not in the list" in system
     assert "present it as a deck" not in system and "slides" not in system.split("Numbers:")[0].lower()
     assert research.PROJECT_RULE in system and consult.NUMBERS in system        # as for a deck: the client first
-    assert write["max_tokens"] == 12000                 # the scenarios, the risks and the rest need the room
+    assert write["max_tokens"] == 16000                 # the scenarios, the risks and the rest need the room
     assert "writing the answer from 1 sources" in notes
     # no playbook, no outline of one; the document is kept whole, its sources added
     assert "The levers on a 2x2" not in system

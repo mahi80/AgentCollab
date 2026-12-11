@@ -187,17 +187,29 @@ def hub_config(swarm_cfg: dict | None, env) -> dict | None:
             "deep": deep}
 
 
+# The models whose reasoning cannot be turned off: OpenRouter refuses the request ("Reasoning is mandatory for this
+# endpoint and cannot be disabled.", Claude Sonnet 5.5, the Accurate mode's model). Asked once, remembered.
+_MUST_THINK: set[str] = set()
+_NO_OFF = re.compile(r"reasoning is mandatory|cannot be disabled", re.I)
+
+
 def _ask(client: httpx.Client, cfg: dict, messages: list, web: int = 0, max_tokens: int = 6000,
          think: bool = True) -> dict:
     """One call to the hub's model. `think=False`: with its reasoning turned off, where the model is behind
     OpenRouter (which is where that can be asked for): a reasoning model given a small, exact job can spend its
-    whole allowance of tokens thinking and answer nothing."""
+    whole allowance of tokens thinking and answer nothing. A model whose reasoning cannot be turned off is asked
+    with it on, with the room it needs: what was asked of it is not failed for that."""
     body = {"model": cfg["model"], "messages": messages, "max_tokens": max_tokens, "temperature": 0.3}
     if web:
         body["plugins"] = [{"id": "web", "max_results": min(web, 20)}]
-    if not think and "openrouter" in cfg["url"]:
+    off = not think and "openrouter" in cfg["url"] and cfg["model"] not in _MUST_THINK
+    if off:
         body["reasoning"] = {"enabled": False}
     r = client.post(cfg["url"] + "/chat/completions", json=body)
+    if off and r.status_code == 400 and _NO_OFF.search(r.text):
+        _MUST_THINK.add(cfg["model"])
+        body.pop("reasoning")
+        r = client.post(cfg["url"] + "/chat/completions", json=body)
     if r.status_code >= 400:     # what the gateway said (the model allowance and when it frees up), not just a code
         raise RuntimeError(f"HTTP {r.status_code}: {r.text[:400]}")
     choice = r.json()["choices"][0]
@@ -720,9 +732,10 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                                          else f"{question} ({home})", scope["sources"])):
                 if alive:
                     alive(f"researching: search {k + 1}")
-                msg = _ask(client, cfg, [{"role": "user", "content":
-                           "Find the facts that answer this, with numbers, dates and who says so. Write them as "
-                           f"short bullets, each with its source's link in brackets.\n\n{q}"}], web=10)
+                msg = _ask(client, {**cfg, "model": cfg.get("search_model") or cfg["model"]},
+                           [{"role": "user", "content":
+                             "Find the facts that answer this, with numbers, dates and who says so. Write them as "
+                             f"short bullets, each with its source's link in brackets.\n\n{q}"}], web=10)
                 findings.append(msg.get("content") or "")
                 for s_ in _found(msg):
                     sources.setdefault(s_["url"], s_)
@@ -767,16 +780,26 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
             {"role": "user", "content": f"The subject:\n{question[:4000]}\n\n{mine}What the searches found (the "
              "number in brackets after a fact is its source in the list further down: keep it with the fact):\n"
              + found[:30000] + f"\n\nThe sources, numbered; cite only these, as [n]:\n{numbered}"}]
-        room_for = 12000 if advice else 8000     # an answer with its scenarios runs longer than a deck
+        room_for = 16000 if advice else 8000     # an answer with its scenarios runs longer than a deck
         msg = _ask(client, cfg, write, max_tokens=room_for)
         text = _body(msg.get("content"))
         if not text or msg["cut"]:
             # all its tokens gone on reasoning, and nothing written or the document cut off part way: asked once
-            # more without the reasoning, so that the tokens go to the document. An empty one is never kept
+            # more without the reasoning, so that the tokens go to the document, and with twice the room (a model
+            # whose reasoning cannot be turned off needs it). An empty one is never kept; a document cut off is
+            # better than none, if the second asking fails
             if alive:
                 alive("the model " + ("ran out of tokens part way through the document" if text
                                       else "wrote nothing") + ": asking once more")
-            again = _ask(client, cfg, write, max_tokens=room_for, think=False)
+            try:
+                again = _ask(client, cfg, write, max_tokens=2 * room_for, think=False)
+            except Exception as e:  # noqa: BLE001  the first answer, if there is one, stands
+                from .store import allowance_wait
+                if not text or allowance_wait(str(e)):
+                    raise
+                again = {}
+                if alive:
+                    alive(f"asking once more failed ({' '.join(str(e).split())[:120]}): the first answer is kept")
             if _body(again.get("content")) and (not again["cut"] or len(_body(again.get("content"))) > len(text)):
                 text = _body(again.get("content"))
             if not text:

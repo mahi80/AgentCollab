@@ -63,3 +63,104 @@ def test_the_writer_is_shown_the_highest_rates_too():
     assert "S-01 (Zone North) 4.00% (difference 400,000)" in line          # the largest, sixth by rate
     # a short grouping shows every member with its rate already: no list of the highest
     assert sum("highest rates" in x for x in summary.splitlines()) == 1
+
+
+def test_a_model_whose_reasoning_cannot_be_turned_off_is_asked_with_it_on():
+    """The dry run of 0.82.27 on Accurate (Claude Sonnet 5.5 through OpenRouter): its long answer came back cut, the
+    second asking turned its reasoning off, OpenRouter answered 400 "Reasoning is mandatory for this endpoint and
+    cannot be disabled.", and the whole answer failed after three paid calls. The line-by-line correction asks with
+    the reasoning off too."""
+    import json
+
+    import httpx
+    whole = ("# UFG\n\n## Recommendation\n- Top 5 DRSs by loss volume: S-01, S-02, S-03, S-20, S-31 [P1]\n\n"
+             "## Next steps\n- Calibrate the meters first [P1]\n")
+    asked: list = []
+
+    def net(r: httpx.Request) -> httpx.Response:
+        body = json.loads(r.content)
+        if body.get("plugins"):
+            return httpx.Response(200, json={"choices": [{"message": {"content": "- nothing", "annotations": []}}]})
+        asked.append((body["max_tokens"], body.get("reasoning")))
+        if body.get("reasoning") == {"enabled": False}:
+            return httpx.Response(400, json={"error": {"message": "Reasoning is mandatory for this endpoint and "
+                                                                  "cannot be disabled.", "code": 400}})
+        if len(asked) == 1:
+            return httpx.Response(200, json={"choices": [{"finish_reason": "length",
+                                                          "message": {"content": whole[:60]}}]})
+        if body["messages"][0]["content"].startswith("You correct"):
+            return httpx.Response(200, json={"choices": [{"message": {"content": "nothing to add"}}]})
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": whole}}]})
+    notes: list[str] = []
+    model_ = "anthropic/claude-sonnet-x"
+    text = research.on_hub({**CFG, "url": "https://openrouter.ai/api/v1", "model": model_}, "Where is the gas lost?",
+                           {**SCOPE, "advice": True}, httpx.MockTransport(net), alive=notes.append,
+                           project=[("Northgate data (doc)", workbook())])
+    # the cut answer, then the second asking: refused with the reasoning off, sent again with it on, twice the room
+    assert asked[:3] == [(16000, None), (32000, {"enabled": False}), (32000, None)]
+    assert "Calibrate the meters first" in text and model_ in research._MUST_THINK
+    # remembered: the correction (of the list of stations, which only a model can rewrite) is not refused first
+    assert len(asked) > 3 and all(r is None for _, r in asked[3:])
+
+
+def test_a_second_asking_that_fails_leaves_the_first_answer_standing():
+    import json
+
+    import httpx
+    whole = "# UFG\n\n## Recommendation\n- Calibrate the meters first [P1]\n"
+    asked: list = []
+
+    def net(r: httpx.Request) -> httpx.Response:
+        body = json.loads(r.content)
+        if body.get("plugins"):
+            return httpx.Response(200, json={"choices": [{"message": {"content": "- nothing", "annotations": []}}]})
+        asked.append(body.get("reasoning"))
+        if len(asked) == 1:
+            return httpx.Response(200, json={"choices": [{"finish_reason": "length", "message": {"content": whole}}]})
+        return httpx.Response(502, json={"error": {"message": "upstream went away"}})
+    notes: list[str] = []
+    text = research.on_hub({**CFG, "url": "https://openrouter.ai/api/v1"}, "Where is the gas lost?", SCOPE,
+                           httpx.MockTransport(net), alive=notes.append, project=[("Northgate data (doc)", workbook())])
+    assert "- Calibrate the meters first [P1]" in text
+    assert any(n.startswith("asking once more failed (HTTP 502") and n.endswith("the first answer is kept")
+               for n in notes)
+
+
+def test_on_accurate_the_answer_is_written_by_the_projects_model_and_searched_on_the_hubs(database, tmp_path):
+    """The dry run on Accurate: two web searches on Claude Sonnet read every page they found and came to $1.21, the
+    writing to $0.12. The project's model writes; the hub's own model searches."""
+    import json
+
+    import httpx
+    from fastapi.testclient import TestClient
+
+    from agentcollab.hub import create_app
+    from tests.conftest import ADMIN
+    from tests.test_retest_08218_fixes import wait_done
+    h = {"X-Agent-Token": ADMIN}
+    seen: list = []
+
+    def net(r: httpx.Request) -> httpx.Response:
+        body = json.loads(r.content)
+        seen.append((body["model"], bool(body.get("plugins"))))
+        if body.get("plugins"):
+            page = {"type": "url_citation", "url_citation": {"url": "https://pngrb.gov.in/ufg", "title": "UFG norms"}}
+            return httpx.Response(200, json={"choices": [{"message": {"content": "- Norms are 2% [x]",
+                                                                      "annotations": [page]}}]})
+        return httpx.Response(200, json={"choices": [{"message": {
+            "content": "# UFG\n\n## Recommendation\n- Calibrate the meters first [P1]\n"}}]})
+    env = {"AGENTCOLLAB_SWARM_URL": "https://openrouter.ai/api/v1", "AGENTCOLLAB_SWARM_MODEL": "hubs-own",
+           "AGENTCOLLAB_DEEP_MODEL": "off"}
+    app = create_app(database, ADMIN, "mahi", files_dir=str(tmp_path / "f"), reap_interval=3600, env=env)
+    with TestClient(app) as c:
+        c.app.state.http_transport = httpx.MockTransport(net)
+        c.post("/api/workspaces", headers=h, json={"name": "northgate", "repo": "local/northgate"})
+        assert c.put("/api/workspaces/northgate", headers=h, json={"model": "accurate"}).status_code == 200
+        c.post("/api/artifacts", headers=h, json={"workspace": "northgate", "name": "Northgate UFG data",
+                                                  "kind": "doc", "text": workbook()})
+        t = c.post("/api/workspaces/northgate/consult", headers=h, json={
+            "question": "Our city gas network loses 4.8% of its gas. Find where it is lost."}).json()
+        assert wait_done(c, t["id"])["status"] == "done"
+    searched = {m for m, web in seen if web}
+    wrote = {m for m, web in seen if not web}
+    assert searched == {"hubs-own"} and wrote == {"anthropic/claude-sonnet-5.5"}

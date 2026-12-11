@@ -209,6 +209,15 @@ def database(tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _models_that_must_think_start_unknown():
+    """research remembers a model whose reasoning cannot be turned off; each test starts knowing none."""
+    from agentcollab import research
+    research._MUST_THINK.clear()
+    yield
+    research._MUST_THINK.clear()
+
+
+@pytest.fixture(autouse=True)
 def _offline_rules(monkeypatch):
     monkeypatch.setenv("AGENTCOLLAB_RULES", "none")  # tests never fetch Ponytail from GitHub
 
