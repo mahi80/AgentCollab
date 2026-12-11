@@ -61,13 +61,9 @@ def test_the_deck_is_checked_and_corrected_before_it_is_kept():
                     "url": "https://profit.pakistantoday.com.pk/x", "title": "SSGC UFG", "content": "Karachi"}},
                     {"type": "url_citation", "url_citation": {
                         "url": "https://pngrb.gov.in/ufg", "title": "UFG norms", "content": "India"}}]}}]})
-        if body["messages"][0]["content"].startswith("You correct"):
-            # 0.82.21: the lines that are wrong are sent, and come back by their numbers; a line about another
-            # country is not asked about, it is taken out
-            assert "₹42.84 crore, but the line says ₹428 Cr" in body["messages"][1]["content"]
-            assert "SSGC" not in body["messages"][1]["content"]
-            return httpx.Response(200, json={"choices": [{"message": {"content":
-                "L3: - 15.3 MMSCM lost, ₹42.8 crore a year [P1]"}}]})
+        # 0.82.21: arithmetic puts the figure right itself and the line about another country is taken out, so
+        # there is nothing left to ask a model to correct
+        assert not body["messages"][0]["content"].startswith("You correct")
         return httpx.Response(200, json={"choices": [{"message": {"content":
             "# UFG\n\n- 15.3 MMSCM lost, ₹428 Cr a year [P1]\n- SSGC Karachi cut UFG [2]\n- Norms [1]\n"}}]})
     cfg = {"url": "https://models.example.com/v1", "model": "m", "key": "k", "searxng": ""}
@@ -78,7 +74,7 @@ def test_the_deck_is_checked_and_corrected_before_it_is_kept():
                    if not b.get("plugins") and not b["messages"][0]["content"].startswith("You correct"))
     assert "pakistantoday" not in json.dumps(writing) and "Sums computed from every row" in json.dumps(writing)
     assert "(India)" in asked[0]["messages"][0]["content"]
-    assert "₹42.8 crore" in text and "SSGC" not in text and "pakistantoday" not in text
+    assert "15.3 MMSCM lost, ₹42.84 Cr a year" in text and "SSGC" not in text and "pakistantoday" not in text
     assert "Figures to check" not in text
 
 

@@ -395,10 +395,11 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   checked by arithmetic (`figures.py`): a rupee value against volume × price, beside the figure, down a table's
   columns and in the title and headings; what a line says reaching the target saves; a zone's or a station's
   figure, a station's zone and any ranking against the sums; "the 15 worst hold 45%" against what the 15 largest
-  hold. The model is asked to correct the lines found wrong, line by line and with its reasoning off (asked for
-  the whole document, a reasoning model thinks its tokens away and answers nothing), and a corrected line is
-  taken only if it leaves less wrong. What arithmetic alone can put right is then put right here, and the task's
-  notes list those figures; anything left is listed under *Figures to check*, above the sources.
+  hold. What the data settles is put right here first (a rupee figure, such a share, a station's zone, the
+  names in a ranking of zones), and the task's notes list those figures. The model is then asked about the lines
+  still wrong, line by line and with its reasoning off (asked for the whole document, a reasoning model thinks
+  its tokens away and answers nothing), and a corrected line is taken only if it leaves less wrong. Anything
+  left is listed under *Figures to check*, above the sources.
 
 ### Social posts: drafted for you, approved by you
 

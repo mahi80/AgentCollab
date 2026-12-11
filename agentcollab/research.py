@@ -8,9 +8,9 @@ Two ways it gets done:
   A research asked for as "Deep" goes to a deep-research model instead, where the hub has one (through OpenRouter):
   one call that searches and reads for minutes and names the pages it used. It is sent the question only, never
   the project's documents; the deck is still written, and its figures checked, here.
-  What the hub writes is checked by arithmetic against the client's own data (figures.py): the model is asked to
-  correct the lines found wrong, what arithmetic alone can put right is put right, and what is left is said in
-  the document. An earlier answer is passed on to the writer only when the question names it or its figures hold.
+  What the hub writes is checked by arithmetic against the client's own data (figures.py): what the data settles
+  is put right, the model is asked to correct the lines still wrong, and what is left is said in the document.
+  An earlier answer is passed on to the writer only when the question names it or its figures hold.
 Either way the result is one Markdown document: a `##` section per slide, a "Notes:" paragraph for what the
 presenter says, citations as [n], and a Sources section; the deck and the PDF are made from it (deck.py).
 """
@@ -142,7 +142,8 @@ def _ask(client: httpx.Client, cfg: dict, messages: list, web: int = 0, max_toke
     r = client.post(cfg["url"] + "/chat/completions", json=body)
     if r.status_code >= 400:     # what the gateway said (the model allowance and when it frees up), not just a code
         raise RuntimeError(f"HTTP {r.status_code}: {r.text[:400]}")
-    return r.json()["choices"][0]["message"]
+    choice = r.json()["choices"][0]
+    return {**choice["message"], "cut": choice.get("finish_reason") == "length"}    # cut: it ran out of tokens
 
 
 def _cited(a) -> dict | None:
@@ -214,22 +215,16 @@ _GIVEN = re.compile(r"^\s*L(\d+):[ \t]?(.*)$")
 _MARK = re.compile(r"\s*(?:#{1,6} |[-*] |\d+\. |\||Notes: ?|> ?)?")
 
 
-def _to_correct(text: str, bad: list[dict], off: list[str]) -> dict[int, list[str]]:
+def _to_correct(bad: list[dict], off: list[dict]) -> dict[int, list[str]]:
     """What a correction is asked: for each line that is wrong (by its number, from 1), what is wrong in it. A
-    figure arithmetic is not sure of is to be checked, not taken as wrong."""
-    lines = text.splitlines()
+    rupee figure arithmetic is not sure of is to be checked, not taken as wrong."""
     items: dict[int, list[str]] = {}
     for p in bad:
-        why = p["msg"].partition(": \"")[0]
         items.setdefault(p["line"] + 1, []).append(
             ("Wrong: " if p["new"] else "To check, and to change only if the figure is what the line says it "
-             "is (leave it if it is something else, a cost or a revenue): ") + why)
-    for problem in off:
-        why, _, quote = problem.partition(": \"")
-        quote = quote.rstrip("\"")
-        n = next((i for i, ln in enumerate(lines, 1) if quote and ln.strip()[:160] == quote), 0)
-        if n:
-            items.setdefault(n, []).append("Wrong: " + why)
+             "is (leave it if it is something else, a cost or a revenue): ") + p["msg"].partition(": \"")[0])
+    for p in off:
+        items.setdefault(p["line"] + 1, []).append("Wrong: " + p["msg"].partition(": \"")[0])
     return items
 
 
@@ -545,15 +540,38 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
     prices = figures.prices_in(question + "\n" + "\n".join(t for _, t in given)[:400000])
     money, anchors, aim = figures.worth(totals, groups, prices, question)
 
-    def wrong_in(text: str) -> tuple[list[dict], list[str]]:
+    def wrong_in(text: str) -> tuple[list[dict], list[dict]]:
         return (figures.money(text, prices or figures.prices_in(text), anchors, aim),
-                figures.group_problems(text, groups))
+                figures.group_checks(text, groups))
+
+    def left(text: str) -> int:
+        return sum(map(len, wrong_in(text)))
+
+    def by_arithmetic(text: str) -> tuple[str, list[str]]:
+        """What arithmetic and the client's data can put right, put right: a rupee figure, then the lines that
+        repeat it; then a share, a station's zone or the names of a ranking, each on its own and only if the
+        document is left with less wrong (the names of a ranking may have figures beside them that are theirs)."""
+        put: list[str] = []
+        for _ in range(3):
+            text, done = figures.put_right(text, wrong_in(text)[0])
+            put += done
+            if not done:
+                break
+        tried: set[str] = set()
+        while True:
+            fix = next((p for p in wrong_in(text)[1] if p["new"] is not None and p["msg"] not in tried), None)
+            if not fix:
+                return text, put
+            tried.add(fix["msg"])
+            trial, done = figures.put_right(text, [fix])
+            if done and left(trial) < left(text):
+                text, put = trial, put + done
 
     # An earlier answer's figures are a model's, and copied forward they outlive the data they got wrong: the
     # writer is given the ones the question names, and besides them only the newest whose figures hold against
     # the client's data as it is now.
     asked_for = set(re.findall(r"#(\d+)", question))
-    named, past, left = [], [], 0
+    named, past, out = [], [], 0
     for n, t in project:
         if not earlier(n):
             continue
@@ -561,11 +579,11 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
             named.append((n, t))
         elif len(past) < KEEP_EARLIER:
             if any(wrong_in(t)):
-                left += 1
+                out += 1
             else:
                 past.append((n, t))
-    if left and alive:
-        alive(f"left out {left} earlier answer(s) whose figures do not hold against the client's data")
+    if out and alive:
+        alive(f"left out {out} earlier answer(s) whose figures do not hold against the client's data")
     # the client's data first, with its sums; what the client wrote next; earlier answers last, and marked
     project = sorted(summed, key=lambda d: "--- Sums computed" not in d[1][:80])
     project += [(f"{n}, an earlier answer: where its figures differ from the sums of the client's data, the sums "
@@ -630,23 +648,30 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
              + "\n\n" + _numbers()},
             {"role": "user", "content": f"The subject:\n{question[:4000]}\n\n{mine}What the searches found:\n"
              + "\n\n".join(findings)[:30000] + f"\n\nThe sources, numbered; cite only these, as [n]:\n{numbered}"}]
-        text = _body(_ask(client, cfg, write, max_tokens=8000).get("content"))
-        if not text:            # a model that answers nothing (all its tokens gone on reasoning) is asked once
-            if alive:           # more without the reasoning; an empty document is never kept
-                alive("the model wrote nothing: asking once more")
-            text = _body(_ask(client, cfg, write, max_tokens=8000, think=False).get("content"))
+        msg = _ask(client, cfg, write, max_tokens=8000)
+        text = _body(msg.get("content"))
+        if not text or msg["cut"]:
+            # all its tokens gone on reasoning, and nothing written or the document cut off part way: asked once
+            # more without the reasoning, so that the tokens go to the document. An empty one is never kept
+            if alive:
+                alive("the model " + ("ran out of tokens part way through the document" if text
+                                      else "wrote nothing") + ": asking once more")
+            again = _ask(client, cfg, write, max_tokens=8000, think=False)
+            if _body(again.get("content")) and (not again["cut"] or len(_body(again.get("content"))) > len(text)):
+                text = _body(again.get("content"))
             if not text:
                 raise RuntimeError("the model wrote nothing")
         bad, off = wrong_in(text)
         away = [] if keep_abroad else _foreign_lines(text, home)
-        if bad or off or away:  # one more go with what is wrong named; arithmetic and the country are checked,
-            if alive:           # not trusted. A line about another country is taken out below, whatever comes back
+        put: list[str] = []
+        if bad or off or away:  # arithmetic and the country are checked, not trusted. A line about another
+            if alive:           # country is taken out below
                 alive(f"correcting {len(bad) + len(off) + len(away)} figure(s) or line(s) the checks found")
-            items = _to_correct(text, bad, off)
+            text, put = by_arithmetic(text)         # first what needs no model
+            bad, off = wrong_in(text)
+            items = _to_correct(bad, off)           # then the model, for the lines still wrong, line by line
             asks = "\n\n".join(f"L{n}: {text.splitlines()[n - 1]}\n  " + "\n  ".join(whys)
                                for n, whys in sorted(items.items()))
-            def left(doc: str) -> int:
-                return sum(map(len, wrong_in(doc)))
             for again in (False, True) if items else ():
                 try:            # first without its reasoning; if that brings nothing, once more with it
                     reply = (_ask(client, cfg, [{"role": "system", "content": CORRECT},
@@ -677,21 +702,17 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                     break       # it answered, and that is its answer: asking again would get the same
     if not keep_abroad:
         text = "\n".join(ln for ln in text.splitlines() if not _foreign_lines(ln, home))
-    put: list[str] = []
-    for _ in range(3):      # what arithmetic can put right, it puts right: a figure, then the lines that repeat it
-        text, done = figures.put_right(text, wrong_in(text)[0])
-        put += done
-        if not done:
-            break
+    text, more = by_arithmetic(text)        # once more, for what a corrected line may have brought
+    put += more
     if put:
         if alive:
             alive(f"put right by arithmetic, {len(put)} figure(s): " + "; ".join(put)[:1500])
         if told is not None:
-            told.append(f"{len(put)} rupee figure(s) were put right by arithmetic.")
+            told.append(f"{len(put)} figure(s) were put right by arithmetic.")
     bad, off = wrong_in(text)
     still: dict[str, list[str]] = {}        # what is wrong, said once, with the lines that say it
-    for p in [p["msg"] for p in bad] + off:
-        why, _, line = p.partition(": \"")
+    for p in bad + off:
+        why, _, line = p["msg"].partition(": \"")
         still.setdefault(why, []).append(line.rstrip("\""))
     if still:
         text += ("\n\n> **Figures to check.** These did not hold when checked against the client's data: "

@@ -5,7 +5,8 @@ A model that multiplies million SCM by rupees per SCM lands a factor of ten out 
 in its headings, and names "the worst zones" from the rows it happened to see. None of that is a matter of
 judgement: the sums of every row are known (extract.table_summary), the price is the client's, and a document's
 own working either holds or does not. So it is checked here, put right where arithmetic alone can do it, and said
-where it cannot.
+where it cannot. A check that fires on a line that is right is not harmless: a model asked to correct it will
+change it. Each check here says what it takes for a line to be a claim at all.
 """
 from __future__ import annotations
 
@@ -387,12 +388,28 @@ def _nth(n: int) -> str:
     return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
 
-def group_problems(text: str, groups: list[dict]) -> list[str]:
+def _sentences(line: str) -> list[tuple[int, str]]:
+    """A line's sentences, each with where it starts in the line."""
+    out, start = [], 0
+    for m in re.finditer(r"(?<=[.;])\s+", line):
+        out.append((start, line[start:m.start()]))
+        start = m.end()
+    return [*out, (start, line[start:])]
+
+
+def group_checks(text: str, groups: list[dict]) -> list[dict]:
     """What a draft says about groups (zones, stations…) that the sums from every row of the client's data do not
-    bear out: a group's volume more than 5% off its sum; "the worst zones" naming others than the largest; "the
-    15 worst stations hold 45%" where the 15 largest hold less; a list of the largest that names others. The
-    sums are arithmetic; a model's sample, or an earlier answer it copied, is not."""
-    out: list[str] = []
+    bear out: a group's volume more than 5% off its sum; a station put in another zone than its own; "the worst
+    zones" naming others than the largest; "the 15 worst stations hold 45%" where the 15 largest hold less; a list
+    of "the top 15" that names others. The sums are arithmetic; a model's sample, or an earlier answer it copied,
+    is not. Each: {"line", "msg", "at", "new"}, `at` and `new` being what to write instead and where in the line,
+    where the data says it (the share, the names of a ranking), else None."""
+    out: list[dict] = []
+    lines = text.splitlines()
+
+    def add(i: int, msg: str, at: tuple[int, int] | None = None, new: str | None = None) -> None:
+        if not any(o["line"] == i and o["msg"].startswith(msg + ": \"") for o in out):
+            out.append({"line": i, "at": at, "new": new, "msg": f"{msg}: \"{lines[i].strip()[:160]}\""})
     for g in groups:
         if g["unit"].upper() != "SCM" or len(g["sums"]) < 2:
             continue
@@ -409,8 +426,7 @@ def group_problems(text: str, groups: list[dict]) -> list[str]:
         longs = [(L, _count(L["column"]), _named(L["sums"])) for L in groups if L is not g
                  and L["sheet"] == g["sheet"] and L["unit"].upper() == "SCM"
                  and g["column"] in (L.get("within") or {})]
-        for line in text.splitlines():
-            said_n = [int(m.group(1) or m.group(2)) for m in count.finditer(line)]
+        for i, line in enumerate(lines):
             # however they are chosen, no N of a grouping hold more of the whole than its N largest do ("6 months"
             # is a length of time, not six of the months)
             for m in count.finditer(line) if not _TIME.match(g["column"]) else []:
@@ -421,33 +437,36 @@ def group_problems(text: str, groups: list[dict]) -> list[str]:
                     continue        # no share said of them, or it is said of something else further on
                 most = 100 * sum(vals[:n]) / total
                 if float(share.group(1)) > most + max(3.0, 0.1 * most):
-                    out.append(f"The {n} largest of the {len(order)} in {g['column']} hold {most:.1f}% of the "
-                               f"{g['measure']} ({sum(vals[:n]) / 1e6:,.2f} of {total / 1e6:,.2f} million SCM), "
-                               f"and no {n} of them can hold more; the line says {share.group(1)}%: "
-                               f"\"{line.strip()[:160]}\"")
+                    add(i, f"The {n} largest of the {len(order)} in {g['column']} hold {most:.1f}% of the "
+                           f"{g['measure']} ({sum(vals[:n]) / 1e6:,.2f} of {total / 1e6:,.2f} million SCM), and no "
+                           f"{n} of them can hold more; the line says {share.group(1)}%", share.span(1),
+                        f"{most:.0f}")
             named = [(lower[mt.group(0).lower()], mt.end()) for mt in find.finditer(line)]
             if not named:
                 continue
-            names = list(dict.fromkeys(k for k, _ in named))
             if not few:
                 for key, end in named:      # a station's own figure: "DRS-063 (East) 0.35 MMSCM"
                     v = _VOL.match(re.sub(r"^\s*\([^)]{0,30}\)", "", line[end:end + 60]).lstrip(" :–-—(|,"))
                     real = g["sums"][key]
                     if v and real and abs(_n(v.group(1)) * SCALE[" ".join(v.group(2).lower().split())] / real
                                           - 1) > 0.05:
-                        out.append(f"{key} in {g['column']}: the data gives {real / 1e6:,.2f} million SCM "
-                                   f"({g['measure']}), the line says {v.group(0)}: \"{line.strip()[:160]}\"")
-                # a list of the largest: each one named is among them
-                if len(names) >= 3 and _TOP.search(line) and _LOSS.search(line) and not _OTHER_MEASURE.search(line):
-                    n = max([*said_n, len(names)])
-                    ranked = by_rate if _RATE.search(line) and by_rate else order
-                    out_of = [k for k in names if ranked.index(k) >= n]
+                        add(i, f"{key} in {g['column']}: the data gives {real / 1e6:,.2f} million SCM "
+                               f"({g['measure']}), the line says {v.group(0)}")
+                # "the top 15 stations: …": each one named is among the 15 largest. It takes the count: "the
+                # highest-rate stations: A, B, C" does not say they are the three highest
+                for _, part in _sentences(line):
+                    n = next((int(m.group(1) or m.group(2)) for m in count.finditer(part)), 0)
+                    here = list(dict.fromkeys(lower[mt.group(0).lower()] for mt in find.finditer(part)))
+                    if n < 2 or len(here) < 3 or not _TOP.search(part) or not _LOSS.search(part) \
+                            or _OTHER_MEASURE.search(part):
+                        continue
+                    ranked = by_rate if _RATE.search(part) and by_rate else order
+                    out_of = [k for k in here if ranked.index(k) >= max(n, len(here))]
                     if out_of:
-                        out.append(f"The {n} largest in {g['column']} by {g['measure']}"
-                                   + (" as a rate" if ranked is by_rate else "") + " are "
-                                   + ", ".join(ranked[:n]) + "; the line also names "
-                                   + ", ".join(f"{k} ({_nth(ranked.index(k) + 1)})" for k in out_of)
-                                   + f": \"{line.strip()[:160]}\"")
+                        add(i, f"The {max(n, len(here))} largest in {g['column']} by {g['measure']}"
+                               + (" as a rate" if ranked is by_rate else "") + " are "
+                               + ", ".join(ranked[:max(n, len(here))]) + "; the line also names "
+                               + ", ".join(f"{k} ({_nth(ranked.index(k) + 1)})" for k in out_of))
                 continue
             # a line that names stations: a zone beside one is where that station is, not a ranking of zones
             about = [(L, mt) for L, _, find_l in longs for mt in find_l.finditer(line)]
@@ -457,8 +476,8 @@ def group_problems(text: str, groups: list[dict]) -> list[str]:
                     else len(line)
                 z = find.search(line[mt.end():min(mt.end() + 24, upto)])
                 if z and home and lower[z.group(0).lower()] != home:
-                    out.append(f"{mt.group(0)} is in {home} ({g['column']}), the line says {z.group(0)}: "
-                               f"\"{line.strip()[:160]}\"")
+                    add(i, f"{mt.group(0)} is in {home} ({g['column']}), the line says {z.group(0)}",
+                        (mt.end() + z.start(), mt.end() + z.end()), home)
             if about:
                 continue
             for key, end in named:
@@ -468,11 +487,11 @@ def group_problems(text: str, groups: list[dict]) -> list[str]:
                 said = _n(v.group(1)) * SCALE[" ".join(v.group(2).lower().split())]
                 real = g["sums"][key]
                 if real and abs(said / real - 1) > 0.05:
-                    out.append(f"{key} in {g['column']}: the data gives {real / 1e6:,.2f} million SCM "
-                               f"({g['measure']}), the line says {v.group(0)}: \"{line.strip()[:160]}\"")
+                    add(i, f"{key} in {g['column']}: the data gives {real / 1e6:,.2f} million SCM "
+                           f"({g['measure']}), the line says {v.group(0)}")
             # which groups a sentence says hold the loss: judged sentence by sentence ("steel mains in North and
             # Central. … the two worst zones." names no zones as the worst)
-            for part in re.split(r"(?<=[.;])\s+", line):
+            for start, part in _sentences(line):
                 names = list(dict.fromkeys(lower[mt.group(0).lower()] for mt in find.finditer(part)))
                 first = find.search(part)
                 if not names or _OTHER_MEASURE.search(part):
@@ -488,22 +507,36 @@ def group_problems(text: str, groups: list[dict]) -> list[str]:
                     sit = [L["within"][g["column"]].get(k) for k in list(L["sums"])[:n]]
                     none = [k for k in names if k not in sit]
                     if none and 2 <= n < len(L["sums"]):
-                        out.append(f"The {n} largest in {L['column']} by {L['measure']} sit in "
-                                   + ", ".join(f"{z} ({sit.count(z)})" for z in sorted(
-                                       dict.fromkeys(z for z in sit if z), key=lambda z: -sit.count(z)))
-                                   + f"; none of them is in {', '.join(none)}: \"{line.strip()[:160]}\"")
+                        add(i, f"The {n} largest in {L['column']} by {L['measure']} sit in "
+                               + ", ".join(f"{z} ({sit.count(z)})" for z in sorted(
+                                   dict.fromkeys(z for z in sit if z), key=lambda z: -sit.count(z)))
+                               + f"; none of them is in {', '.join(none)}")
                     continue
                 if len(names) < 2 or len(names) == len(order) \
                         or not (ranks.search(part) or (_LOSS.search(part) and _PUTS.search(part))) \
                         or sum(1 for mt in find.finditer(part) if _OWN_PCT.match(part[mt.end():mt.end() + 24])) >= 2:
                     continue    # nothing singled out as where the loss is, or each listed with its own percentage
-                if _RATE.search(part) and by_rate:
-                    if set(names) != set(by_rate[:len(names)]):
-                        top = ", ".join(f"{k} {rates[k]:.2f}%" for k in by_rate[:len(names) + 1])
-                        out.append(f"By {g['column']} the data's highest rates ({g['measure']} as a share) are "
-                                   f"{top}; the line names {', '.join(names)}: \"{line.strip()[:160]}\"")
-                elif set(names) != set(order[:len(names)]):
-                    top = ", ".join(f"{k} {g['sums'][k] / 1e6:,.2f} million SCM" for k in order[:len(names) + 1])
-                    out.append(f"By {g['column']} the data's largest ({g['measure']}) are {top}; the line names "
-                               f"{', '.join(names)}: \"{line.strip()[:160]}\"")
-    return list(dict.fromkeys(out))
+                by = by_rate if _RATE.search(part) and by_rate else order
+                want = by[:len(names)]
+                if set(names) == set(want):
+                    continue
+                # what to write instead, where it is a matter of names: the ones that do not belong give way to
+                # the ones that do
+                wrong, missing = [k for k in names if k not in want], [k for k in want if k not in names]
+                new = part
+                for w, m in zip(wrong, missing, strict=True):
+                    new = re.sub(rf"(?<!\w){re.escape(w)}(?!\w)", m, new, flags=re.I)
+                if by is by_rate:
+                    top = ", ".join(f"{k} {rates[k]:.2f}%" for k in by[:len(names) + 1])
+                    add(i, f"By {g['column']} the data's highest rates ({g['measure']} as a share) are {top}; "
+                           f"the line names {', '.join(names)}", (start, start + len(part)), new)
+                else:
+                    top = ", ".join(f"{k} {g['sums'][k] / 1e6:,.2f} million SCM" for k in by[:len(names) + 1])
+                    add(i, f"By {g['column']} the data's largest ({g['measure']}) are {top}; the line names "
+                           f"{', '.join(names)}", (start, start + len(part)), new)
+    return out
+
+
+def group_problems(text: str, groups: list[dict]) -> list[str]:
+    """What `group_checks` found, in words."""
+    return list(dict.fromkeys(p["msg"] for p in group_checks(text, groups)))

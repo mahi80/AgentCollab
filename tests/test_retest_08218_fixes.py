@@ -282,67 +282,75 @@ def model(draft: str, corrected: str | None, calls: list | None = None) -> httpx
     return httpx.MockTransport(answer)
 
 
+TOP5 = "- Top 5 DRSs by loss volume: S-01, S-02, S-03, S-20, S-31 [P1]"         # only a model can rewrite this
+TOP5_WRONG = ("Wrong: The 5 largest in DRS by difference are S-01, S-02, S-03, S-04, S-05; the line also names "
+              "S-20 (20th), S-31 (31st)")
+
+
 def test_what_could_not_be_put_right_is_said_above_the_sources():
     """R17, #250: the note was written, then cut off with the model's own "## Sources"."""
-    draft = ("# UFG\n\n## Where\n- The worst zones are North and Central [P1]\n- Norms [1]\n\n"
-             "## Sources\n1. made up. https://x.example\n")
+    draft = f"# UFG\n\n## Where\n{TOP5}\n- Norms [1]\n\n## Sources\n1. made up. https://x.example\n"
     notes: list[str] = []
     text = research.on_hub(CFG, "Where is the gas lost?", SCOPE, model(draft, draft), alive=notes.append,
                            project=[("Northgate data (doc)", workbook())])
     assert text.count("## Sources") == 1 and "x.example" not in text
-    assert "> **Figures to check.** These did not hold when checked against the client's data: By Zone" in text
+    assert "> **Figures to check.** These did not hold when checked against the client's data: The 5 largest" in text
     assert text.index("Figures to check") < text.index("## Sources")
     assert notes[-1] == "the correction came back unchanged"        # it answered: asking again gets the same
 
 
-def test_the_correction_is_asked_line_by_line_without_reasoning_and_has_to_leave_less_wrong():
-    """The second dry run on the hosted platform: the correction came back empty, twice. Asked for the whole
-    document, the reasoning model spent 8,000 tokens thinking and wrote nothing; asked for the wrong lines with
-    its reasoning off, it answered in 355 tokens."""
-    draft = ("# UFG\n\n## Where the gas goes\n- The worst zones are North and Central [P1]\n"
-             "- 8.2 MMSCM lost, ₹230 Cr/year [P1]\n- Norms [1]\n")
-    calls: list = []
-    reply = ("Here are the lines.\nL4: The worst zones are North and West [P1]\nL6: - Norms, rewritten [1]\n"
-             "L5: - 8.2 MMSCM lost, ₹22.96 Cr/year [P1]")
+def test_arithmetic_goes_first_and_the_model_is_asked_only_for_what_is_left():
+    """The dry runs on the hosted platform. Asked for the whole document, the reasoning model spent 8,000 tokens
+    thinking and wrote nothing; asked for the wrong lines with its reasoning off, it answered in 355 tokens, and
+    left the plainest one as it was. So what the data settles is settled here, and the model gets the rest."""
+    draft = ("# UFG — ₹230 Crore a year\n\n## Where the gas goes\n- North and Central zones hold the largest "
+             f"losses; Central has the highest loss rate [P1]\n{TOP5}\n- 8.2 MMSCM lost, ₹230 Cr/year [P1]\n"
+             "- 5 DRSs hold 45% of the loss [P1]\n- Norms [1]\n")
+    calls, notes, told = [], [], []
+    reply = ("Here are the lines.\nL5: Top 5 DRSs by loss volume: S-01, S-02, S-03, S-04, S-05 [P1]\n"
+             "L8: - Norms, rewritten [1]")
     cfg = {**CFG, "url": "https://openrouter.ai/api/v1"}
-    text = research.on_hub(cfg, "Where is the gas lost?", SCOPE, model(draft, reply, calls),
-                           project=[("Northgate data (doc)", workbook())])
-    asked = next(b for b in calls if b["messages"][0]["content"].startswith("You correct"))
-    assert asked["reasoning"] == {"enabled": False} and asked["max_tokens"] == 4000
-    assert asked["messages"][1]["content"] == (
-        "L4: - The worst zones are North and Central [P1]\n  Wrong: By Zone the data's largest (difference) are "
-        "North 2.20 million SCM, West 2.10 million SCM, Central 2.00 million SCM; the line names North, Central"
-        "\n\nL5: - 8.2 MMSCM lost, ₹230 Cr/year [P1]\n  Wrong: 8.2 MMSCM × ₹28 per SCM = ₹22.96 crore, but the "
-        "line says ₹230 Cr")
-    assert "- The worst zones are North and West [P1]" in text          # its bullet mark kept
-    assert "₹22.96 Cr/year" in text and "- Norms [1]" in text and "rewritten" not in text   # only what was asked
-    assert "Figures to check" not in text
-    assert "reasoning" not in next(b for b in calls if not b.get("plugins") and b is not asked)   # the writer thinks
+    text = research.on_hub(cfg, "Where is the gas lost?", SCOPE, model(draft, reply, calls), alive=notes.append,
+                           told=told, project=[("Northgate data (doc)", workbook())])
+    # by arithmetic: the title, the value, the two zones that lose the most, the share of the five largest
+    assert "# UFG — ₹22.96 Crore a year" in text and "8.2 MMSCM lost, ₹22.96 Cr/year" in text
+    assert "- North and West zones hold the largest losses; Central has the highest loss rate [P1]" in text
+    assert "- 5 DRSs hold 23% of the loss [P1]" in text
+    assert told == ["4 figure(s) were put right by arithmetic."]
+    # by the model: the one line left, with its reasoning off, and only that line is taken from its reply
+    asked = [b for b in calls if b["messages"][0]["content"].startswith("You correct")]
+    assert len(asked) == 1 and asked[0]["reasoning"] == {"enabled": False} and asked[0]["max_tokens"] == 4000
+    assert asked[0]["messages"][1]["content"] == f"L5: {TOP5}\n  {TOP5_WRONG}"
+    assert "- Top 5 DRSs by loss volume: S-01, S-02, S-03, S-04, S-05 [P1]" in text      # its bullet mark kept
+    assert "- Norms [1]" in text and "rewritten" not in text and "Figures to check" not in text
+    assert "reasoning" not in next(b for b in calls if not b.get("plugins") and b not in asked)   # the writer thinks
     # a hub whose model is not behind OpenRouter is not sent a field its server may not know
     calls.clear()
-    research.on_hub({**CFG, "searxng": ""}, "Where is the gas lost?", SCOPE, model(draft, reply, calls),
+    research.on_hub(CFG, "Where is the gas lost?", SCOPE, model(draft, reply, calls),
                     project=[("Northgate data (doc)", workbook())])
     assert all("reasoning" not in b for b in calls)
-    # a correction that leaves as much wrong as before is not taken
+
+
+def test_a_corrected_line_is_taken_only_if_it_leaves_less_wrong():
+    draft = f"# UFG\n\n## Where\n{TOP5}\n{TOP5.replace('Top 5', 'The top 5')}\n- Norms [1]\n"
     notes: list[str] = []
-    worse = "L4: - The worst zones are East and Central [P1]"
-    text = research.on_hub(cfg, "Where is the gas lost?", SCOPE, model(draft, worse, calls), alive=notes.append,
+    cfg = {**CFG, "url": "https://openrouter.ai/api/v1"}
+    worse = "L4: - Top 5 DRSs by loss volume: S-01, S-02, S-03, S-04, S-33 [P1]"
+    text = research.on_hub(cfg, "Where is the gas lost?", SCOPE, model(draft, worse), alive=notes.append,
                            project=[("Northgate data (doc)", workbook())])
-    assert "the correction came back no better" in notes and "North and Central" in text
-    assert "₹22.96 Cr/year" in text and "Figures to check" in text      # arithmetic did its part all the same
-    # each line is taken on its own: the one that leaves less wrong is kept, the other is not
-    told: list = []
-    mixed = worse + "\nL5: - 8.2 MMSCM lost, ₹22.96 crore a year [P1]"
-    text = research.on_hub(cfg, "Where is the gas lost?", SCOPE, model(draft, mixed, calls), told=told,
+    assert "the correction came back no better" in notes and "S-33" not in text and "Figures to check" in text
+    # each line on its own: the one that leaves less wrong is kept, the other is not
+    mixed = worse + "\nL5: - The top 5 DRSs by loss volume: S-01, S-02, S-03, S-04, S-05 [P1]"
+    text = research.on_hub(cfg, "Where is the gas lost?", SCOPE, model(draft, mixed),
                            project=[("Northgate data (doc)", workbook())])
-    assert "₹22.96 crore a year" in text and "North and Central" in text and "East and Central" not in text
-    assert told == [] and text.count("Figures to check") == 1
+    assert "- The top 5 DRSs by loss volume: S-01, S-02, S-03, S-04, S-05 [P1]" in text and "S-33" not in text
+    assert TOP5 in text and text.count("Figures to check") == 1
 
 
 def test_a_correction_that_cannot_be_asked_does_not_fail_the_document():
     """A provider that will not take the request (a model whose reasoning cannot be turned off, an allowance
     that ran out between the writing and the second look): the document is kept, checked and said."""
-    draft = "# UFG\n\n## The loss\n- 8.2 MMSCM lost, ₹230 Cr/year [P1]\n- The worst zones are North and Central\n"
+    draft = f"# UFG\n\n## The loss\n- 8.2 MMSCM lost, ₹230 Cr/year [P1]\n{TOP5}\n"
     seen: list = []
 
     def net(r: httpx.Request) -> httpx.Response:
@@ -359,20 +367,21 @@ def test_a_correction_that_cannot_be_asked_does_not_fail_the_document():
                            project=[("Northgate data (doc)", workbook())])
     assert seen == [{"enabled": False}, None]           # the second time with its reasoning, as the model has it
     assert sum(n.startswith("the correction could not be asked (HTTP 400") for n in notes) == 2
-    assert "₹22.96 Cr/year" in text and "Figures to check" in text and "North and Central" in text
+    assert "₹22.96 Cr/year" in text and "Figures to check" in text and TOP5 in text
 
 
-def test_when_the_correction_comes_back_empty_arithmetic_still_puts_the_figures_right():
-    draft = "# UFG — ₹230 Crore a year\n\n## The loss\n- 8.2 MMSCM lost, ₹230 Cr/year [P1]\n- Norms [1]\n"
+def test_when_the_correction_comes_back_empty_arithmetic_has_still_put_the_figures_right():
+    """R17, #250: ₹428 crore for ₹42.8 crore in the title and the body, and a correction that changed nothing."""
+    draft = f"# UFG — ₹230 Crore a year\n\n## The loss\n- 8.2 MMSCM lost, ₹230 Cr/year [P1]\n{TOP5}\n- Norms [1]\n"
     notes, told = [], []
     text = research.on_hub(CFG, "Where is the gas lost?", SCOPE, model(draft, None), alive=notes.append,
                            project=[("Northgate data (doc)", workbook())], told=told)
     assert "# UFG — ₹22.96 Crore a year" in text and "8.2 MMSCM lost, ₹22.96 Cr/year" in text
-    assert "Figures to check" not in text and "230" not in text
-    assert told == ["2 rupee figure(s) were put right by arithmetic."]
+    assert "230" not in text and told == ["2 figure(s) were put right by arithmetic."]
     assert "the correction came back empty: asking once more" in notes and "the correction came back empty" in notes
     assert any(n.startswith("put right by arithmetic, 2 figure(s): ") and "8.2 MMSCM × ₹28 per SCM = ₹22.96 crore"
                in n for n in notes)
+    assert "Figures to check" in text and "S-20 (20th)" in text         # what only a model could rewrite is said
 
 
 def test_a_model_that_writes_nothing_is_asked_once_more_and_an_empty_document_is_never_kept():
@@ -397,6 +406,29 @@ def test_a_model_that_writes_nothing_is_asked_once_more_and_an_empty_document_is
                            httpx.MockTransport(second_time), project=[("Northgate data (doc)", workbook())])
     assert text.startswith("# UFG") and "North leads [P1]" in text
     assert thought == [None, {"enabled": False}]        # the second time without the reasoning that ate the first
+
+
+def test_a_document_cut_off_part_way_is_written_again_without_the_reasoning():
+    """A long deck and a reasoning model share 8,000 tokens: when the reasoning takes most of them, the document
+    stops in the middle of a slide, and was kept so."""
+    whole = "# UFG\n\n## The loss\n- North leads [P1]\n\n## What to do\n- Calibrate the meters first [P1]\n"
+    asked: list = []
+
+    def net(r: httpx.Request) -> httpx.Response:
+        body = json.loads(r.content)
+        if body.get("plugins"):
+            return httpx.Response(200, json={"choices": [{"message": {"content": "- nothing", "annotations": []}}]})
+        asked.append(body.get("reasoning"))
+        if len(asked) == 1:
+            return httpx.Response(200, json={"choices": [{"finish_reason": "length",
+                                                          "message": {"content": whole[:38]}}]})
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": whole}}]})
+    notes: list[str] = []
+    text = research.on_hub({**CFG, "url": "https://openrouter.ai/api/v1"}, "Where is the gas lost?", SCOPE,
+                           httpx.MockTransport(net), alive=notes.append,
+                           project=[("Northgate data (doc)", workbook())])
+    assert asked == [None, {"enabled": False}] and "Calibrate the meters first" in text
+    assert "the model ran out of tokens part way through the document: asking once more" in notes
 
 
 def test_an_earlier_answer_is_passed_on_only_when_its_figures_hold():
@@ -520,6 +552,6 @@ def test_how_it_was_done_is_said_whole_and_the_answer_gives_way_at_a_word(databa
         t = c.post("/api/workspaces/northgate/consult", headers=H, json={"question": ask}).json()
         done = wait_done(c, t["id"])
         assert done["status"] == "done", done
-        assert done["result"].endswith("… 9 rupee figure(s) were put right by arithmetic.")
+        assert done["result"].endswith("… 9 figure(s) were put right by arithmetic.")
         assert len(done["result"]) <= 600 and "₹22.96 Cr/year" in done["result"] and "230" not in done["result"]
         assert "put right by arithmetic, 9 figure(s)" in done["progress"]
