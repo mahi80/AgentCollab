@@ -398,7 +398,8 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   with its zone, the share of the whole the 5, 10, 15 and 20 largest hold, and the 10 highest rates. Where the client states one price
   per SCM, the volumes are valued at it for the writer, and so is the target the question sets ("bring it under
   2%": what would still be lost, and what reaching it recovers). An earlier answer is given to the writer only
-  when the question names it (`#231`) or its figures still hold against the data, the newest two at most, and an
+  when the question names it (`#231`) or its figures still hold against the data and it was not kept with a
+  *Figures to check* note, the newest two at most, and an
   earlier answer to the same question is left out: asked again, it is worked out afresh. The draft is then
   checked by arithmetic (`figures.py`): a rupee value against volume × price where the document says the sum is
   that volume's worth (`9.2 MMSCM = ₹25.8 crore`, `9 MMSCM/year (₹25 crore)`, `15.3 MMSCM lost, ₹42.8 crore a

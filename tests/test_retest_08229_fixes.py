@@ -205,6 +205,31 @@ def test_the_hub_leaves_a_right_answer_as_its_model_wrote_it():
     assert not any("put right" in t for t in told)
 
 
+def test_an_answer_that_went_out_with_figures_to_check_is_not_built_on():
+    """#262 is kept with a note that four of its figures did not hold (they did) and with three costs written over
+    (they had been right). Today's checks find nothing wrong in its lines, so it would be handed to the writer of
+    the next answer as one whose figures hold."""
+    from tests.test_retest_08218_fixes import workbook
+    calls, notes = [], []
+    noted = ("# The answer of the round before\n- 8.2 MMSCM lost, ₹22.96 crore a year\n- T&P correction costs "
+             "₹2.80 crore\n\n> **Figures to check.** These did not hold when checked against the client's data: "
+             "₹1.2 crore is the figure that is wrong where it is worked out\n")
+    project = [("Northgate data (doc)", workbook()),
+               ("Consulting #9 - With a note (doc)", noted),
+               ("Consulting #8 - Fine (doc)", "# Fine\n- 8.2 MMSCM lost, ₹22.96 crore a year\n")]
+    assert figures.money(noted, PRICE) == []
+    research.on_hub(CFG, "What should the board decide first?", ADVICE, model(ANSWER, None, calls),
+                    alive=notes.append, project=project)
+    sent = calls[-1]["messages"][1]["content"]
+    assert "T&P correction costs ₹2.80 crore" not in sent and "Consulting #8 - Fine" in sent
+    assert "left out 1 earlier answer(s) whose figures do not hold against the client's data" in notes
+    # named in the question, it is what the person asked for, note and all
+    calls.clear()
+    research.on_hub(CFG, "Turn the answer to #9 into a board deck", {**ADVICE, "advice": False},
+                    model("# UFG\n\n- North leads [P1]\n", None, calls), project=project)
+    assert "T&P correction costs ₹2.80 crore" in calls[-1]["messages"][1]["content"]
+
+
 # ---------- the research model gives no answer ----------
 
 def silent(calls: list, deep_model: bool = True) -> httpx.MockTransport:

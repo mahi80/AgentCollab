@@ -287,6 +287,7 @@ DEEP_RULE = ("The research was a deep one, and its sources are numbered below: b
              "and technology) from its findings, each with its [n]; evidence that rests on the project's "
              "documents alone wastes it.")
 KEEP_EARLIER = 2          # earlier answers the writer is given, besides any the question names
+FIGURES_NOTE = "**Figures to check.**"      # heads the note under a document whose figures could not all be settled
 # The correction is asked for line by line, of the lines that are wrong and no others, with the model's reasoning
 # turned off. Asked to return the whole document, a reasoning model thinks the document through and answers
 # nothing: 8,000 tokens of reasoning and no content (seen on the hosted platform, where it left a document's
@@ -702,7 +703,10 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
         if answer_to(n) in asked_for:
             named.append((n, t))
         elif len(past) < KEEP_EARLIER:
-            if any(wrong_in(t)):
+            # an answer that went out with figures still to check is not one to build on either: its note says
+            # so, whatever the checks of today make of its lines (the note on #262 was itself wrong, and the
+            # document under it had three costs written over)
+            if any(wrong_in(t)) or FIGURES_NOTE in t:
                 out += 1
             else:
                 past.append((n, t))
@@ -872,7 +876,7 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
         why, _, line = p["msg"].partition(": \"")
         still.setdefault(why, []).append(line.rstrip("\""))
     if still:
-        text += ("\n\n> **Figures to check.** These did not hold when checked against the client's data: "
+        text += (f"\n\n> {FIGURES_NOTE} These did not hold when checked against the client's data: "
                  + "; ".join(f"{why}: \"{lines[0]}\"" + (f" (and {len(lines) - 1} more line(s))"
                                                           if len(lines) > 1 else "")
                              for why, lines in still.items()))
