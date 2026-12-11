@@ -257,7 +257,8 @@ def test_when_the_deep_research_does_not_answer_the_usual_search_does_the_job(de
     calls, notes, told = [], [], []
     text = research.on_hub(DEEP_CFG, "GLP-1 market in India", DEEP_SCOPE, net(calls, deep), notes.append, None, told)
     assert len([c for c in calls if c.get("plugins")]) == 5 and "usual.example" in text
-    assert told == ["The deep research did not answer, so this is written from the usual web search."]
+    assert told == ["The deep research did not answer, so this is written from the usual web search.",
+                    "Of the 5 pages the web search found, 2 are cited."]
     said = next(n for n in notes if "did not answer" in n)
     assert why in said and said.endswith("searching the usual way")
 

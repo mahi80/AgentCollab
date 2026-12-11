@@ -128,11 +128,20 @@ document, **Research #N**, next to the answer: what the research model found, fa
 rests on. The pages the answer cites come first there, under the same numbers. Later questions in the project are
 not answered from that document; it is yours to read and to quote from.
 
+Sometimes the research model does not answer (it runs at one outside provider, which can be slow to start). After
+three minutes Vajra stops waiting and does the research with its own web searches, wider than a Quick one. The
+result then says *The deep research did not answer, so this is written from the usual web search*, with how many
+of the pages found are cited, and **Research #N** holds what those searches found. You are not charged for the
+research model when it gives no answer. If you need the research model's own reading, ask the same question again
+later.
+
 **How the figures are checked.** The client's Excel is totalled from every row, and where the client gives a price
 the volumes are valued at it. Each rupee figure in the answer, in the text, the tables, the title and the
 headings, is then checked by arithmetic, and so is every statement about which zones or stations lose the most.
 What arithmetic can put right is put right; anything else is listed under **Figures to check** at the end of the
-document, so you know what to look at before it goes to the client.
+document, so you know what to look at before it goes to the client. A rupee figure is held against a volume only
+where the answer says it is that volume's worth ("9.2 MMSCM = ₹25.8 crore"); what a remedy costs, written beside
+what it recovers, is the model's estimate and is left as written.
 
 ## 6. Read the consulting answer
 

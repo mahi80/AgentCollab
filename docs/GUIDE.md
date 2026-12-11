@@ -384,10 +384,15 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   deck's sources, and the deck is written and its figures checked on the hub as for a quick research. What it
   found is kept whole as a document of its own beside the answer, `Research #N - …` (the task's `plan.doc.research`):
   the findings and every page they rest on, the pages the answer cites first and under the answer's numbers. The
-  writer of a later answer is not given that document. If the research does
-  not answer, the usual search runs and the task says so. On the platform the call is counted at what it cost
-  (OpenRouter reports it), and it is not offered on the free plan. *How deep is the research?* is asked of a
-  consulting answer as well as of a deck.
+  writer of a later answer is not given that document. If the research model does not answer (OpenRouter gives
+  its provider three minutes to begin, and the model has one provider), the hub's own wider search does the
+  research instead and the task says so: *The deep research did not answer, so this is written from the usual web
+  search. Of the 26 pages the web search found, 10 are cited.* That research is kept as `Research #N` in the same
+  way, and says at its head that the hub's searches did it; so is the research of a *Deep* asked on a hub with no
+  research model. The research model is asked once: asked again at once, a provider that is not answering costs
+  three more minutes for the same result. A call that got no answer is not charged. On the platform the call is
+  counted at what it cost (OpenRouter reports it), and it is not offered on the free plan. *How deep is the
+  research?* is asked of a consulting answer as well as of a deck.
 - **What the hub writes from, and what it checks.** The client's documents come first, all of them. A workbook
   is totalled from every row, by each grouping (zone, station); of a long grouping the 20 largest are shown, each
   with its zone, the share of the whole the 5, 10, 15 and 20 largest hold, and the 10 highest rates. Where the client states one price
@@ -395,14 +400,23 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   2%": what would still be lost, and what reaching it recovers). An earlier answer is given to the writer only
   when the question names it (`#231`) or its figures still hold against the data, the newest two at most, and an
   earlier answer to the same question is left out: asked again, it is worked out afresh. The draft is then
-  checked by arithmetic (`figures.py`): a rupee value against volume × price, beside the figure, down a table's
-  columns and in the title and headings; what a line says reaching the target saves; a zone's or a station's
+  checked by arithmetic (`figures.py`): a rupee value against volume × price where the document says the sum is
+  that volume's worth (`9.2 MMSCM = ₹25.8 crore`, `9 MMSCM/year (₹25 crore)`, `15.3 MMSCM lost, ₹42.8 crore a
+  year`, the next cell of a table under a header that says *value*, the line under it in a diagram's box), down a
+  table's columns and in the title and headings; what a sum said of the target says reaching it saves; a zone's
+  or a station's
   figure, a station's zone and any ranking against the sums; "the 15 worst hold 45%" (or "45% of the loss sits in
   15 stations") against what the 15 largest hold. What the data settles is put right here first (a rupee figure,
   such a share, a station's zone, the names in a ranking of zones where the zones' own clause makes the claim), and
   the task's notes list those figures. Zones named as where work is done ("pressure-test Central/North steel") are
   not a ranking, and a ranking that names the amount and the rate at once, or gives each zone its own figure, is
-  said and not rewritten. The model is then asked about the lines
+  said and not rewritten. A sum that stands beside a volume without being called its worth is not checked
+  against it: what a remedy costs (`3.2 MMSCM, ₹1.2 cr, 2 mo`; a *Cost* column; `capex`, `the cost is`), a
+  threshold (`≥1 MMSCM`), a volume elsewhere in the paragraph. A consultant's answer is full of these, each within
+  15% of a tenth or ten times some volume's worth about one time in eight, and a model asked to "correct" one
+  writes the worth over the cost. Where the words only may mean a worth (brackets or a comma with no year, *is*,
+  *saving*) the sum is said when it is ten times out to the digit, and never changed by arithmetic. The model is
+  then asked about the lines
   still wrong, line by line and with its reasoning off (asked for the whole document, a reasoning model thinks
   its tokens away and answers nothing), and a corrected line is taken only if it leaves less wrong. Anything
   left is listed under *Figures to check*, above the sources.

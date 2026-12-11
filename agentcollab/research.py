@@ -752,6 +752,7 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                 findings.append(msg.get("content") or "")
                 for s_ in _found(msg):
                     sources.setdefault(s_["url"], s_)
+        searched_of = 0 if deep_key else len(sources) - carried     # the pages the hub's own searches found
         if not keep_abroad:      # the client's own country only: another country's page is not about this client
             away = {u for u, s_ in sources.items() if not s_.get("carried") and foreign(s_, home)}
             sources = {u: s_ for u, s_ in sources.items() if u not in away}
@@ -901,13 +902,26 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                         "are cited.")
         if kept is not None and found.strip():
             kept["research"] = _research_doc(found, listed, used, cited_of)
+    elif scope.get("deep") and searched_of and found.strip():
+        # "Deep" was asked for and the hub's own wider search did the research: no research model is set up, or
+        # the one that is gave no answer (its only provider timed out three times in one day). What was asked
+        # for is still delivered: the research is kept as a document, and how much of it the answer cites is said
+        if told is not None:
+            theirs = sum(1 for n in used if not listed[n - 1].get("carried"))
+            told.append(f"Of the {searched_of} pages the web search found, {theirs} are cited.")
+        if kept is not None:
+            kept["research"] = _research_doc(found, listed, used, searched_of + carried, by_model=False,
+                                             given=max(scope["sources"], 10), instead=bool(cfg.get("deep")))
     return text + "\n"
 
 
-def _research_doc(found: str, listed: list[dict], used: list[int], named: int) -> str:
-    """A deep research as a document of its own: what the research model found, and every page of it the writer
-    was given. An answer cites a handful of twenty pages, and the rest of what was paid for would otherwise be
-    seen by nobody. The pages the answer cites come first, under the numbers the answer gives them."""
+def _research_doc(found: str, listed: list[dict], used: list[int], named: int, by_model: bool = True,
+                  given: int = DEEP_SOURCES, instead: bool = False) -> str:
+    """The research behind a "Deep" answer as a document of its own: what was found, and every page of it the
+    writer was given. An answer cites a handful of twenty pages, and the rest of what was paid for would otherwise
+    be seen by nobody. The pages the answer cites come first, under the numbers the answer gives them. `by_model`:
+    the research model did it; otherwise the hub's own web searches did (`instead`: in place of a research model
+    that is set up and did not do it). `given`: the most pages the writer is given."""
     # a page carried over from an answer this one builds on is the research's only where this answer cites it
     order = used + [n for n in range(1, len(listed) + 1) if n not in used and not listed[n - 1].get("carried")]
     now = {old: new for new, old in enumerate(order, 1)}
@@ -918,10 +932,13 @@ def _research_doc(found: str, listed: list[dict], used: list[int], named: int) -
              "The answer cites none of them." if not k else "The answer cites all of them." if k == n else
              f"The answer cites {k} of them: those come first in the list of sources, under the numbers the answer "
              "gives them, and the others follow.")
-    left = (f" {named - len(listed)} more that it named are not here: pages about another country, or beyond the "
-            f"{DEEP_SOURCES} the writer is given." if named > len(listed) else "")
-    return (f"What the research model found on the web for this question, and the {n} page{'' if n == 1 else 's'} "
-            f"it rests on. {cites}{left}\n\n## What the research found\n\n{body}\n\n## Sources\n"
+    left = (f" {named - len(listed)} more that {'it named' if by_model else 'they found'} are not here: pages about "
+            f"another country, or beyond the {given} the writer is given." if named > len(listed) else "")
+    who = ("What the research model found on the web for this question" if by_model else
+           "What the hub's own web searches found for this question"
+           + (" (they did the research in place of the research model)" if instead else ""))
+    return (f"{who}, and the {n} page{'' if n == 1 else 's'} it rests on. {cites}{left}\n\n"
+            f"## What the research found\n\n{body}\n\n## Sources\n"
             + "\n".join(f"{now[i]}. {listed[i - 1]['title']}. {listed[i - 1]['url']}" for i in order) + "\n")
 
 

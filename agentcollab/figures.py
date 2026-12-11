@@ -68,6 +68,114 @@ def _tied(line: str, a: tuple[int, int], b: tuple[int, int]) -> bool:
     return len(gap) <= 40 and not re.search(r"[.;]\s|₹|\bRs\b|\bINR\b", gap)
 
 
+# A consulting answer has paragraphs and table cells with several volumes and several sums of money in them: what a
+# remedy recovers, what it costs, how long it takes ("3.2 MMSCM, ₹1.2 cr, 2 mo"). Every one of those sums is within
+# 15% of some volume on the line × the price × a power of ten about one time in eight, and was then taken for that
+# volume's worth, slipped. The answer to #262 had ten such, all of them right as written: a cost of ₹1.2 crore
+# "should be ₹13.13 crore", the title's ₹24.9 crore was "wrong" by way of a threshold ("≥1 MMSCM") and a cost of
+# ₹25 crore, and the model asked to correct them wrote three costs over with the worth of the gas beside them. So
+# a sum of money is checked against a volume only where the document says it is that volume's worth.
+_WORKING = r"(?:[×x*@]|\bat)\s*(?:₹|Rs\.?|INR)\s*[\d.,]+(?:\s*(?:/|per|a)\s*SCM)?"       # the price it is worked out at
+_ABOUT = r"\s*(?:about|around|roughly|some|nearly|almost|approximately|approx\.?|~|≈)?\s*"
+_MONEY = re.compile(r"₹|\bRs\b|\bINR\b")
+# what joins a volume to its worth, at the end of what stands between them. Plainly: "9.2 MMSCM = ₹25.8 crore",
+# "6.5 MMSCM, worth ₹18.2 crore", and brackets where either is said by the year ("9 MMSCM/year (₹25 crore)")
+_IS_WORTH = re.compile(r"(?:=|≈|\(|\b(?:worth|equals?|valued at|equivalent to|i\.e\.,?))" + _ABOUT + r"$", re.I)
+# and by words that often say so, and sometimes say another thing ("recovering 2.3 MMSCM is ₹1 crore cheaper"):
+# "15.28 MMSCM lost a year, which is ₹42.78 crore", "8.9 MMSCM, saving ₹24.9 crore", "8.9 MMSCM (₹24.9 crore)".
+# Said when ten times out to the digit, never changed
+_MAY_BE_WORTH = re.compile(r"(?:→|\b(?:is|are|or|saving|savings? of|saves?|recover(?:s|ing)?|los(?:es|ing)|a loss of"
+                           r"|amount(?:s|ing) to|comes? to|translat(?:es|ing) (?:to|into)|meaning"
+                           r"|cost(?:s|ing) (?:the company|the utility|the client|it|them|us)))" + _ABOUT + r"$", re.I)
+# a comma, a dash or a colon says it plainly where the money is said by the year, as a volume lost in a year is
+# ("15.3 MMSCM lost, ₹42.8 crore a year"), and may say it otherwise ("20 DRS (4.69 MMSCM, ₹13.14 crore)"). Not
+# where the list goes on after the sum: "3.2 MMSCM, ₹1.2 cr, 2 mo" is what a remedy recovers, costs and takes
+_BY_COMMA = re.compile(r"[,:–—-]" + _ABOUT + r"$")
+_LIST_ON = re.compile(r"(?:\s*(?:/\s*(?:year|yr)|a year|per year))?\s*,\s*(?:\d|payback|over\b|in \d|within\b)", re.I)
+_A_YEAR = re.compile(r"\s*(?:/\s*(?:year|yr|annum)|a year|per year|per annum|p\.a\.|annually|every year|each year)",
+                     re.I)
+# the worth first, then the volume it is the worth of: "₹24.9 crore (8.91 MMSCM)", "₹24.9 crore a year from 8.91"
+_OF_VOLUME = re.compile(r"(?:\(|=|≈|\b(?:from|or|is|being|i\.e\.,?|for the))\s*(?:about|around|roughly|some|the|~|≈)?"
+                        r"\s*$", re.I)
+_BR = re.compile(r"<br\s*/?>", re.I)
+# what something costs, said between a volume and a sum ("recovers 2.3 MMSCM; the cost is ₹0.65 crore"). "Which
+# costs the company ₹42 crore a year" is the worth of a loss, and is not meant
+_A_COST = re.compile(r"\b(?:costs?|capex|opex|invest\w*|budget\w*|outlay|spend\w*|fees?|price[sd]?|payback|tender\w*"
+                     r"|contract\w*|funding)\b", re.I)
+_COSTS_US = re.compile(r"\bcost(?:s|ing)? (?:the company|the utility|the client|it|them|us)\b", re.I)
+# money said to be what something costs, by the word after it ("₹1.2 crore capex", "₹18.5 crore a year of opex")
+_SPENT_AFTER = re.compile(r"(?:\s*(?:/\s*(?:year|yr)|a year|per year|annually))?\s*(?:of\s+|in\s+)?(?:capex|opex|cost\b"
+                          r"|invest\w*|budget\w*|outlay|spend\w*)", re.I)
+# or by the word before it, where the volume follows in brackets ("costs ₹0.9 crore (3.2 MMSCM recovered)"), unless
+# it is said by the year, as what a loss costs is ("costs ₹42.8 crore a year (15.28 MMSCM)")
+_COST_BEFORE = re.compile(r"\b(?:costs?|costing|priced at|price of|(?<!accounts )(?<!accounting )for)" + _ABOUT + r"$",
+                          re.I)
+# a table's column that holds what its volumes are worth, by its header, and one that holds what remedies cost
+_WORTH_HEAD = re.compile(r"₹|\b(?:Rs|INR|rupees?|crore|value|worth|loss|lost|losses|saving|savings|saved|recover\w*"
+                         r"|revenue|stake|benefit|gain|upside|impact)\b", re.I)
+_COST_HEAD = re.compile(r"\b(?:costs?|capex|opex|invest\w*|budget\w*|outlay|spend\w*|effort|price|fees?|funding"
+                        r"|expens\w*|expenditure|tender|contract)\b", re.I)
+# where one thought ends: a sentence, a table's cell, a line of a cell
+_PIECE = re.compile(r"(?<!\bRs)(?<!\bNo)(?<!\bvs)(?<!\bapprox)(?<!\bi\.e)(?<!\be\.g)(?<!\best)[.;!?]\s+|\||<br\s*/?>",
+                    re.I)
+
+
+def _piece(line: str, at: int) -> str:
+    """The sentence, table cell or line of a cell that a place in a line lies in."""
+    start, end = 0, len(line)
+    for m in _PIECE.finditer(line):
+        if m.end() <= at:
+            start = m.end()
+        elif m.start() >= at:
+            end = m.start()
+            break
+    return line[start:end]
+
+
+def _worth_of(line: str, vol: tuple[int, int], rs: tuple[int, int], cells=(), heads=()) -> int:
+    """Does the document say that a sum of money is what a volume is worth? 2: plainly; 1: by words that often
+    say so; 0: no. In running text: the two joined by such words, with no other volume or sum between them, and
+    nothing about a cost. In a table's row (`cells`, with the header's names in `heads`): the same, within one
+    cell; or the sum alone in the cell after the volume's, under a header that says the column holds a value and
+    not a cost. In a diagram's box: the sum on the line under the volume."""
+    if cells:
+        a, b = (next((j for j, (lo, hi) in enumerate(cells) if lo <= at[0] < hi), None) for at in (vol, rs))
+        if a is None or b is None:
+            return 0
+        if a != b:
+            head = heads[b] if b < len(heads) else ""
+            return 2 * (b == a + 1 and len(_VOL.findall(line[slice(*cells[a])])) == 1
+                        and len(_RS.findall(line[slice(*cells[b])])) == 1
+                        and bool(_WORTH_HEAD.search(head)) and not _COST_HEAD.search(head))
+    elif "|" in line[min(vol[1], rs[1]):max(vol[0], rs[0])]:
+        return 0
+    if vol[1] <= rs[0]:
+        between = line[vol[1]:rs[0]]
+        if _BR.fullmatch(between.strip()):
+            return 0 if cells else 2        # in a cell, a line break parts the items of a list
+        gap = re.sub(_WORKING, "", between)
+        if len(gap) > 60 or _MONEY.search(gap) or _VOL.search(gap) or _BR.search(gap) \
+                or _A_COST.search(_COSTS_US.sub(" ", gap)):
+            return 0
+        on = bool(_LIST_ON.match(line, rs[1]))      # more of a list after the sum: brackets or a comma join nothing
+        by_year = bool(_A_YEAR.match(line, rs[1]))
+        if j := _IS_WORTH.search(gap):
+            if not j.group(0).lstrip().startswith("("):
+                return 2
+            # brackets hold a volume's worth, and now and then what recovering it costs ("3.2 MMSCM (₹0.9 crore)")
+            return 0 if on else 2 if by_year or _A_YEAR.match(line, vol[1]) else 1
+        if _BY_COMMA.search(gap):
+            return 0 if on else 2 if by_year else 1
+        return int(bool(_MAY_BE_WORTH.search(gap)))
+    by_year = _A_YEAR.match(line, rs[1])
+    if _COST_BEFORE.search(line[max(0, rs[0] - 24):rs[0]]) and not by_year:
+        return 0
+    gap = line[by_year.end() if by_year else rs[1]:vol[0]]
+    if len(gap) > 30 or _MONEY.search(gap) or _BR.search(gap) or not _OF_VOLUME.search(gap):
+        return 0
+    return 2 if by_year else 1          # "₹0.9 crore (3.2 MMSCM)" is as often a cost and what it recovers
+
+
 def _tables(lines: list[str]) -> list[tuple[int, list[int]]]:
     """The Markdown tables in a text: (the header's line, its rows' lines)."""
     out, i = [], 0
@@ -117,35 +225,43 @@ def money(text: str, prices: set[float], anchors: tuple = (), aim: dict | None =
     good: list[tuple[float, str]] = list(anchors)       # values that hold, with their working
     bad: list[tuple[float, float, str, bool]] = []      # (as written, as it should be, its working, certain)
     loose: list[tuple[int, re.Match]] = []              # values with no working beside them
-    in_table = {k for _, rows in _tables(lines) for k in rows}
+    # a table's rows, each with the names its header gives the columns
+    in_table = {k: [lines[head][a:b].strip(" *") for a, b in _cells(lines[head])]
+                for head, rows in _tables(lines) for k in rows}
     known: list[float] = []         # what a table's rows come to, where the table's arithmetic holds
     tenfold: set[int] = set()       # the tables (by their header's line) whose values are all ten times out
     for i, line in enumerate(lines):
         vols = [(m.group(0), _n(m.group(1)) * SCALE[" ".join(m.group(2).lower().split())], m.span())
                 for m in _VOL.finditer(line)]
+        cells = _cells(line) if i in in_table else ()
         for m in _RS.finditer(line):
             unit = m.group(2).lower().rstrip(".")
             said = _n(m.group(1)) * SCALE[unit]
-            if not said or _SPENT.search(line[max(0, m.start() - 30):m.start()]) \
+            if not said or _SPENT.search(line[max(0, m.start() - 30):m.start()]) or _SPENT_AFTER.match(line, m.end()) \
                     or _PER.match(line[m.end():m.end() + 14]) or _TIMES.search(line[max(0, m.start() - 4):m.start()]):
                 continue    # what a remedy costs is not the worth of the gas beside it; nor is what a unit of
                 # it is worth ("₹2.8 crore/MMSCM", "8.91 MMSCM × ₹2.8 crore = ₹24.95 crore")
-            fits = [(v, scm, p, at) for v, scm, at in vols for p in prices if scm * p]
-            ok = [(v, scm, p) for v, scm, p, _ in fits if 0.85 <= said / (scm * p) <= 1.15]
+            # the volumes the document says this sum is the worth of: no other volume on the line is its business
+            fits = [(v, scm, p, at, how) for v, scm, at in vols
+                    if (how := _worth_of(line, at, m.span(), cells, in_table.get(i, ()))) for p in prices if scm * p]
+            ok = [(v, scm, p) for v, scm, p, *_ in fits if 0.85 <= said / (scm * p) <= 1.15]
             if ok:
                 v, scm, p = ok[0]
                 good.append((scm * p, f"{v} × ₹{p:g} per SCM"))
                 continue
-            off = [(v, scm, p, k, at) for v, scm, p, at in fits for k in (0.1, 10, 0.01, 100)
-                   if 0.85 <= said / (scm * p * k) <= 1.15]
+            # a power of ten out: of what it is plainly said to be, within what rounding the volume gives; of
+            # what it may be the worth of, to the digit only (a cost is as near as that one time in fifty)
+            off = [(v, scm, p, k, at, how) for v, scm, p, at, how in fits for k in (0.1, 10, 0.01, 100)
+                   if _near(said, scm * p * k, 0.15 if how == 2 else 0.025)]
             if not off:
                 if i not in in_table:
                     loose.append((i, m))
                 continue
-            v, scm, p, k, at = off[0]
-            # certain when it is a power of ten out to the digit, one volume explains it, and the two stand
-            # together as a figure and its worth do ("9 MMSCM/year (₹250 Cr)"), not in two halves of a sentence
-            sure = (_near(said, scm * p * k, 0.025) and _tied(line, at, m.span())
+            v, scm, p, k, at, how = off[0]
+            # certain when it is a power of ten out to the digit, one volume explains it, the document says
+            # plainly that the sum is its worth, and the two stand together as a figure and its worth do ("9
+            # MMSCM/year (₹250 Cr)"), not in two halves of a sentence
+            sure = (how == 2 and _near(said, scm * p * k, 0.025) and _tied(line, at, m.span())
                     and all(_near(s2 * p2, scm * p, 0.01) for _, s2, p2, *_ in off))
             why = f"{v} × ₹{p:g} per SCM"
             bad.append((said, scm * p, why, sure))
@@ -219,8 +335,9 @@ def money(text: str, prices: set[float], anchors: tuple = (), aim: dict | None =
             if sure:
                 slipped.setdefault(i, (m.group(0), said / twin[1]))
             continue
-        if aim and says_aim.search(lines[i]) and _SAVES.search(lines[i]) and not _COSTS.search(lines[i]) \
-                and 0.5 <= said / aim["cut"] <= 1.5 \
+        # the sum is said of the target, not merely on a line that names it: a paragraph says many things, and
+        # what a remedy costs stands beside what it saves ("× ₹2,500 = ₹18.5 crore, saves ₹9.8 crore/year")
+        if aim and _of_aim(lines[i], m.span(), says_aim) and 0.5 <= said / aim["cut"] <= 1.5 \
                 and not any(_near(said, x, 0.03) for x in (aim["cut"], aim["remain"], aim["total"])) \
                 and not any(_near(said, g, 0.03) for g, _ in holds):
             # what reaching the target saves is one figure, and the line gives another near it ("halving" a
@@ -293,6 +410,22 @@ _AIM = re.compile(r"\b(?:under|below|to|at most|less than|within)\s+(?:about\s+|
                   r"|<\s*(\d+(?:\.\d+)?)\s*%", re.I)
 _SAVES = re.compile(r"\b(sav\w+|recover\w*|upside|gain\w*|worth|at stake|unlock\w*)\b", re.I)
 _COSTS = re.compile(r"\b(costs?|capex|opex|invest\w*|spend\w*|budget\w*)\b", re.I)
+_SAVED_AFTER = re.compile(r"\s*(?:(?:/\s*(?:year|yr|annum)|a year|per year|per annum|annual(?:ly)?|yearly|p\.a\.)\s*)?"
+                          r"(?:in |of |is )?(?:sav\w+|recover\w*|upside|gain\w*|at stake|unlock\w*)\b", re.I)
+
+
+def _of_aim(line: str, at: tuple[int, int], says_aim: re.Pattern) -> bool:
+    """Is a sum of money said of the target: what reaching it saves, by the words before the sum, back to the sum
+    or the sentence before ("reaching 2% saves about ₹21 crore"), or by the word right after it ("₹21 crore a
+    year recovered"), in a sentence that names the target; or the target's own worth ("target <2% (₹21 crore)")?
+    What a remedy costs stands in the same sentence as what it saves, and is neither."""
+    before = re.split(r"₹|\bRs\b|\bINR\b|[.;!?]\s|\|", line[max(0, at[0] - 60):at[0]])[-1]
+    if _COSTS.search(before):
+        return False
+    if re.search(says_aim.pattern + r"(?:[\s(:=–—~-]|\b(?:target|UFG|loss|is|at|of)\b)*$", before, re.I):
+        return True                 # the target, and its worth right after it
+    return bool(says_aim.search(_piece(line, at[0]))) and bool(_SAVES.search(before)
+                                                              or _SAVED_AFTER.match(line, at[1]))
 
 
 def worth(totals: list[dict], groups: list[dict], prices: set[float], asked: str = "") -> tuple[str, tuple, dict]:
