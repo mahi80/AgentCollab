@@ -9,8 +9,8 @@ Two ways it gets done:
   one call that searches and reads for minutes and names the pages it used. It is sent the question only, never
   the project's documents; the deck is still written, and its figures checked, here.
   What the hub writes is checked by arithmetic against the client's own data (figures.py): the model is asked to
-  correct what was found, what arithmetic alone can put right is put right, and what is left is said in the
-  document. An earlier answer is passed on to the writer only when the question names it or its figures hold.
+  correct the lines found wrong, what arithmetic alone can put right is put right, and what is left is said in
+  the document. An earlier answer is passed on to the writer only when the question names it or its figures hold.
 Either way the result is one Markdown document: a `##` section per slide, a "Notes:" paragraph for what the
 presenter says, citations as [n], and a Sources section; the deck and the PDF are made from it (deck.py).
 """
@@ -129,10 +129,16 @@ def hub_config(swarm_cfg: dict | None, env) -> dict | None:
             "deep": deep}
 
 
-def _ask(client: httpx.Client, cfg: dict, messages: list, web: int = 0, max_tokens: int = 6000) -> dict:
+def _ask(client: httpx.Client, cfg: dict, messages: list, web: int = 0, max_tokens: int = 6000,
+         think: bool = True) -> dict:
+    """One call to the hub's model. `think=False`: with its reasoning turned off, where the model is behind
+    OpenRouter (which is where that can be asked for): a reasoning model given a small, exact job can spend its
+    whole allowance of tokens thinking and answer nothing."""
     body = {"model": cfg["model"], "messages": messages, "max_tokens": max_tokens, "temperature": 0.3}
     if web:
         body["plugins"] = [{"id": "web", "max_results": min(web, 20)}]
+    if not think and "openrouter" in cfg["url"]:
+        body["reasoning"] = {"enabled": False}
     r = client.post(cfg["url"] + "/chat/completions", json=body)
     if r.status_code >= 400:     # what the gateway said (the model allowance and when it frees up), not just a code
         raise RuntimeError(f"HTTP {r.status_code}: {r.text[:400]}")
@@ -193,12 +199,55 @@ DEEP_RULE = ("The research was a deep one, and its sources are numbered below: b
              "and technology) from its findings, each with its [n]; a slide of evidence that rests on the "
              "project's documents alone wastes it.")
 KEEP_EARLIER = 2          # earlier answers the writer is given, besides any the question names
-CORRECT = ("You correct a consulting document. Return the whole document in Markdown, with only what is listed "
-           "below changed: each wrong figure put right, and every figure worked out from it recomputed (1 MMSCM = "
-           "10^6 SCM; 1 crore = 10^7 rupees, so MMSCM × ₹ per SCM ÷ 10 = ₹ crore), in the title and the headings "
-           "too; each figure, ranking or list of a zone, station or other group set to the data's as given; each "
-           "line about another country removed, and nothing put in its place that is not in the project's "
-           "documents. Keep its citations. Reply with the document only.")
+# The correction is asked for line by line, of the lines that are wrong and no others, with the model's reasoning
+# turned off. Asked to return the whole document, a reasoning model thinks the document through and answers
+# nothing: 8,000 tokens of reasoning and no content (seen on the hosted platform, where it left a document's
+# figures ten times out), and at 16,000 a quarter of the document. Given the wrong lines and what is wrong with
+# each, without reasoning, it answers in a few hundred tokens.
+CORRECT = ("You correct lines of a consulting document. Each item gives a line by its number, the line itself, "
+           "and what is wrong in it, checked against the client's own data. Reply with the corrected lines only, "
+           "one to a line, each as L<number>: <the whole line, corrected>. Put the wrong figure right (1 MMSCM = "
+           "10^6 SCM; 1 crore = 10^7 rupees, so MMSCM × ₹ per SCM ÷ 10 = ₹ crore), set a ranking or a list of "
+           "zones or stations to what the data gives, and change nothing else in the line: keep its heading or "
+           "bullet mark and its citations. Leave out a line that is right as it stands. No explanations.")
+_GIVEN = re.compile(r"^\s*L(\d+):[ \t]?(.*)$")
+_MARK = re.compile(r"\s*(?:#{1,6} |[-*] |\d+\. |\||Notes: ?|> ?)?")
+
+
+def _to_correct(text: str, bad: list[dict], off: list[str]) -> dict[int, list[str]]:
+    """What a correction is asked: for each line that is wrong (by its number, from 1), what is wrong in it. A
+    figure arithmetic is not sure of is to be checked, not taken as wrong."""
+    lines = text.splitlines()
+    items: dict[int, list[str]] = {}
+    for p in bad:
+        why = p["msg"].partition(": \"")[0]
+        items.setdefault(p["line"] + 1, []).append(
+            ("Wrong: " if p["new"] else "To check, and to change only if the figure is what the line says it "
+             "is (leave it if it is something else, a cost or a revenue): ") + why)
+    for problem in off:
+        why, _, quote = problem.partition(": \"")
+        quote = quote.rstrip("\"")
+        n = next((i for i, ln in enumerate(lines, 1) if quote and ln.strip()[:160] == quote), 0)
+        if n:
+            items.setdefault(n, []).append("Wrong: " + why)
+    return items
+
+
+def _given(text: str, reply: str | None, only: set[int]) -> dict[int, str]:
+    """The lines a correction gave ("L12: <the line>"), by their numbers: only the lines it was asked about, each
+    with its heading or bullet mark kept and a table's row its columns; anything else in the reply is left out."""
+    lines = text.splitlines()
+    out = {}
+    for m in map(_GIVEN.match, (reply or "").splitlines()):
+        if not m or int(m.group(1)) not in only or not 1 <= int(m.group(1)) <= len(lines):
+            continue
+        old, new = lines[int(m.group(1)) - 1], m.group(2).rstrip()
+        mark = _MARK.match(old).group(0)
+        if mark.strip() and not new.lstrip().startswith(mark.strip()):
+            new = mark + new.lstrip()           # its heading or bullet mark, when the reply left it off
+        if new.strip() and new != old and len(new) <= 2 * len(old) + 200 and new.count("|") == old.count("|"):
+            out[int(m.group(1))] = new
+    return out
 
 
 # Countries a web source may be about, with what names them on a page: their people, and the companies a search
@@ -582,35 +631,50 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
             {"role": "user", "content": f"The subject:\n{question[:4000]}\n\n{mine}What the searches found:\n"
              + "\n\n".join(findings)[:30000] + f"\n\nThe sources, numbered; cite only these, as [n]:\n{numbered}"}]
         text = _body(_ask(client, cfg, write, max_tokens=8000).get("content"))
-        if not text:            # a model that answers nothing is asked once more; an empty document is not kept
-            if alive:
+        if not text:            # a model that answers nothing (all its tokens gone on reasoning) is asked once
+            if alive:           # more without the reasoning; an empty document is never kept
                 alive("the model wrote nothing: asking once more")
-            text = _body(_ask(client, cfg, write, max_tokens=8000).get("content"))
+            text = _body(_ask(client, cfg, write, max_tokens=8000, think=False).get("content"))
             if not text:
                 raise RuntimeError("the model wrote nothing")
         bad, off = wrong_in(text)
-        away = [] if keep_abroad else [f"About {home}'s client, this line writes about another country: "
-                                       f"\"{ln[:160]}\"" for ln in _foreign_lines(text, home)]
+        away = [] if keep_abroad else _foreign_lines(text, home)
         if bad or off or away:  # one more go with what is wrong named; arithmetic and the country are checked,
-            if alive:           # not trusted
+            if alive:           # not trusted. A line about another country is taken out below, whatever comes back
                 alive(f"correcting {len(bad) + len(off) + len(away)} figure(s) or line(s) the checks found")
-            # what arithmetic is sure of, and what only looks ten times out (a revenue beside a volume, say)
-            wrong = [p["msg"] for p in bad if p["new"]] + off + away
-            maybe = [p["msg"] for p in bad if not p["new"]]
-            said = ("What is wrong:\n- " + "\n- ".join(wrong) if wrong else "") + (
-                "\n\nTo check, and to change only where the figure is the worth of the volume beside it (leave it "
-                "where it is something else, a cost or a revenue):\n- " + "\n- ".join(maybe) if maybe else "")
-            for again in (False, True):
-                fixed = _body(_ask(client, cfg, [
-                    {"role": "system", "content": CORRECT},
-                    {"role": "user", "content": said.strip() + "\n\nThe document:\n\n" + text}],
-                    max_tokens=8000).get("content"))
-                if fixed != text and len(fixed) >= 0.6 * len(text):
-                    text = fixed
+            items = _to_correct(text, bad, off)
+            asks = "\n\n".join(f"L{n}: {text.splitlines()[n - 1]}\n  " + "\n  ".join(whys)
+                               for n, whys in sorted(items.items()))
+            def left(doc: str) -> int:
+                return sum(map(len, wrong_in(doc)))
+            for again in (False, True) if items else ():
+                try:            # first without its reasoning; if that brings nothing, once more with it
+                    reply = (_ask(client, cfg, [{"role": "system", "content": CORRECT},
+                                                {"role": "user", "content": asks}],
+                                  max_tokens=8000 if again else 4000, think=again).get("content") or "").strip()
+                except Exception as e:  # noqa: BLE001  a second look that fails does not fail the document
+                    if alive:
+                        alive(f"the correction could not be asked ({' '.join(str(e).split())[:120]})"
+                              + ("" if again else ": asking once more"))
+                    continue
+                given = _given(text, reply, set(items))
+                took = 0
+                for n, new in given.items():    # each line on its own: it is taken if it leaves less wrong
+                    trial = text.splitlines()
+                    trial[n - 1] = new
+                    if left("\n".join(trial)) < left(text):
+                        text, took = "\n".join(trial), took + 1
+                whole = _body(reply)            # a model that sent the whole document back instead
+                if not given and not _GIVEN.match(reply) and len(whole) >= 0.6 * len(text) \
+                        and left(whole) < left(text):
+                    text, took = whole, 1
+                if took:
                     break
-                if alive:       # a model that answers nothing, or half: said, so that it can be seen afterwards
-                    alive("the correction came back " + ("unchanged" if fixed == text else "cut short" if fixed
-                                                         else "empty") + ("" if again else ": asking once more"))
+                if alive:       # said, to be seen afterwards: nothing came, or nothing that helped
+                    alive("the correction came back " + ("no better" if given else "unchanged" if reply
+                                                         else "empty: asking once more" if not again else "empty"))
+                if reply:
+                    break       # it answered, and that is its answer: asking again would get the same
     if not keep_abroad:
         text = "\n".join(ln for ln in text.splitlines() if not _foreign_lines(ln, home))
     put: list[str] = []

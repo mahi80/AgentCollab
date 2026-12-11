@@ -28,7 +28,8 @@ SCALE = {"mmscm": 1e6, "mmscmd": 1e6, "million scm": 1e6, "m scm": 1e6, "mscm": 
 # a table's columns, by what their headers say they hold
 _VOL_HEAD = re.compile(r"\b(MMSCMD?|million\s+SCM|M\s?SCM|mn\s+SCM|lakh\s+SCM|crore\s+SCM|SCM)\b", re.I)
 _RS_HEAD = re.compile(r"(?:₹|\b(?:Rs\.?|INR|rupees?))\s*\(?\s*(crore|cr|lakh|million|mn|billion|bn)?\b", re.I)
-_PER = re.compile(r"(?:/|\bper\b)\s*\(?\s*(?:MM)?SCM", re.I)
+_PER = re.compile(r"\s*(?:/|\bper\b)\s*\(?\s*(?:MM)?SCM", re.I)
+_TIMES = re.compile(r"(?:×|\*|(?<=\s)x)\s*$")
 _ROW = re.compile(r"^\s*\|")
 _RULE = re.compile(r"^\s*\|[\s:|-]+\|?\s*$")
 _HEADING = re.compile(r"^\s*#{1,6}\s")
@@ -124,8 +125,10 @@ def money(text: str, prices: set[float], anchors: tuple = (), aim: dict | None =
         for m in _RS.finditer(line):
             unit = m.group(2).lower().rstrip(".")
             said = _n(m.group(1)) * SCALE[unit]
-            if not said or _SPENT.search(line[max(0, m.start() - 30):m.start()]):
-                continue                    # what a remedy costs is not the worth of the gas beside it
+            if not said or _SPENT.search(line[max(0, m.start() - 30):m.start()]) \
+                    or _PER.match(line[m.end():m.end() + 14]) or _TIMES.search(line[max(0, m.start() - 4):m.start()]):
+                continue    # what a remedy costs is not the worth of the gas beside it; nor is what a unit of
+                # it is worth ("₹2.8 crore/MMSCM", "8.91 MMSCM × ₹2.8 crore = ₹24.95 crore")
             fits = [(v, scm, p, at) for v, scm, at in vols for p in prices if scm * p]
             ok = [(v, scm, p) for v, scm, p, _ in fits if 0.85 <= said / (scm * p) <= 1.15]
             if ok:
@@ -337,9 +340,10 @@ def worth(totals: list[dict], groups: list[dict], prices: set[float], asked: str
             f"₹{p / 10:g} crore: MMSCM × {p / 10:g} = ₹ crore.\n" + "\n".join(lines) + "\n\n", tuple(anchors), aim)
 
 
-# a line that ranks groups, or says which of them hold the problem ("North, Central and West contribute 45%")
-_WORST = re.compile(r"\b(worst|highest|largest|biggest|most|top|leading|heaviest|greatest|contribut\w*|account\w*"
-                    r"|concentrat\w*|bulk|majority|hot ?spots?|drive|driv\w+|focus|priority|priorit\w+)\b|%", re.I)
+# a line that says which groups hold the problem: the loss, with a word that puts it somewhere ("North, Central
+# and West contribute 45% of total UFG"). Or the ranking said of the grouping itself ("the worst zones"): `_ranks`
+_PUTS = re.compile(r"\b(concentrat\w*|contribut\w*|account\w* for|holds?|held|driv\w+|bulk|majority|most of"
+                   r"|hot ?spots?|largest|highest|biggest|worst|leads?|leading|top)\b", re.I)
 # a ranking is checked against the sums only where the line is about what they measure (gas lost), not about
 # something else counted by the same groups ("Central 83 leaks, 269 hours of repair")
 _OTHER_MEASURE = re.compile(r"\b(leaks?|hours?|repairs?|complaints?|connections?|customers?|meters? read)\b", re.I)
@@ -363,6 +367,12 @@ _WHERE = re.compile(r"\b(across|in|within|span\w*|spread|sit\w*|lie|located|foun
 def _named(keys) -> re.Pattern:
     """Finds a grouping's members by name in a line, the longest names first."""
     return re.compile("|".join(rf"(?<!\w){re.escape(k)}(?!\w)" for k in sorted(keys, key=len, reverse=True)), re.I)
+
+
+def _ranks(column: str) -> re.Pattern:
+    """A ranking said of the grouping itself: "the worst zones", "top three zones", "the highest-loss zones"."""
+    return re.compile(rf"\b(?:worst|top|largest|biggest|highest|leading|main|priority|focus|hot ?spot)\b"
+                      rf"[\w \t-]{{0,20}}\b{re.escape(column)}s?\b", re.I)
 
 
 def _count(column: str) -> re.Pattern:
@@ -394,6 +404,7 @@ def group_problems(text: str, groups: list[dict]) -> list[str]:
         by_rate = sorted(rates, key=lambda k: -rates[k]) if len(rates) == len(order) else []
         few = len(order) <= BIG
         count = _count(g["column"])
+        ranks = _ranks(g["column"])
         # the long groupings of the same sheet whose members each sit in one of these groups (stations in zones)
         longs = [(L, _count(L["column"]), _named(L["sums"])) for L in groups if L is not g
                  and L["sheet"] == g["sheet"] and L["unit"].upper() == "SCM"
@@ -459,34 +470,40 @@ def group_problems(text: str, groups: list[dict]) -> list[str]:
                 if real and abs(said / real - 1) > 0.05:
                     out.append(f"{key} in {g['column']}: the data gives {real / 1e6:,.2f} million SCM "
                                f"({g['measure']}), the line says {v.group(0)}: \"{line.strip()[:160]}\"")
-            if _OTHER_MEASURE.search(line):
-                continue
-            # "the 15 worst stations are in North and Central": judged by where those stations are, and a group
-            # named for them holds at least one. It takes a word that says so (across, in, span): "20 stations
-            # (30.7% of the loss), Central and North zones, 17.7% estimated bills" lists three things
-            of = next(((L, int(c.group(1) or c.group(2))) for L, find_n, _ in longs
-                       if (c := find_n.search(line)) and (_TOP.search(line) or _LOSS.search(line))
-                       and _WHERE.search(line[c.end():named[0][1]])), None)
-            if of:
-                L, n = of
-                sit = [L["within"][g["column"]].get(k) for k in list(L["sums"])[:n]]
-                none = [k for k in names if k not in sit]
-                if none and 2 <= n < len(L["sums"]):
-                    out.append(f"The {n} largest in {L['column']} by {L['measure']} sit in "
-                               + ", ".join(f"{z} ({sit.count(z)})" for z in sorted(
-                                   dict.fromkeys(z for z in sit if z), key=lambda z: -sit.count(z)))
-                               + f"; none of them is in {', '.join(none)}: \"{line.strip()[:160]}\"")
-                continue
-            if len(names) < 2 or len(names) == len(order) or not _WORST.search(line) \
-                    or sum(1 for _, end in named if _OWN_PCT.match(line[end:end + 24])) >= 2:
-                continue        # nothing singled out, or each listed with its own percentage
-            if _RATE.search(line) and by_rate:
-                if set(names) != set(by_rate[:len(names)]):
-                    top = ", ".join(f"{k} {rates[k]:.2f}%" for k in by_rate[:len(names) + 1])
-                    out.append(f"By {g['column']} the data's highest rates ({g['measure']} as a share) are {top}; "
-                               f"the line names {', '.join(names)}: \"{line.strip()[:160]}\"")
-            elif set(names) != set(order[:len(names)]):
-                top = ", ".join(f"{k} {g['sums'][k] / 1e6:,.2f} million SCM" for k in order[:len(names) + 1])
-                out.append(f"By {g['column']} the data's largest ({g['measure']}) are {top}; the line names "
-                           f"{', '.join(names)}: \"{line.strip()[:160]}\"")
+            # which groups a sentence says hold the loss: judged sentence by sentence ("steel mains in North and
+            # Central. … the two worst zones." names no zones as the worst)
+            for part in re.split(r"(?<=[.;])\s+", line):
+                names = list(dict.fromkeys(lower[mt.group(0).lower()] for mt in find.finditer(part)))
+                first = find.search(part)
+                if not names or _OTHER_MEASURE.search(part):
+                    continue
+                # "the 15 worst stations are in North and Central": judged by where those stations are, and a
+                # group named for them holds at least one. It takes a word that says so (across, in, span): "20
+                # stations (30.7% of the loss), Central and North zones, 17.7% estimated bills" lists three things
+                of = next(((L, int(c.group(1) or c.group(2))) for L, find_n, _ in longs
+                           if (c := find_n.search(part)) and (_TOP.search(part) or _LOSS.search(part))
+                           and _WHERE.search(part[c.end():first.end()])), None)
+                if of:
+                    L, n = of
+                    sit = [L["within"][g["column"]].get(k) for k in list(L["sums"])[:n]]
+                    none = [k for k in names if k not in sit]
+                    if none and 2 <= n < len(L["sums"]):
+                        out.append(f"The {n} largest in {L['column']} by {L['measure']} sit in "
+                                   + ", ".join(f"{z} ({sit.count(z)})" for z in sorted(
+                                       dict.fromkeys(z for z in sit if z), key=lambda z: -sit.count(z)))
+                                   + f"; none of them is in {', '.join(none)}: \"{line.strip()[:160]}\"")
+                    continue
+                if len(names) < 2 or len(names) == len(order) \
+                        or not (ranks.search(part) or (_LOSS.search(part) and _PUTS.search(part))) \
+                        or sum(1 for mt in find.finditer(part) if _OWN_PCT.match(part[mt.end():mt.end() + 24])) >= 2:
+                    continue    # nothing singled out as where the loss is, or each listed with its own percentage
+                if _RATE.search(part) and by_rate:
+                    if set(names) != set(by_rate[:len(names)]):
+                        top = ", ".join(f"{k} {rates[k]:.2f}%" for k in by_rate[:len(names) + 1])
+                        out.append(f"By {g['column']} the data's highest rates ({g['measure']} as a share) are "
+                                   f"{top}; the line names {', '.join(names)}: \"{line.strip()[:160]}\"")
+                elif set(names) != set(order[:len(names)]):
+                    top = ", ".join(f"{k} {g['sums'][k] / 1e6:,.2f} million SCM" for k in order[:len(names) + 1])
+                    out.append(f"By {g['column']} the data's largest ({g['measure']}) are {top}; the line names "
+                               f"{', '.join(names)}: \"{line.strip()[:160]}\"")
     return list(dict.fromkeys(out))
