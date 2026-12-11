@@ -148,7 +148,7 @@ def test_a_long_grouping_is_shown_by_its_largest_with_their_share_and_their_zone
     zones = next(g for g in extract.group_sums(workbook()) if g["column"] == "Zone")
     assert list(zones["sums"]) == ["North", "West", "Central", "East"] and round(zones["rates"]["Central"], 2) == 4.0
     assert {"sheet": "DRS_Monthly", "name": "difference", "unit": "SCM", "total": 8_200_000.0,
-            "of": "Gas in (SCM)", "base": 350_000_000.0} in extract.sheet_totals(workbook())
+            "of": "Gas in (SCM)", "base": 350_000_000.0, "less": "Gas billed (SCM)"} in extract.sheet_totals(workbook())
 
 
 def test_the_clients_volumes_are_valued_here_at_the_clients_price():

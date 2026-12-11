@@ -474,6 +474,35 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   check* in a paragraph of its own, and no model is asked to change it: the data does not say which side is wrong
   (in one answer it was the 120 SCM a month, not the volume it was said to give), and a model asked makes the line
   consistent, right or not. An earlier answer whose working does not hold is not built on.
+- **A client that is not a gas utility.** The checks above are built on gas: a volume in SCM, the client's price,
+  the loss by zone and station. Two other clients, a bank's loan book in ₹ lakh and a plant's downtime log, were
+  run to see what that leaves out (0.82.37, `tests/test_other_clients.py`). What holds for any workbook:
+  **the sums** (`extract.table_summary`): two marks set against each other carry every column the sheet adds up
+  where there are two or three (`By Product and Sourcing channel, each as rows | Principal outstanding (₹ lakh) |
+  Gross NPA (₹ lakh) (and that as a share of …)`: with one column, the usual model made the cut up from the
+  channel's totals); where the second of a pair of columns is under half the first (bad loans of the loans
+  outstanding), it is a part of a whole, and is given its share beside each sum, its own ten largest with what
+  they hold, and its ten highest shares (the difference, nearly the whole, ranks the groups by their size);
+  the rows of a kind of a mark with at most 15 of them are named (`PM overdue Yes: P-03, P-07, …`: an answer
+  asked for the register it had been sent); a sheet with one row for each month end does not add up what stood at
+  each (`Loans outstanding (₹ crore) (what it stood at, each Month end: not added up): …`); and a column that is so
+  much of one thing for each of another (`Overdue accounts per field officer`, `Ideal rate (parts per hour)`, a
+  unit with a slash) is a rate, and is not added up either. **Money** (`figures.sheets_money`, `scale_checks`):
+  a sheet's money columns (`₹ lakh`, `Rs crore`, `INR mn`) are worked out in crore for the writer, and a rupee
+  figure of the draft that is a sheet's total at ten or a hundred times its size, or a tenth or a hundredth, is
+  said with what the data has: written to five digits that are the total's own, or to four on a line that names
+  what the total is of; one written to three only beside such a one out by as much, or where three totals are out
+  alike (three digits meet by chance among an answer's figures). Never a figure that is a sum of the data as it
+  stands, and nothing is changed: an answer ten times out throughout is not made right by moving the point in the
+  figures a check can name. **So much for each** (`figures.unit_values`, `worth_of_each`): where the client's
+  documents put one sum on one of something (`14 rupees per good part`; not gas by the SCM, which the price has;
+  with two sums for the same thing, neither), the writer is given what a lakh, a million and ten million of them
+  come to and the sheets' totals of them at it, and `figures.working` holds so many of them against the sum a
+  line ties to them (`5.2 million good parts (₹73 crore …)`), said when a power of ten apart. **Names** (`figures.group_checks`): a member under a group
+  that is not its own and a list longer than its count are said for any grouping whose names are three
+  characters or more (branches in regions, machines on lines; not shifts A, B and C). Amounts, shares and
+  rankings are checked for gas alone: in a loan book the check cannot know whether a sentence ranks by the loans
+  or by the bad ones.
 - **A consulting answer is not a deck.** A question that asks for no deck is answered on the hub to the brief an
   agent gets for it (`consult.RULES`: listen first, one position, a framework of its own or a 2x2, three scenarios,
   the risks, the next steps, the assumptions), from the project's documents and what the research found

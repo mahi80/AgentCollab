@@ -183,11 +183,13 @@ def test_a_sheet_with_no_column_to_add_up_is_counted():
     # how many are above 1%: what the answer key of the test kit has as "41 of 156", and no answer could say
     assert block[5] == ("By Above 1%, most rows first: No: rows 30, Error found (%) average 0.41; Yes: rows 10, Error "
                         "found (%) average 1.75")
+    # which they are, where a kind has few (0.82.37): not the thirty, and not the zones the other sheet has itself
+    assert block[6] == "  Above 1% Yes: S-01, S-02, S-03, S-04, S-05, S-06, S-07, S-08, S-09, S-10"
     # and what the other sheet's loss comes to at the stations it marks: read off neither sheet alone
-    assert block[6] == ("  Set against sheet DRS_Monthly by DRS: of its difference 8,200,000, the 30 with Above 1% No "
+    assert block[7] == ("  Set against sheet DRS_Monthly by DRS: of its difference 8,200,000, the 30 with Above 1% No "
                         "hold 4,650,000 (56.7% of it; 1.79% of their Gas in (SCM)); the 10 with Above 1% Yes hold "
                         "3,550,000 (43.3% of it; 3.94% of their Gas in (SCM))")
-    assert len(block) == 7
+    assert len(block) == 8
     # the sums the checks go by are what they were: nothing of a count is a group to look for in a line
     assert [(g["sheet"], g["column"]) for g in groups] == [("DRS_Monthly", c) for c in ("Month", "DRS", "Zone")]
     assert extract.group_sums(workbook() + calibration()) == extract.group_sums(workbook())

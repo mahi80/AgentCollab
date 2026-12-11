@@ -826,10 +826,15 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
     # the client's own price, where the question or a document states it
     prices = figures.prices_in(question + "\n" + "\n".join(t for _, t in given)[:400000])
     money, anchors, aim = figures.worth(totals, groups, prices, question)
+    # A client whose data is not gas: its money columns in crore, for the writer and for seeing a figure written
+    # at ten times its size; and what the client says one of something is worth ("14 rupees per good part")
+    theirs, scale, known = figures.sheets_money(totals, groups)
+    valued = figures.unit_values(question + "\n" + "\n".join(t for _, t in given)[:400000])
+    theirs += figures.worth_of_each(valued, totals)
 
     def wrong_in(text: str) -> tuple[list[dict], list[dict]]:
         return (figures.money(text, prices or figures.prices_in(text), anchors, aim),
-                figures.group_checks(text, groups))
+                figures.group_checks(text, groups) + figures.scale_checks(text, scale, known))
 
     def left(text: str) -> int:
         return sum(map(len, wrong_in(text)))
@@ -869,7 +874,7 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
             # so, whatever the checks of today make of its lines (the note on #262 was itself wrong, and the
             # document under it had three costs written over). Nor is one whose own working does not come to
             # what it says (#263, written before that was looked at)
-            if any(wrong_in(t)) or FIGURES_NOTE in t or figures.working(t):
+            if any(wrong_in(t)) or FIGURES_NOTE in t or figures.working(t, valued):
                 out += 1
             else:
                 past.append((n, t))
@@ -955,7 +960,7 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
             own.append(f"[P{i}] {name}\n{part}")
             if room <= 0:
                 break
-        mine = (money + "The project's own documents, the primary source; cite as [P1], [P2]:\n"
+        mine = (money + theirs + "The project's own documents, the primary source; cite as [P1], [P2]:\n"
                 + "\n\n".join(own) + "\n\n") if own else ""
         if before:
             mine += ("Answers given before in this project, each by what it concluded (not sources: cite none of "
@@ -1051,7 +1056,7 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
     # the document's own working, where it shows any: what one of something costs and what so many come to, a
     # product written out. It is the model's estimate, and nothing in the client's data settles which of its
     # numbers is the wrong one, so it is said and left as written
-    shown = figures.working(text)
+    shown = figures.working(text, valued)
     if still or shown:
         note = []
         if still:

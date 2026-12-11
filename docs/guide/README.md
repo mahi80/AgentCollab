@@ -159,6 +159,20 @@ larger than its whole ("510 of 505 steel hours"). You can: it takes a minute, an
 slip a client spots first. The task's result tells you how many figures were left for you. A source that is a post
 on a social network is marked *(a social-media post)* in the list of sources.
 
+**When the data is not gas.** The same sums are made for any workbook: a bank's loan book, a plant's downtime log.
+Money columns kept in lakh are worked out in crore for the model, and a figure in the answer that is one of a
+sheet's totals at ten times its size ("Loans outstanding ₹18,446 crore", where the sheet's 184,457 lakh is
+₹1,844.57 crore) is listed under **Figures to check** with what the data has. Where your documents say what one of
+something is worth ("Contribution: 14 rupees per good part"), the model is given what a lakh and a million of them
+come to, and a line that ties so many of them to a sum ten times off ("5.2 million good parts (₹73 crore)") is
+listed too. A branch said under a region that is not its own, or "the 9 machines" followed by ten names, is said as
+for stations and zones. Two things are not checked for such data: which branches, products or machines are the
+largest, and what share of a total they hold. For gas Vajra knows the loss is what a sentence ranks; in a loan book
+it cannot tell whether "the largest branches" means by loans or by bad loans. Read those lines against the sheet.
+For an answer that goes to a client, prefer the **Accurate** model (the project's model, on its Team page): it
+costs about five times as much per answer and, on the test clients, made fewer slips with units and with cuts of
+the data than **Balanced**.
+
 **Earlier answers.** A new answer is worked out from the client's data and fresh research. It is told what your
 earlier answers in the project concluded (each one's title and recommendation), so that it does not contradict
 them unawares, but it is not given their tables or their sources and does not cite them. To build on an earlier

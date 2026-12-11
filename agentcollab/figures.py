@@ -535,15 +535,37 @@ def _decimals(num: str) -> int:
     return len(num.split(".")[1]) if "." in num else 0
 
 
-def working(text: str) -> list[dict]:
+# so many of something a client has put a worth on, and the sum tied to them: "5.2 million good parts (₹73 crore
+# contribution …)", "275,800 good parts = ₹38.6 lakh"
+_TIED_SUM = re.compile(r"\s*(?:\(|=|→|:|,?\s*worth|\bor\b|\bis\b|\bat\b)\s*(?:about\s+|around\s+|roughly\s+|~|≈)*"
+                       r"(?=₹|Rs\b|INR\b)", re.I)
+
+
+_THE_SUM = re.compile(r"(?:₹|\bRs\.?|\bINR)\s*(?P<t>\d[\d,]*(?:\.\d+)?)(?![\d,.]*\d)\s*"
+                      r"(?P<scale>lakh|lac|crore|cr|million|mn)?\b")
+# and not what one of them costs: "₹14 per part", "₹2,200/meter". "₹4.9 crore per 26 weeks" and "a year" are sums
+_OF_ONE = re.compile(r"\s*(?:/|per\s+|a\s+|each\b)\s*(?!\d|years?\b|yr\b|annum\b|months?\b|weeks?\b|days?\b"
+                     r"|quarters?\b|half\b)", re.I)
+
+
+def _so_many(noun: str) -> re.Pattern:
+    """So many of a thing, as a line counts them: "5.2 million good parts", "394k parts", "3,483,600 more parts"."""
+    return re.compile(r"(?<![A-Za-z.\d₹/])(?<![A-Za-z]-)(?P<n>\d[\d,]*(?:\.\d+)?)\s*(?P<scale>k|thousand|lakh|lac"
+                      r"|million|mn|m|crore|cr)?\s+(?:(?:more|additional|extra|good|saleable|finished|net|of)\s+){0,2}"
+                      + re.escape(noun) + r"(?:s|es)?\b", re.I)
+
+
+def working(text: str, valued: dict[str, tuple[float, str]] | None = None) -> list[dict]:
     """The lines whose own working does not come to what they say. A product written out ("a × b × c = d", or "d (a
     × b)") in money or in gas: said when it is a power of ten out, and when it is otherwise more than a quarter
     out. What one costs and what so many come to ("₹4,000/unit …; 69k = ₹2.8 cr"), and what each uses in a month
     and what that comes to in a year for the number on the line ("4,823 … at 120 SCM/mo → 0.69 MMSCM"): said when
     a power of ten out, to the digit. A sum written out ("a + b + c = d"), a total with parts that add up to more
     ("₹6.5 crore total: ₹3.0 cr …, ₹4.5 cr …, ₹1.3 cr …") and a part larger than its whole ("510 of 505 steel
-    hours"): said when out by more than rounding. Gas times its price is the business of `money`, which knows the
-    client's price. Each: {"line", "old", "new": None, "msg"}; nothing here is put right."""
+    hours"): said when out by more than rounding. `valued`: what the client says one of something is worth
+    (`unit_values`), against so many of them and the sum tied to them ("5.2 million good parts (₹73 crore …)" at
+    14 rupees a part): said when a power of ten out. Gas times its price is the business of `money`, which knows
+    the client's price. Each: {"line", "old", "new": None, "msg"}; nothing here is put right."""
     out: list[dict] = []
     lines = text.translate(_HYPHENS).splitlines()
 
@@ -723,6 +745,19 @@ def working(text: str) -> list[dict]:
                 note(i, " + ".join(" ".join(t.group(0).split()) for t in parts)
                      + f" comes to {_as_said(comes, kind)}; the line says {' '.join(whole.group(0).split())} in total",
                      " ".join(whole.group(0).split()), whole.start())
+        # so many of what the client has put a worth on, and the sum the line ties to them
+        for noun, (one, named) in (valued or {}).items():
+            for many in _so_many(noun).finditer(line):
+                tie = _TIED_SUM.match(line, many.end())
+                said = _THE_SUM.match(line, tie.end()) if tie else None
+                if not said or _OF_ONE.match(line, said.end()):
+                    continue
+                n = _n(many["n"]) * {"k": 1e3, "thousand": 1e3, "m": 1e6, "mn": 1e6, "million": 1e6, **_SCALES}.get(
+                    (many["scale"] or "").lower(), 1.0)
+                rupees = _n(said["t"]) * _SCALES.get((said["scale"] or "").lower(), 1.0)
+                if k := _apart_by(rupees, n * one):
+                    add(i, f"{' '.join(many.group(0).split())} at ₹{one:g} a {named} (the client's figure)", n * one,
+                        "money", " ".join(said.group(0).split()), k, many.start())
         # a part larger than its whole
         for part in _A_PART.finditer(line):
             a, b = _n(part["a"]), _n(part["b"])
@@ -790,6 +825,175 @@ def _of_aim(line: str, at: tuple[int, int], says_aim: re.Pattern) -> bool:
         return True                 # the target, and its worth right after it
     return bool(says_aim.search(_piece(line, at[0]))) and bool(_SAVES.search(before)
                                                               or _SAVED_AFTER.match(line, at[1]))
+
+
+# ---------- a client's money columns, and what one of something is worth ----------
+# Two other clients' data, a bank's loan book and a plant's output (0.82.36), showed what the checks above do not
+# see. They are built on gas: a volume in SCM, its price, its worth. A loan book in "₹ lakh" has no price, and the
+# answer on the usual model wrote every figure of it ten times too large ("loans outstanding ₹18,446 crore", where
+# 184,457 lakh is ₹1,844.57 crore). A plant's parts have a worth of their own ("14 rupees per good part"), and the
+# answer's title had "₹97 crore a year" where its own 6.9 million parts come to ₹9.7 crore. Neither was said.
+_MONEY_UNIT = re.compile(r"^(?:in\s+)?(?:₹|Rs\.?|INR|rupees?)\s*(?:in\s+)?(lakhs?|lacs?|crores?|cr|thousands?|'?000s?"
+                         r"|k|millions?|mn|billions?|bn)?\.?$", re.I)
+_UNIT_SCALE = {"lakh": 1e5, "lac": 1e5, "crore": 1e7, "cr": 1e7, "thousand": 1e3, "000": 1e3, "k": 1e3,
+               "million": 1e6, "mn": 1e6, "billion": 1e9, "bn": 1e9, "": 1.0}
+
+
+def rupees_in(unit: str) -> float | None:
+    """How many rupees one of a column's unit is ("₹ lakh": 100,000; "Rs crore": 10,000,000; "₹": 1), or None where
+    the column is not money."""
+    m = _MONEY_UNIT.match((unit or "").strip())
+    return _UNIT_SCALE.get((m.group(1) or "").lower().strip("'").rstrip("s") or "", 1.0) if m else None
+
+
+def sheets_money(totals: list[dict], groups: list[dict]) -> tuple[str, tuple, tuple]:
+    """A client's money columns in crore, worked out here for the writer to use as they are; the sheets' totals
+    among them as anchors, (rupees, what it is), for seeing a figure written at ten times its size; and every sum
+    the data has in rupees, which a figure may rightly be. Sheets kept in crore need no working out and are
+    anchors all the same."""
+    lines, anchors, known, units = [], [], [], set()
+    for t in totals:
+        one = rupees_in(t["unit"])
+        if not one or t["total"] <= 0:
+            continue
+        name = _UNIT_TAIL.sub("", t["name"])
+        if t.get("less"):       # a difference, by what it is the difference of
+            name = f"{_UNIT_TAIL.sub('', t['of'])} less {_UNIT_TAIL.sub('', t['less'])}"
+        anchors.append((t["total"] * one, f"{name} in sheet {t['sheet']}: {_amount(t['total'])} {t['unit']} = "
+                                          f"{_rupees(t['total'] * one)}" if one != 1e7 else
+                        f"{name} in sheet {t['sheet']}: {_rupees(t['total'] * one)}"))
+        if one != 1e7:
+            units.add(t["unit"])
+            lines.append((t["sheet"], f"{name} {_amount(t['total'])} = {_rupees(t['total'] * one)}"))
+    for g in groups:
+        for unit, sums in (g.get("every") or {"": (g["unit"], g["sums"])}).values():
+            if one := rupees_in(unit):
+                known += [v * one for v in sums.values()]
+    if not lines:
+        return "", tuple(anchors), tuple(known)
+    by_sheet: dict[str, list[str]] = {}
+    for sheet, said in lines:
+        by_sheet.setdefault(sheet, []).append(said)
+    def how(unit: str) -> str:
+        one, word = rupees_in(unit), unit.split()[-1]
+        if one == 1:
+            return "1 crore is 10,000,000 rupees, so rupees ÷ 10,000,000 = ₹ crore"
+        return (f"1 crore is {1e7 / one:,.0f} {word}, so {unit} ÷ {1e7 / one:,.0f} = ₹ crore" if one < 1e7
+                else f"1 {word} is {one / 1e7:,.0f} crore, so {unit} × {one / 1e7:,.0f} = ₹ crore")
+    return (f"--- The client's money in crore, worked out here (the sheets are in {' and '.join(sorted(units))}: "
+            + "; ".join(how(u) for u in sorted(units))
+            + "; use these figures as they are, and turn any other figure of these sheets the same way) ---\n"
+            + "\n".join(f"Sheet {sheet}: " + "; ".join(said) for sheet, said in by_sheet.items()) + "\n\n",
+            tuple(anchors), tuple(known))
+
+
+_UNIT_TAIL = re.compile(r"\s*\([^()]*\)\s*$")
+_PLAIN_WORDS = {"total", "crore", "lakh", "rupees", "sheet", "amount", "value", "gross", "with", "from", "that",
+                "less", "and", "the", "net", "per"}
+
+
+def _digits(num: str) -> int:
+    """How many digits a number is written to: 5 for "18,446", 3 for "62.3", 2 for "0.47"; and 3 for "18,400",
+    whose noughts may be a rounding."""
+    plain = num.replace(",", "")
+    return len((plain.replace(".", "") if "." in plain else plain.rstrip("0")).lstrip("0"))
+
+
+def _to_digits(x: float, n: int) -> float:
+    return float(f"{x:.{max(n, 1) - 1}e}")
+
+
+def scale_checks(text: str, anchors: tuple, known: tuple = ()) -> list[dict]:
+    """The rupee figures of a draft that are a total of the client's data at ten or a hundred times its size, or a
+    tenth or a hundredth: "Loans outstanding ₹18,446 crore", where the sheet's 184,457 lakh is ₹1,844.57 crore.
+    A figure written to five digits that are the total's own, or to four on a line that names what the total is
+    of. One written to three ("Recoveries ₹236 crore") is said only beside such a one, out by as much, or where
+    three totals are out alike: among the figures of an answer three digits meet by chance now and then. Never one
+    that is a sum of the data as it stands. Said, not changed: {"line", "msg", "say": True}."""
+    if not anchors:
+        return []
+    found: list[tuple[int, int, int, bool, str]] = []       # line, how far out, which total, sure, what to say
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        low = line.lower()
+        for m in _RS.finditer(line):
+            n = _digits(m.group(1))
+            if n < 3:
+                continue
+            v = _n(m.group(1)) * SCALE[m.group(2).lower().rstrip(".")]
+            if any(_to_digits(a, n) == _to_digits(v, n) for a in known) \
+                    or any(_to_digits(a, n) == _to_digits(v, n) for a, _ in anchors):
+                continue        # a figure of the data, as it stands
+            for j, (a, what) in enumerate(anchors):
+                k = next((k for k in (1, -1, 2, -2) if _to_digits(a * 10 ** k, n) == _to_digits(v, n)), None)
+                if k is None:
+                    continue
+                words = {w[:6] for w in re.findall(r"[a-z]{3,}", what.split(" in sheet ")[0].lower())} \
+                    - {w[:6] for w in _PLAIN_WORDS}
+                if n < 5 and not any(w in low for w in words):
+                    continue    # a few digits may be another figure's: the line has to say what it is of
+                times = {1: "ten times", 2: "a hundred times", -1: "a tenth of", -2: "a hundredth of"}[k]
+                found.append((i, k, j, n >= 4, f"{' '.join(m.group(0).split())} is {times} what the client's data "
+                                               f"has: {what}"))
+                break
+    out: list[dict] = []
+    for i, k, _, _, msg in sorted(found):
+        alike = [f for f in found if f[1] == k]
+        if (any(f[3] for f in alike) or len({f[2] for f in alike}) >= 3) \
+                and not any(o["line"] == i and o["msg"].startswith(msg) for o in out):
+            out.append({"line": i, "at": None, "new": None, "say": True, "msg": f"{msg}: \"{lines[i].strip()[:160]}\""})
+    return out
+
+
+# what one of something is worth, as a client states it: "Contribution: 14 rupees per good part", "₹4,000 per
+# meter". Not gas by the SCM, which `prices_in` and `money` have
+_WORTH_OF_ONE = re.compile(r"(?:" + _CUR + r"\s*" + _NUM + r"|" + _NUM + r"\s*(?:rupees?|Rs\.?|INR))\s*(?:/|per\s+|a\s+"
+                           r"|for\s+each\s+|for\s+every\s+)\s*((?:[A-Za-z]+[ -])?[A-Za-z]+)", re.I)
+_NO_UNIT = re.compile(r"^(?:(?:mm)?scmd?|year|yr|annum|month|mo|week|day|hour|hr|cent|crore|lakh|share|rupee)s?$", re.I)
+
+
+# the word after the thing is not the thing: "per meter installed", "per connection for the first year"
+_NOT_THE_THING = re.compile(r"^(?:\w+(?:ed|ing)|for|in|of|at|to|on|and|or|is|are|was|the|a|an|with|by|from|as|that"
+                            r"|which|when|where|if|so|but|we|it|this|each|every|per|over|under|across|plus)$", re.I)
+
+
+def unit_values(text: str) -> dict[str, tuple[float, str]]:
+    """What a client's documents say one of something is worth: {"part": (14.0, "good part")}, by the thing as one
+    word. Only where they give it one worth: with two, which applies is a judgement."""
+    got: dict[str, set[tuple[float, str]]] = {}
+    for a, b, unit in _WORTH_OF_ONE.findall(text or ""):
+        words = re.split(r"[ -]", unit.strip())
+        if _NOT_THE_THING.match(words[0]):
+            continue            # "₹90 per the agreement" is not so much for each of anything
+        if len(words) > 1 and _NOT_THE_THING.match(words[-1]):
+            words = words[:1]
+        noun = words[-1]
+        if _NO_UNIT.match(noun) or len(noun) < 3:
+            continue
+        got.setdefault(_thing(noun), set()).add((_n(a or b), " ".join(words).lower()))
+    return {k: next(iter(v)) for k, v in got.items() if len({x for x, _ in v}) == 1 and next(iter(v))[0] > 0}
+
+
+def worth_of_each(valued: dict[str, tuple[float, str]], totals: list[dict]) -> str:
+    """For the writer: what the client puts on one of something (a worth, or a cost: the words are the client's),
+    what round numbers of them come to, and the sheets' own totals of them at it. The plant's answer had 5.2
+    million parts at ₹14 as "₹73 crore": the product was right in rupees and a nought out in crore."""
+    lines = []
+    for noun, (one, named) in valued.items():
+        rounds = ((1e5, "1,00,000 (1 lakh)"), (1e6, "1 million (10 lakh)"), (1e7, "10 million (1 crore)"))
+        lines.append(f"The client's figure is ₹{one:g} for each {named}. So "
+                     + "; ".join(f"{many} come to {_rupees(n * one)}" for n, many in rounds) + ".")
+        seen = set()
+        for t in totals:
+            if re.search(rf"\b{re.escape(noun)}", t["name"], re.I) and rupees_in(t["unit"]) is None \
+                    and t["total"] > 0 and (t["name"], round(t["total"])) not in seen and len(seen) < 6:
+                seen.add((t["name"], round(t["total"])))
+                lines.append(f"  Sheet {t['sheet']}: {t['name']} {_amount(t['total'])} × ₹{one:g} = "
+                             f"{_rupees(t['total'] * one)}")
+    if not lines:
+        return ""
+    return ("--- So much for each, worked out here from the client's own figure (use these as they are; work any "
+            "other number of them out the same way, in rupees first) ---\n" + "\n".join(lines) + "\n\n")
 
 
 def worth(totals: list[dict], groups: list[dict], prices: set[float], asked: str = "") -> tuple[str, tuple, dict]:
@@ -1050,6 +1254,7 @@ def _homes(line: str, g: dict, longs: list, find: re.Pattern, lower: dict) -> li
         if not stations:
             continue
         zones = _runs(full, list(find.finditer(full)))
+        word = rf"(?:zones?|areas?|regions?|{re.escape(g['column'])}s?)"      # "North zone", "Press line"
         tied: dict[int, tuple[list[re.Match], str]] = {}        # where a station stands: its zones, and how said
         for run in _runs(full, stations):                       # a zone right after the list
             tie = _TIE.match(full, run[-1].end())
@@ -1058,14 +1263,14 @@ def _homes(line: str, g: dict, longs: list, find: re.Pattern, lower: dict) -> li
                 tied[st.start()] = (after, "says")
         for br in re.finditer(r"\(([^()]*)\)", full):           # a zone before the brackets
             label = next((z for z in zones if z[-1].end() <= br.start() and re.fullmatch(
-                r"\s*(?:zones?\s*)?[:—–-]?\s*", full[z[-1].end():br.start()])), None)
+                rf"\s*(?:{word}\s*)?[:—–-]?\s*", full[z[-1].end():br.start()], re.I)), None)
             for st in stations if label else []:
                 if br.start(1) <= st.start() < br.end(1):
                     tied.setdefault(st.start(), (label, "has it under"))
         head = re.match(r"\s*(?:(?:[-*•>]|\d+[.)])\s+)*\**\s*", full)
         row = re.match(r"\s*\|\s*\**\s*", full)
         label = next((z for z in zones if z[0].start() == head.end()
-                      and re.match(r"\s*\**\s*(?:zones?\s*)?\**\s*:", full[z[-1].end():])), None) \
+                      and re.match(rf"\s*\**\s*(?:{word}\s*)?\**\s*:", full[z[-1].end():], re.I)), None) \
             or next((z for z in zones if row and z[0].start() == row.end()
                      and re.match(r"\s*\**\s*\|", full[z[-1].end():])), None)
         for st in stations if label else []:                    # a zone at the head of the line, or of the row
@@ -1229,16 +1434,40 @@ def group_checks(text: str, groups: list[dict]) -> list[dict]:
         m = _VOL_HEAD.search(lines[under[i]][slice(*heads[k])]) if k is not None and k < len(heads) else None
         return " ".join(m.group(1).lower().split()) if m else ""
     for g in groups:
-        if g["unit"].upper() != "SCM" or len(g["sums"]) < 2:
+        if len(g["sums"]) < 2:
             continue
         find = _named(g["sums"])
         lower = {k.lower(): k for k in g["sums"]}
+        count = _count(g["column"])
+        if g["unit"].upper() != "SCM":
+            # Not gas: which sum a sentence ranks by (the loans, the bad loans, the hours, the stops) is not known
+            # here, so nothing is said of amounts, shares or rankings. What needs no measure is checked all the
+            # same: a member under a group that is not its own ("Press (P-11, P-03, M-02)"), and a list longer
+            # than its count. Not of names a sentence is full of anyway (the shifts A, B and C)
+            if _TIME.match(g["column"]) or min(map(len, g["sums"])) < 3:
+                continue
+            inside = [(L, None, None) for L in groups if L is not g and L["sheet"] == g["sheet"]
+                      and g["column"] in (L.get("within") or {}) and min(map(len, L["sums"])) >= 3]
+            for i, line in enumerate(lines):
+                full = _in_full(line, g["sums"])
+                for m in count.finditer(full):
+                    n = int(m.group(1) or m.group(2))
+                    if n < 2 or re.match(r"[^.;:()|]{0,40}\b(?:each|per|every)\b", full[m.end():], re.I):
+                        continue
+                    listed = {lower[x.group(0).lower()]
+                              for x in find.finditer(_the_list(full, m.end(), lines, i, find, g["sums"]))}
+                    if len(listed) > n:
+                        add(i, f"The line speaks of {n} in {g['column']}, and the list it gives names "
+                               f"{len(listed)}", say=True)
+                if inside and find.search(line):
+                    for why in _homes(line, g, inside, find, lower):
+                        add(i, why, say=True)
+            continue
         order, vals = list(g["sums"]), list(g["sums"].values())
         total = sum(vals)
         rates = g.get("rates") or {}
         by_rate = sorted(rates, key=lambda k: -rates[k]) if len(rates) == len(order) else []
         few = len(order) <= BIG
-        count = _count(g["column"])
         ranks = _ranks(g["column"])
         # the long groupings of the same sheet whose members each sit in one of these groups (stations in zones)
         longs = [(L, _count(L["column"]), _named(L["sums"])) for L in groups if L is not g

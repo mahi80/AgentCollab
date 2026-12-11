@@ -117,6 +117,10 @@ def _xlsx(data: bytes) -> str:
 
 
 _SHEET = re.compile(r"^--- Sheet (.+?) \((\d+) rows\) ---$", re.M)
+# a column that is so much of one thing for each of another is not added up: "Gross NPA %", "Overdue accounts per
+# field officer" (a bank's forty branches came to 7,838 of them), "Ideal rate (parts per hour)", "Cost (₹/unit)"
+_A_RATE = re.compile(r"%|\b(?:per|rate|ratio|average|avg|mean|median)\b"
+                     r"|\([^()]*[A-Za-z₹$€£]\s*/\s*[A-Za-z][^()]*\)\s*$", re.I)
 _UNIT = re.compile(r"\(([^)]+)\)\s*$")
 
 
@@ -138,10 +142,16 @@ RATED = 10       # and how many of the highest rates
 MARKS = 12       # a column of at most this many kinds marks each row ("Above 1%": Yes or No; a pipe's material)
 WITHIN = 5       # how many of a long grouping are shown for each of what they sit in (the stations of each zone)
 UNDER = 15       # and for each kind of a mark with two or three kinds (the stations with the most hours on steel)
+NAMED = 15       # a kind of a mark with at most this many rows has them named ("PM overdue Yes: P-03, P-07, …")
 CELLS = 40       # two marks are set against each other while they make no more cells than this
 # a column that says when: its kinds are a run of time, not kinds of thing, and are not crossed with the marks
 _WHEN = re.compile(r"^(?:months?|dates?|years?|weeks?|days?|quarters?|periods?|fy|financial year)\b", re.I)
 _A_WHEN = re.compile(r"^(?:\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?|(?:Q[1-4]|FY)[ -]?\d{2,4}|[A-Za-z]{3,9}[ -]\d{2,4})$")
+# What a column holds at a moment, not over a time: loans outstanding at thirteen month ends, added up, are thirteen
+# times a loan book and the total of nothing. So are all the figures of a sheet whose rows are month ends
+_LEVEL = re.compile(r"\b(?:outstanding|balances?|closing|opening|stocks?|inventor(?:y|ies)|headcount|book\s+size"
+                    r"|as\s+(?:at|of|on))\b", re.I)
+_AT_AN_END = re.compile(r"\b(?:ends?|closing|as\s+(?:at|of|on))\b", re.I)
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+Z?)?$")
 
 
@@ -187,7 +197,7 @@ def table_summary(text: str, collect: list | None = None, totals: list | None = 
         cols = [[r[i] if i < len(r) else "" for r in data] for i in range(width)]
         nums = [i for i in range(width) if sum(_num(v) is not None for v in cols[i] if v) >= 0.9 * max(
             1, sum(1 for v in cols[i] if v)) and any(cols[i])]
-        sums = [i for i in nums if "%" not in head[i]]
+        sums = [i for i in nums if not _A_RATE.search(head[i])]
         rates = [i for i in nums if i not in sums]
         kinds_of = {g: {v for v in cols[g] if v} for g in range(width) if g not in nums}
         # what the sheet has one row for (a station, a month), and what marks each row
@@ -199,11 +209,25 @@ def table_summary(text: str, collect: list | None = None, totals: list | None = 
             marked.append({"sheet": m.group(1), "column": head[one_each], "block": len(out),
                            "marks": {head[g]: {r[one_each]: r[g] for r in data if g < len(r) and r[g]}
                                      for g in marking}})
+        # a sheet with one row for each month (or week, or year): what it holds at each is not added up over them
+        timed = one_each is not None and bool(_WHEN.match(head[one_each]) or sum(
+            bool(_A_WHEN.match(v)) for v in cols[one_each]) >= 0.9 * len(data))
+        levels = [i for i in sums if timed and (_AT_AN_END.search(head[one_each]) or _LEVEL.search(head[i]))]
+        sums = [i for i in sums if i not in levels]
 
-        def of_rates(rates=rates, cols=cols, head=head, data=data, one_each=one_each, kinds_of=kinds_of) -> list[str]:
+        def of_rates(rates=rates, cols=cols, head=head, data=data, one_each=one_each, kinds_of=kinds_of,
+                     levels=levels) -> list[str]:
             """A column of rates: from its lowest to its highest, its rows' average, and of a long sheet its
-            highest. Nothing of it is a sum, and its average is of the rows, whatever their weight."""
+            highest. Nothing of it is a sum, and its average is of the rows, whatever their weight. And what a
+            sheet holds at each month end: where it began and where it stands."""
             got = []
+            for i in levels:
+                vals = [(v, j) for j, c in enumerate(cols[i]) if (v := _num(c)) is not None]
+                if len(vals) > 1:
+                    (a, ja), (b, jb) = vals[0], vals[-1]
+                    got.append(f"{head[i]} (what it stood at, each {head[one_each]}: not added up): {_fmt(a)} at "
+                               f"{data[ja][one_each]}, {_fmt(b)} at {data[jb][one_each]}; lowest "
+                               f"{_fmt(min(vals)[0])}, highest {_fmt(max(vals)[0])}")
             tag = next((g for g, kinds in kinds_of.items()
                         if g != one_each and 2 <= len(kinds) <= min(BIG, len(data) / 2)), None)
 
@@ -283,16 +307,23 @@ def table_summary(text: str, collect: list | None = None, totals: list | None = 
             return got
         names = [head[i] for i in sums] + (["difference"] if pair else [])
         total = [sum(x) for x in zip(*(values(r) for r in data), strict=True)]
+        # A pair whose second column is a small part of the first (a bank's bad loans, 6% of its loans): the
+        # difference is nearly the whole, and ranks the groups by their size. What is asked about is the part, so
+        # it is given its share beside each sum, and for a long grouping its own largest and highest shares
+        part = sums.index(pair[1]) if pair and 0 < total[sums.index(pair[1])] < total[sums.index(pair[0])] / 2 \
+            else None
         if totals is not None:
             for n, t, i in zip(names, total, [*sums, *([pair[0]] if pair else [])], strict=True):
                 u = _UNIT.search(head[i])
                 totals.append({"sheet": m.group(1), "name": n, "unit": u.group(1) if u else "", "total": t})
             if pair:        # what the difference is the difference from, and that column's total
-                totals[-1].update(of=head[pair[0]], base=total[sums.index(pair[0])])
+                totals[-1].update(of=head[pair[0]], base=total[sums.index(pair[0])], less=head[pair[1]])
         lines = [f"Sheet {m.group(1)}, computed from all {len(data):,} data rows. Totals: "
                  + "; ".join(f"{n} {_fmt(t)}" for n, t in zip(names, total, strict=True))
                  + (f" (difference = {head[pair[0]]} − {head[pair[1]]}, "
-                    f"{100 * total[-1] / total[sums.index(pair[0])]:.2f}% of {head[pair[0]]})"
+                    f"{100 * total[-1] / total[sums.index(pair[0])]:.2f}% of {head[pair[0]]}"
+                    + (f"; {head[pair[1]]} is {100 * total[part] / total[sums.index(pair[0])]:.2f}% of it"
+                       if part is not None else "") + ")"
                     if pair and total[sums.index(pair[0])] else "")]
         # what one row of each such column runs from and to: a total does not say that the longest repair took 8.4
         # hours, and an answer said that "repair hours exceed 24 h for several leaks"
@@ -344,9 +375,13 @@ def table_summary(text: str, collect: list | None = None, totals: list | None = 
             if collect is not None:
                 u = _UNIT.search(head[pair[0] if pair else sums[0]])
                 base = sums.index(pair[0]) if pair else -1
+                per_unit = [_UNIT.search(head[i]) for i in sums] + ([u] if pair else [])
                 collect.append({"sheet": m.group(1), "column": head[g], "unit": u.group(1) if u else "",
                                 "measure": names[rank], "total": total[rank],
                                 "sums": {k: v[rank] for k, v in order},
+                                # and what every column of the sheet comes to for each of them, with its unit
+                                "every": {n: (x.group(1) if x else "", {k: v[j] for k, v in order})
+                                          for j, (n, x) in enumerate(zip(names, per_unit, strict=True))},
                                 "rates": {k: 100 * v[rank] / v[base] for k, v in order if pair and v[base]},
                                 "within": inside})
             top = order[:SHOWN] if long else order
@@ -357,8 +392,9 @@ def table_summary(text: str, collect: list | None = None, totals: list | None = 
                          + ": " + "; ".join(key + (f" ({tag} {inside[tag].get(key, '?')})" if tag else "")
                                             + f": rows {many[key]}, " + ", ".join(
                              f"{n} {_fmt(v)}" + (f" ({100 * v / x[sums.index(pair[0])]:.2f}%)"
-                                                 if pair and n == names[-1] and x[sums.index(pair[0])] else "")
-                             for n, v in zip(names, x, strict=True)) for key, x in top))
+                                                 if pair and (j == len(names) - 1 or j == part)
+                                                 and x[sums.index(pair[0])] else "")
+                             for j, (n, v) in enumerate(zip(names, x, strict=True))) for key, x in top))
             if long and total[rank] > 0:    # how much of the whole the largest hold: nobody need guess it
                 lines.append("  Of the whole " + names[rank] + ": " + ", ".join(
                     f"the {k} largest hold {100 * sum(v[rank] for _, v in order[:k]) / total[rank]:.1f}%"
@@ -370,6 +406,19 @@ def table_summary(text: str, collect: list | None = None, totals: list | None = 
                 lines.append(f"  The {len(rated)} highest rates ({names[rank]} as a share of {head[pair[0]]}): "
                              + "; ".join(f"{k}" + (f" ({tag} {inside[tag].get(k, '?')})" if tag else "")
                                          + f" {r:.2f}% ({names[rank]} {_fmt(v)})" for k, r, v in rated))
+            if long and part is not None:
+                base = sums.index(pair[0])
+                most = sorted(order, key=lambda kv: -kv[1][part])
+                lines.append(f"  The {min(RATED, len(most))} largest by {names[part]}: " + "; ".join(
+                    f"{k}" + (f" ({tag} {inside[tag].get(k, '?')})" if tag else "") + f" {_fmt(v[part])}"
+                    for k, v in most[:RATED]) + f" (of the whole {names[part]}: " + ", ".join(
+                    f"the {n} largest hold {100 * sum(v[part] for _, v in most[:n]) / total[part]:.1f}%"
+                    for n in (5, 10, 15, 20) if n < len(most)) + ")")
+                rated = sorted(((k, 100 * v[part] / v[base], v[part]) for k, v in order if v[base] > 0),
+                               key=lambda r: -r[1])[:RATED]
+                lines.append(f"  The {len(rated)} highest {names[part]} as a share of {head[pair[0]]}: "
+                             + "; ".join(f"{k}" + (f" ({tag} {inside[tag].get(k, '?')})" if tag else "")
+                                         + f" {r:.2f}% ({_fmt(v)})" for k, r, v in rated))
             if long and tag and total[rank] > 0 and len(set(inside[tag].values())) <= MARKS:
                 # and the largest of each: asked for "the top 5 stations of each zone", a writer with the 20
                 # largest of all had two or three a zone, and made up the rest
@@ -388,23 +437,44 @@ def table_summary(text: str, collect: list | None = None, totals: list | None = 
                  if g != one_each and 2 <= len(kinds) <= min(MARKS, len(data) / 2) and not _WHEN.match(head[g])
                  and sum(bool(_A_WHEN.match(v)) for v in kinds) < 0.9 * len(kinds)]
 
-        def crossed(a: int, b: int, data=data, values=values, rank=rank) -> dict[str, dict[str, list[float]]]:
-            """For each kind of column `a`, what each kind of column `b` under it comes to: [rows, the sum]."""
+        def crossed(a: int, b: int, data=data, values=values, wide=len(names)) -> dict[str, dict[str, list[float]]]:
+            """For each kind of column `a`, what each kind of column `b` under it comes to: [rows, each sum]."""
             got: dict[str, dict[str, list[float]]] = {}
             for r in data:
                 if a < len(r) and b < len(r) and r[a] and r[b]:
-                    c = got.setdefault(r[a], {}).setdefault(r[b], [0, 0.0])
-                    c[0], c[1] = c[0] + 1, c[1] + values(r)[rank]
+                    c = got.setdefault(r[a], {}).setdefault(r[b], [0] + [0.0] * wide)
+                    c[0] += 1
+                    for k, v in enumerate(values(r)):
+                        c[k + 1] += v
             return got
+        # Where a sheet adds up two or three columns, a pair of marks is given every one of them: ranked by one
+        # alone, a loan book's "by product and channel" gave the loans that are sound and not the bad ones, and
+        # the answer made that table up from the channel's totals (the bank kit, 0.82.36)
+        # Of a whole and its part, the two and the part's share; of what goes in and what comes out, the two, the
+        # difference and its share. Largest first by what the share is of
+        every = 2 <= len(sums) <= 3
+        shown = list(range(len(sums) if part is not None else len(names)))
+        by = part if part is not None else rank
+        first = 1 + sums.index(pair[0]) if pair else 0
         for x, a in enumerate(small):
             for b in small[x + 1:]:
                 got = crossed(a, b)
-                cells = [((ka, kb), c) for ka, under in got.items() for kb, c in under.items()]
+                cells = sorted(((ka, kb, c) for ka, under in got.items() for kb, c in under.items()),
+                               key=lambda kc: -kc[2][1 + (by if every else rank)])
                 if len(kinds_of[a]) * len(kinds_of[b]) > CELLS \
                         or len(cells) <= max(len(kinds_of[a]), len(kinds_of[b])):
                     continue        # too many to read; or one says the other again (each zone in one region)
-                lines.append(f"By {head[a]} and {head[b]} (rows, {names[rank]}), largest first: " + "; ".join(
-                    f"{ka}, {kb}: {c[0]}, {_fmt(c[1])}" for (ka, kb), c in sorted(cells, key=lambda kc: -kc[1][1])))
+                if not every:
+                    lines.append(f"By {head[a]} and {head[b]} (rows, {names[rank]}), largest first: " + "; ".join(
+                        f"{ka}, {kb}: {c[0]}, {_fmt(c[1 + rank])}" for ka, kb, c in cells))
+                    continue
+                lines.append(
+                    f"By {head[a]} and {head[b]}, each as rows | " + " | ".join(names[k] for k in shown)
+                    + (f" (and that as a share of {head[pair[0]]})" if pair else "")
+                    + f", largest {names[by]} first: " + "; ".join(
+                        f"{ka}, {kb}: {c[0]} | " + " | ".join(_fmt(c[1 + k]) for k in shown)
+                        + (f" ({100 * c[1 + shown[-1]] / c[first]:.2f}%)" if pair and c[first] else "")
+                        for ka, kb, c in cells))
         for g, kinds in kinds_of.items():
             if g == one_each or not BIG < len(kinds) <= len(data) / 2:
                 continue
@@ -414,11 +484,12 @@ def table_summary(text: str, collect: list | None = None, totals: list | None = 
                     continue        # each sits under one kind only: their largest in each are given above
                 n = UNDER if len(kinds_of[a]) <= 3 else WITHIN
                 parts = []
-                for kind, under in sorted(got.items(), key=lambda ku: -sum(c[1] for c in ku[1].values())):
-                    whole = sum(c[1] for c in under.values())
-                    top = sorted(under.items(), key=lambda kc: -kc[1][1])[:n]
-                    parts.append(f"{kind}: " + ", ".join(f"{key} {_fmt(c[1])}" for key, c in top)
-                                 + (f" (these {len(top)} hold {100 * sum(c[1] for _, c in top) / whole:.1f}% of "
+                at = 1 + rank
+                for kind, under in sorted(got.items(), key=lambda ku: -sum(c[at] for c in ku[1].values())):
+                    whole = sum(c[at] for c in under.values())
+                    top = sorted(under.items(), key=lambda kc: -kc[1][at])[:n]
+                    parts.append(f"{kind}: " + ", ".join(f"{key} {_fmt(c[at])}" for key, c in top)
+                                 + (f" (these {len(top)} hold {100 * sum(c[at] for _, c in top) / whole:.1f}% of "
                                     f"its {_fmt(whole)})" if whole > 0 and len(top) < len(under) else ""))
                 lines.append(f"Under each {head[a]}, the {n} largest {head[g]} by {names[rank]}: " + "; ".join(parts))
         out.append(lines)
@@ -426,6 +497,18 @@ def table_summary(text: str, collect: list | None = None, totals: list | None = 
     # sheet marks "Above 1%", and what the monthly sheet's difference comes to at those stations. The second sheet
     # has no such column, so nobody could have read this off either sheet
     for a in marked:
+        # Which rows carry each kind of a mark, where a kind has few. A count says that nine machines are overdue
+        # for maintenance, and a plan has to say which: given the counts alone, an answer put the machine register
+        # under data still needed, and the client had sent it. Not of a grouping the other sheets have themselves
+        # (a zone, a line), nor of a month
+        for name, mark in a["marks"].items():
+            kinds: dict[str, list[str]] = {}
+            for key, v in mark.items():
+                kinds.setdefault(v, []).append(key)
+            if any(name in f["head"] for f in facts if f["sheet"] != a["sheet"]) or _WHEN.match(name) \
+                    or sum(bool(_A_WHEN.match(v)) for v in kinds) >= 0.9 * len(kinds):
+                continue
+            out[a["block"]] += [f"  {name} {v}: " + ", ".join(keys) for v, keys in kinds.items() if len(keys) <= NAMED]
         for f in facts:
             if f["sheet"] == a["sheet"] or f["column"] != a["column"] or f["total"] <= 0:
                 continue
