@@ -65,42 +65,53 @@ def test_the_writer_is_shown_the_highest_rates_too():
     assert sum("highest rates" in x for x in summary.splitlines()) == 1
 
 
-def test_a_model_whose_reasoning_cannot_be_turned_off_is_asked_with_it_on():
-    """The dry run of 0.82.27 on Accurate (Claude Sonnet 5.5 through OpenRouter): its long answer came back cut, the
-    second asking turned its reasoning off, OpenRouter answered 400 "Reasoning is mandatory for this endpoint and
-    cannot be disabled.", and the whole answer failed after three paid calls. The line-by-line correction asks with
-    the reasoning off too."""
+def test_a_model_whose_reasoning_cannot_be_turned_off_is_asked_for_a_low_effort():
+    """The dry runs of 0.82.27 on Accurate (Claude Sonnet 5.5 through OpenRouter). First its long answer came back
+    cut, the second asking turned its reasoning off, OpenRouter answered 400 "Reasoning is mandatory for this
+    endpoint and cannot be disabled.", and the whole answer failed after three paid calls. Then, asked with its
+    reasoning left to itself, it thought for all 16,000 tokens, twice, and wrote a title; given a budget of 4,000
+    or 1,024 tokens, it took the 16,000 all the same. Asked for a low effort, it thought for none."""
     import json
 
     import httpx
     whole = ("# UFG\n\n## Recommendation\n- Top 5 DRSs by loss volume: S-01, S-02, S-03, S-20, S-31 [P1]\n\n"
              "## Next steps\n- Calibrate the meters first [P1]\n")
-    asked: list = []
 
-    def net(r: httpx.Request) -> httpx.Response:
-        body = json.loads(r.content)
-        if body.get("plugins"):
-            return httpx.Response(200, json={"choices": [{"message": {"content": "- nothing", "annotations": []}}]})
-        asked.append((body["max_tokens"], body.get("reasoning")))
-        if body.get("reasoning") == {"enabled": False}:
-            return httpx.Response(400, json={"error": {"message": "Reasoning is mandatory for this endpoint and "
-                                                                  "cannot be disabled.", "code": 400}})
-        if len(asked) == 1:
-            return httpx.Response(200, json={"choices": [{"finish_reason": "length",
-                                                          "message": {"content": whole[:60]}}]})
-        if body["messages"][0]["content"].startswith("You correct"):
-            return httpx.Response(200, json={"choices": [{"message": {"content": "nothing to add"}}]})
-        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": whole}}]})
-    notes: list[str] = []
-    model_ = "anthropic/claude-sonnet-x"
-    text = research.on_hub({**CFG, "url": "https://openrouter.ai/api/v1", "model": model_}, "Where is the gas lost?",
-                           {**SCOPE, "advice": True}, httpx.MockTransport(net), alive=notes.append,
-                           project=[("Northgate data (doc)", workbook())])
-    # the cut answer, then the second asking: refused with the reasoning off, sent again with it on, twice the room
-    assert asked[:3] == [(16000, None), (32000, {"enabled": False}), (32000, None)]
-    assert "Calibrate the meters first" in text and model_ in research._MUST_THINK
-    # remembered: the correction (of the list of stations, which only a model can rewrite) is not refused first
-    assert len(asked) > 3 and all(r is None for _, r in asked[3:])
+    def net(asked: list):
+        def answer(r: httpx.Request) -> httpx.Response:
+            body = json.loads(r.content)
+            if body.get("plugins"):
+                return httpx.Response(200, json={"choices": [{"message": {"content": "- nothing",
+                                                                          "annotations": []}}]})
+            asked.append((body["max_tokens"], body.get("reasoning")))
+            if body.get("reasoning") == {"enabled": False}:
+                return httpx.Response(400, json={"error": {"message": "Reasoning is mandatory for this endpoint and "
+                                                                      "cannot be disabled.", "code": 400}})
+            if len(asked) == 1:
+                return httpx.Response(200, json={"choices": [{"finish_reason": "length",
+                                                              "message": {"content": whole[:60]}}]})
+            if body["messages"][0]["content"].startswith("You correct"):
+                return httpx.Response(200, json={"choices": [{"message": {"content": "nothing to add"}}]})
+            return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": whole}}]})
+        return httpx.MockTransport(answer)
+    advice = {**SCOPE, "advice": True}
+    project = [("Northgate data (doc)", workbook())]
+    # Claude through OpenRouter: a low effort from the first call
+    asked: list = []
+    text = research.on_hub({**CFG, "url": "https://openrouter.ai/api/v1", "model": "anthropic/claude-sonnet-x"},
+                           "Where is the gas lost?", advice, net(asked), project=project)
+    assert asked[:2] == [(16000, {"effort": "low"}), (32000, {"effort": "low"})]
+    assert "Calibrate the meters first" in text
+    # another model that refuses: found out by asking, then asked for a low effort, and remembered
+    asked = []
+    text = research.on_hub({**CFG, "url": "https://openrouter.ai/api/v1", "model": "vendor/must-think"},
+                           "Where is the gas lost?", advice, net(asked), project=project)
+    assert asked[:3] == [(16000, None), (32000, {"enabled": False}), (32000, {"effort": "low"})]
+    assert "Calibrate the meters first" in text and "vendor/must-think" in research._MUST_THINK
+    # the correction (of the list of stations, which only a model can rewrite) is not refused first
+    assert len(asked) > 3 and all(r != {"enabled": False} for _, r in asked[3:])
+    # a model behind no OpenRouter is asked nothing of its reasoning
+    assert research._reasoning({**CFG, "model": "anthropic/claude-sonnet-x"}, False, 4000) is None
 
 
 def test_a_second_asking_that_fails_leaves_the_first_answer_standing():

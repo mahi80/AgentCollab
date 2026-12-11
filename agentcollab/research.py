@@ -188,27 +188,40 @@ def hub_config(swarm_cfg: dict | None, env) -> dict | None:
 
 
 # The models whose reasoning cannot be turned off: OpenRouter refuses the request ("Reasoning is mandatory for this
-# endpoint and cannot be disabled.", Claude Sonnet 5.5, the Accurate mode's model). Asked once, remembered.
+# endpoint and cannot be disabled.", Claude Sonnet 5.5, the Accurate mode's model). Claude is known to be one;
+# another is found out by asking, and remembered.
 _MUST_THINK: set[str] = set()
 _NO_OFF = re.compile(r"reasoning is mandatory|cannot be disabled", re.I)
+
+
+def _reasoning(cfg: dict, think: bool, max_tokens: int) -> dict | None:
+    """What a call asks of the model's reasoning, where the model is behind OpenRouter (which is where that can be
+    asked): nothing, for the model to think as it does; off, for a small exact job. A model whose reasoning cannot
+    be turned off is asked for little of it: left to itself on Accurate it thought for all 16,000 tokens of a
+    consulting answer and wrote its title, and given a budget of 4,000 or 1,024 tokens it took the 16,000 all the
+    same (dry runs on Claude Sonnet 5.5). Asked for a low effort it thought for none, and wrote the answer."""
+    if "openrouter" not in cfg["url"]:
+        return None
+    if cfg["model"] in _MUST_THINK or cfg["model"].startswith("anthropic/"):
+        return {"effort": "low"}
+    return None if think else {"enabled": False}
 
 
 def _ask(client: httpx.Client, cfg: dict, messages: list, web: int = 0, max_tokens: int = 6000,
          think: bool = True) -> dict:
     """One call to the hub's model. `think=False`: with its reasoning turned off, where the model is behind
-    OpenRouter (which is where that can be asked for): a reasoning model given a small, exact job can spend its
-    whole allowance of tokens thinking and answer nothing. A model whose reasoning cannot be turned off is asked
-    with it on, with the room it needs: what was asked of it is not failed for that."""
+    OpenRouter: a reasoning model given a small, exact job can spend its whole allowance of tokens thinking and
+    answer nothing. A model whose reasoning cannot be turned off is asked with a small budget for it instead: what
+    was asked of it is not failed for that."""
     body = {"model": cfg["model"], "messages": messages, "max_tokens": max_tokens, "temperature": 0.3}
     if web:
         body["plugins"] = [{"id": "web", "max_results": min(web, 20)}]
-    off = not think and "openrouter" in cfg["url"] and cfg["model"] not in _MUST_THINK
-    if off:
-        body["reasoning"] = {"enabled": False}
+    if (how := _reasoning(cfg, think, max_tokens)) is not None:
+        body["reasoning"] = how
     r = client.post(cfg["url"] + "/chat/completions", json=body)
-    if off and r.status_code == 400 and _NO_OFF.search(r.text):
+    if how == {"enabled": False} and r.status_code == 400 and _NO_OFF.search(r.text):
         _MUST_THINK.add(cfg["model"])
-        body.pop("reasoning")
+        body["reasoning"] = _reasoning(cfg, think, max_tokens)
         r = client.post(cfg["url"] + "/chat/completions", json=body)
     if r.status_code >= 400:     # what the gateway said (the model allowance and when it frees up), not just a code
         raise RuntimeError(f"HTTP {r.status_code}: {r.text[:400]}")

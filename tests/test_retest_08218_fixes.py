@@ -365,8 +365,9 @@ def test_a_correction_that_cannot_be_asked_does_not_fail_the_document():
     text = research.on_hub({**CFG, "url": "https://openrouter.ai/api/v1"}, "Where is the gas lost?", SCOPE,
                            httpx.MockTransport(net), alive=notes.append,
                            project=[("Northgate data (doc)", workbook())])
-    # refused with the reasoning off, sent again with it on (as the model has it), and the second look likewise
-    assert seen == [{"enabled": False}, None, None]
+    # refused with the reasoning off, sent again with a low effort (as the model must think), and the second look
+    # likewise
+    assert seen == [{"enabled": False}, {"effort": "low"}, {"effort": "low"}]
     assert sum(n.startswith("the correction could not be asked (HTTP 400") for n in notes) == 2
     assert "₹22.96 Cr/year" in text and "Figures to check" in text and TOP5 in text
 
