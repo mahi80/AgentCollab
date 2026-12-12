@@ -578,3 +578,11 @@ def test_points_that_are_counted_shares_multiplied_and_a_share_of_two_amounts():
                   "65% of repair hours (505 of 776)", "41 of 156 (26%) meters", "Between 30% and 40% (see 3 of 9)"):
         assert figures.working(right) == [], right
 
+
+def test_what_the_hub_writes_for_a_client_is_written_on_accurate():
+    from agentcollab import credits
+    # a project is on Balanced until its lead says otherwise: that is no choice, and gets Accurate
+    assert [credits.consult_mode(m) for m in (None, "", "balanced", "accurate", "fast")] == [
+        "accurate", "accurate", "accurate", "accurate", "fast"]
+    assert credits.DEFAULT_MODE == "balanced"       # agents' own work is as it was
+

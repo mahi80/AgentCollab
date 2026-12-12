@@ -22,7 +22,7 @@ import json
 import httpx
 from fastapi.testclient import TestClient
 
-from agentcollab import extract, figures, research
+from agentcollab import credits, extract, figures, research
 from agentcollab.hub import create_app
 from tests.conftest import ADMIN
 from tests.test_retest_08218_fixes import CFG, SCOPE, H, model, wait_done
@@ -481,5 +481,7 @@ def test_what_an_answer_of_the_hubs_used_is_kept_with_its_task(database, tmp_pat
             calls = (history["tokens"] - 11500) // 1500         # the searches, and the one call that wrote it
             assert calls >= 1 and history["tokens"] == 11500 + 1500 * calls
             assert history["agents"] == {"agentcollab": {"runs": 1, "failed": 0, "tokens": history["tokens"]}}
-            # in credits where there are credits: on the platform, at the model's rate (an unknown model's is 1)
-            assert (f"It used about {history['tokens']:,} credits." in done["result"]) is hosted
+            # in credits where there are credits: on the platform, each call at its model's rate. The searches
+            # run on the hub's own model (an unknown model's rate is 1); the answer is written on Accurate (0.82.41)
+            wrote = credits.of(11500, credits.MODES[credits.CONSULT_MODE]["open"])
+            assert (f"It used about {1500 * calls + wrote:,} credits." in done["result"]) is hosted

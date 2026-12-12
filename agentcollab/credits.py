@@ -80,11 +80,23 @@ MODES: dict[str, dict[str, str]] = {
     "fast": {"label": "Fast", "open": "qwen/qwen3-coder", "claude": "claude-haiku-5-5",
              "good": "Everyday code, fixes, tests and quick drafts. The cheapest."},
     "balanced": {"label": "Balanced", "open": "nvidia/nemotron-3-ultra-550b-a55b", "claude": "claude-sonnet-5-5",
-                 "good": "Research, decks, posts, planning and most code. The default."},
+                 "good": "Posts, planning and most code. The default for agents' work."},
     "accurate": {"label": "Accurate", "open": "anthropic/claude-sonnet-5.5", "claude": "claude-opus-5-5",
-                 "good": "Code that must be right, client deliverables, final reviews. Costs the most."},
+                 "good": "Code that must be right, client deliverables, final reviews. Costs the most. What the hub "
+                         "writes consulting answers and decks on, unless the project is on Fast."},
 }
 DEFAULT_MODE = "balanced"
+# The hub's own consulting answers and decks, where the project's lead has chosen no model. They go to a client,
+# and the tester's run of two clients' data (R24, 0.82.38) had Balanced fail both and Accurate pass both: wrong
+# names on right figures, levers that do not add up, a value ten times out. About four times the credits an answer
+CONSULT_MODE = "accurate"
+
+
+def consult_mode(project: str | None) -> str:
+    """The model the hub writes a consulting answer or a deck on, for a project's mode. A project is on Balanced
+    until its lead says otherwise, so Balanced is no choice to respect: it gets Accurate. Fast is a choice, of
+    cost over care, and stands (its documents are still written once more on Accurate where a headline is out)."""
+    return project if project in ("fast", CONSULT_MODE) else CONSULT_MODE
 
 
 def quote(mode: str, week: int | None, extra_paise_per_m: int | None, rates: dict[str, float] | None = None) -> dict:

@@ -8,7 +8,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from agentcollab import deck, intake, research
+from agentcollab import credits, deck, intake, research
 from agentcollab.hub import create_app
 from agentcollab.worker import Worker
 from tests.conftest import ADMIN
@@ -99,7 +99,10 @@ def test_the_hub_researches_and_writes_the_deck_with_real_sources(database, tmp_
         done = wait_done(c, t["id"])
         assert done["status"] == "done", done
         searches = [x for x in calls if x.get("plugins")]
-        assert len(searches) >= 2 and all(x["model"] == "big" for x in calls)
+        # the hub's own model searches; what goes to a client is written on Accurate (0.82.41)
+        writer = credits.MODES[credits.CONSULT_MODE]["open"]
+        assert len(searches) >= 2 and all(x["model"] == "big" for x in searches)
+        assert {x["model"] for x in calls if not x.get("plugins")} == {writer}
         doc = done["plan"]["doc"]
         assert doc["deck"] and doc["name"].startswith(f"Deck #{t['id']}")
         text = c.get(f"/api/artifacts/{doc['artifact']}/text", headers=H).json()["text"]
@@ -383,7 +386,7 @@ def test_the_hub_does_a_deep_deck_end_to_end_and_says_how(database, tmp_path):
         t = c.post("/api/workspaces/shop/consult", headers=H, json={"question": ASK}).json()
         done = wait_done(c, t["id"])
         assert done["status"] == "done", done
-        assert [x["model"] for x in calls] == [research.DEEP_MODEL, "big"]
+        assert [x["model"] for x in calls] == [research.DEEP_MODEL, credits.MODES[credits.CONSULT_MODE]["open"]]
         assert done["result"].endswith("Researched in depth: 2 of the 3 sources the research model named are cited. "
                                        f"What the research found is in Documents as “Research #{t['id']}”.")
         assert "a research model is reading the web" in done["progress"]

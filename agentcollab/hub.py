@@ -4356,6 +4356,7 @@ jobs:
         if not cfg:
             return False
         mode = store.require_workspace(t["workspace"]).get("model") or credits.DEFAULT_MODE
+        mode = mode if m.group(1) == "campaign" else credits.consult_mode(mode)
         cfg = on_mode(cfg, mode)        # as when asked
         u = store.update_task(t["id"], status="claimed", claimed_by=HUB, lease_expires=time.time() + 3600,
                               result=HUB_JOB.sub("", ALLOWANCE_UNTIL.sub("[allowance freed up]", t["result"])))
@@ -4517,7 +4518,10 @@ jobs:
                 # the hub's agents
                 hub_does = "deck" in kinds or hub_answers(name)
                 cfg, job = (await asyncio.to_thread(research_here) if hub_does else None), research_on_hub
+            # what the hub writes for a client, an answer or a deck, is written on Accurate unless the project is
+            # on Fast: on two test clients the usual model failed both and Accurate passed both (R24)
             mode = store.require_workspace(name).get("model") or credits.DEFAULT_MODE
+            mode = mode if campaign else credits.consult_mode(mode)
             cfg = on_mode(cfg, mode) if cfg else cfg
             if cfg:                                   # the hub does it itself, on its own model
                 t = store.update_task(t["id"], status="claimed", claimed_by=HUB, lease_expires=time.time() + 3600)
