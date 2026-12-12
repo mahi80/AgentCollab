@@ -413,3 +413,20 @@ def test_payments_can_be_switched_off(monkeypatch, tmp_path):
     assert plat.from_env().billing.on
     monkeypatch.setenv("AGENTCOLLAB_PAYMENTS", "off")
     assert not plat.from_env().billing.on
+
+
+def test_what_waits_for_a_person_is_emailed_to_the_workspaces_owner(made):
+    """A hosted workspace was given no way to tell anyone that something waited for them: #224's request to write
+    its CI workflow, a person's to allow, waited for days with nobody looking (R14). Where the platform can send
+    mail, the workspace's owner hears of it; the mail server's settings stay the platform's."""
+    p, browser, sign_in, space, enter = made
+    sent = mail_box(p)
+    sign_in("mahi@example.com")
+    slug = space("alerts")
+    enter(slug)
+    hub = p.hubs[slug][0].state
+    assert hub.alerter.channels == {"slack": False, "teams": False, "email": True}
+    assert hub.alerter.emails == ["mahi@example.com"] and hub.alerter.after == p.mailer.after
+    assert "AGENTCOLLAB_SMTP_PASSWORD" not in p.settings(p.tenant(slug))
+    hub.alerter.email(hub.alerter.emails, "test", "something waits")
+    assert sent and sent[-1]["To"] == "mahi@example.com"

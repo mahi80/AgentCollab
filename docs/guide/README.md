@@ -170,6 +170,8 @@ first, the title is what a client reads. On Fast or Balanced, an answer whose he
 is written once more on the Accurate model before you see it, and the task's result says so; that one answer
 costs what an Accurate answer costs.
 
+**A permission only you can give.** When an agent asks for something only a person may allow (a protected path such as a CI workflow, the network, a secret) and nobody answers, the agent stops waiting after a quarter of an hour and its task stops with it. The request stays under **Waiting for you**; allow it any time later and the task runs again with that one thing allowed. On the hosted platform the workspace's owner is also emailed about what waits for them.
+
 **Which model writes a consulting answer.** Consulting answers and decks are written on **Accurate**, whatever
 the project's agents run on, because they go to a client: on two test clients' data Balanced got both wrong
 (a figure given the wrong name, a plan that did not add up, a value ten times too large) and Accurate got both

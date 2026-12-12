@@ -29,6 +29,7 @@ import asyncio
 import base64
 import calendar
 import contextlib
+import dataclasses
 import hashlib
 import hmac
 import html
@@ -395,6 +396,11 @@ class Platform:
                             handoff=lambda code, s=slug: self.check_handoff(code, s), profiles=Profiles(self),
                             allowance=lambda s=slug: self.low_words(self.allowance(s)),
                             **self.hub_options)
+        # What waits for a person in the workspace (a permission only they may give, a stuck task) is told to its
+        # owner by email, through the platform's own mail server, where the workspace has no channel of its own.
+        # Nothing else told anyone: #224's request to write its CI workflow waited for days with nobody looking (R14)
+        if not app.state.alerter.on and self.mailer.smtp.get("host") and t.get("owner_email"):
+            app.state.alerter = dataclasses.replace(self.mailer, slack="", teams="", emails=[t["owner_email"]])
         store = app.state.store
         if not store.identity("platform", t["owner_email"]):    # its owner signs in as its admin
             store.link_identity("platform", t["owner_email"], t["owner_email"], t["owner_name"])

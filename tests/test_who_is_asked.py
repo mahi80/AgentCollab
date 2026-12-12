@@ -221,3 +221,43 @@ def test_a_tech_lead_is_asked_to_read_a_change_to_the_documents(admin, agent, hu
     proposed = [m["text"] for m in admin.messages("shop")
                 if m["text"].startswith(f"✏️ Change request #{change['id']}")]
     assert proposed and "@shop-techlead: before a person approves" in proposed[-1] and "@here" in proposed[-1]
+
+
+def test_a_yes_after_the_agent_stopped_waiting_runs_the_task_again_with_it_allowed(admin, agent, hub, hub_app):
+    """#224 asked to write its CI workflow, a protected path that is a person's to allow. Nobody was looking; its
+    agent stopped waiting after a quarter of an hour and blocked the task, the request was withdrawn as "nobody
+    answered in time" an hour later, and the two pull requests that needed CI waited on it for days (R14)."""
+    _, be, _, t, folder = _project(admin, agent)
+    ask = {"command": f"curl -o {folder}/x.json https://example.com/x.json"}
+    a = be.request_permission("Bash", ask, task_id=t["id"], cwd=folder, own=True)
+    assert a["status"] == "pending" and a["detail"].startswith("⚠️ critical")
+    be.complete(t["id"], "Blocked: the permission request timed out after 900 seconds", status="blocked")
+    # an hour on, the request is not withdrawn: the task waits for it, and people are told so once
+    hub_app.state.permission_keeps = 0
+    admin.run_recovery()
+    admin.run_recovery()
+    still = [x for x in admin.approvals() if x["id"] == a["id"]][0]
+    assert still["status"] == "pending" and _mine(hub) == 1
+    told = [m["text"] for m in admin.messages("shop") if "still waits for you" in m["text"]]
+    assert len(told) == 1 and f"Task #{t['id']} stopped for it" in told[0]
+    # a yes now: the task runs again, and what it asked is let through once, without asking anybody
+    admin.decide_permission(a["id"], "allow_once")
+    again = admin.task(t["id"])
+    assert again["status"] in ("open", "claimed") and again["attempts"] == 0
+    got = be.request_permission("Bash", ask, task_id=t["id"], cwd=folder, own=True)
+    assert got["status"] == "approved" and f"answered permission #{a['id']} after the agent" in got["reason"]
+    assert be.request_permission("Bash", ask, task_id=t["id"], cwd=folder, own=True)["status"] == "pending"
+    # another task's agent asking the same is not let through by it
+    t2 = be.claim(task_id=admin.create_task("shop", "Other", requires=["code"])["id"])
+    assert be.request_permission("Bash", ask, task_id=t2["id"], cwd=folder, own=True)["status"] == "pending"
+
+
+def test_a_request_whose_task_has_ended_is_withdrawn_as_before(admin, agent, hub, hub_app):
+    _, be, _, t, folder = _project(admin, agent)
+    a = be.request_permission("Bash", {"command": "curl https://example.com/x"}, task_id=t["id"], cwd=folder,
+                              own=True)
+    be.complete(t["id"], "done without it")
+    hub_app.state.permission_keeps = 0
+    admin.run_recovery()
+    gone = [x for x in admin.approvals() if x["id"] == a["id"]][0]
+    assert gone["status"] == "rejected" and "stopped waiting" in gone["reason"]

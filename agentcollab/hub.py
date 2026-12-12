@@ -6770,14 +6770,68 @@ jobs:
         return out
     app.state.with_an_agent = with_an_agent
 
+    def waiting_on(a: dict) -> dict | None:
+        """The task a permission request holds up after its agent stopped waiting for the answer: blocked or put
+        back for another go, and not finished. None where the agent still waits, or nothing does."""
+        t = store.get_task(a["task_id"]) if a.get("task_id") else None
+        if not t or t["status"] in ("done", "merged", "failed", "dropped", "cancelled"):
+            return None
+        return t if t["status"] in ("blocked", "open") else None
+
+    async def grant_after(a: dict, who: str) -> dict | None:
+        """A yes given after the agent that asked stopped waiting: what it asked becomes allowed once, for its
+        task, and the task runs again. Its next run asks the same and is let through at once."""
+        t = waiting_on(a)
+        if not t or a["status"] != "approved":
+            return None
+        store.remember(HUB, f"grant:{t['id']}", json.dumps({"aid": a["id"], "tool": a["ref"] or "",
+                                                            "options": a["options"] or [], "by": who}))
+        store.forget(HUB, f"parked:{a['id']}")
+        store.note(t["id"], f"{who} allowed permission #{a['id']} after its agent had stopped waiting: it runs "
+                            "again with that allowed")
+        if t["status"] == "blocked":
+            t = await task_changed(store.update_task(
+                t["id"], status="claimed" if t["claimed_by"] else "open", attempts=0,
+                lease_expires=store_lease() if t["claimed_by"] else None))
+        await say(t["room"], f"▶️ Task #{t['id']} runs again: {who} allowed what it asked (permission #{a['id']})"
+                             f" @{t['claimed_by'] or 'here'}", sender=who)
+        return t
+
+    def granted(task_id: int | None, tool: str, data: dict, g) -> dict | None:
+        """A person's yes kept for this task (`grant_after`), when this request is what it was given for. Used
+        once."""
+        kept = store.recall(HUB, f"grant:{task_id}") if task_id else []
+        if not kept:
+            return None
+        grant = json.loads(kept[0]["value"])
+        command = permissions.command_of(data)
+        if grant["tool"] != tool or not (
+                permissions.covered(grant["options"], command, ground=g, tool=tool) if command
+                else permissions.scope(data) in grant["options"]):
+            return None
+        store.forget(HUB, f"grant:{task_id}")
+        return grant
+
     async def hand_to_people() -> int:
         """A request no agent answered within `agent_answer_wait` is put in front of people, once: the agent
         that should have answered is away, busy, or could not decide. Until then nobody was called for it."""
         n = 0
         for a in store.list_approvals("pending"):
             if a["kind"] == "permission" and time.time() - a["created_at"] > app.state.permission_keeps:
-                # the agent that asked gave up long ago (it waits a quarter of an hour): left pending, the request
-                # stood under "Waiting for you" for good, and a yes to it would have allowed nothing
+                # The agent that asked gave up long ago (it waits a quarter of an hour). Where its task waits for
+                # the answer, blocked, the request stays in front of people: a yes to it now runs the task again
+                # with that one thing allowed (`grant_after`). #224's write of its CI workflow was withdrawn as
+                # "nobody answered in time" with nobody told, and its pull requests waited on it for days (R14)
+                held_up = waiting_on(a)
+                if held_up:
+                    if not store.recall(HUB, f"parked:{a['id']}"):
+                        store.remember(HUB, f"parked:{a['id']}", "1")
+                        store.note(held_up["id"], f"waits for a person to answer permission #{a['id']}")
+                        await say(a["room"], f"🔐 Permission #{a['id']} @here still waits for you: "
+                                             f"{a['action'][:140]}. Task #{held_up['id']} stopped for it; allow it "
+                                             "and the task runs again with it allowed.")
+                        await events.emit("approval", a)
+                    continue
                 gone = store.decide_approval(a["id"], HUB, False, "nobody answered in time: the agent that asked "
                                              "stopped waiting, and asks again if it still needs this")
                 await close_permission_task(a["id"], "withdrawn: nobody answered in time")
@@ -6815,6 +6869,12 @@ jobs:
         level, why = permissions.tier(body.tool, body.input, ground=g)
         line = (f"{body.tool}: {permissions.describe(body.tool, body.input, g.inside)}"   # what a person reads
                 if permissions.command_of(body.input) else permissions.summary(body.tool, body.input))
+        if grant := granted(body.task_id, body.tool, body.input, g):
+            await log(me["name"], "permission.granted", f"approval:{grant['aid']}", {"what": line[:200]})
+            return {"id": None, "kind": "permission", "room": room, "action": line, "rule": None,
+                    "status": "approved", "decided_by": grant["by"], "tier": level,
+                    "reason": f"allowed by {grant['by']}, who answered permission #{grant['aid']} after the agent "
+                              "had stopped waiting"}
         # a critical request goes to a person every time: no standing answer covers it
         rule = None if level == permissions.CRITICAL else store.find_rule(
             me["name"], room, body.tool, permissions.command_of(body.input), ground=g)
@@ -7009,6 +7069,8 @@ jobs:
         said = permissions.SAID.get(body.decision, body.decision)
         await close_permission_task(aid, f"answered by {me['name']}: {said}")
         await events.emit("approval", a)
+        store.forget(HUB, f"parked:{aid}")
+        await grant_after(a, me["name"])        # its agent stopped waiting: the task runs again with it allowed
         always = f" from now on ({rule['pattern'] or rule['tool']})" if rule else ""
         await say(a["room"], f"🔐 Permission #{aid} {'allowed ✅' if a['status'] == 'approved' else 'denied ⛔'}"
                              f"{always} @{a['requester']}" + (f": {body.message}" if body.message else ""),

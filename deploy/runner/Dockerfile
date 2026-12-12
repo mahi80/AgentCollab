@@ -52,6 +52,10 @@ RUN if [ -n "${HERMES_VERSION}" ]; then \
       && ln -s /opt/hermes/bin/hermes /usr/local/bin/hermes; \
     fi
 
+# and Hermes started as a worker starts it, `hermes acp`, has to answer ACP's first question
+COPY deploy/runner/hermes_check.py /usr/local/lib/hermes_check.py
+RUN if [ -n "${HERMES_VERSION}" ]; then cd /tmp && python /usr/local/lib/hermes_check.py /opt/hermes/bin/hermes; fi
+
 WORKDIR /opt/agentcollab/src
 COPY pyproject.toml README.md ./
 COPY agentcollab ./agentcollab
