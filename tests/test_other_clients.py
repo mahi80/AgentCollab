@@ -530,3 +530,51 @@ def test_the_two_kits_are_the_same_data_every_time():
     assert sums == {"meridian": "8ff899493e6513ef7af72527bd442162", "kaveri": "f704c7a160bc845a48d01bfae728dede"}
     assert kits.meridian()["area"] and "70%" in kits.kaveri()["question"]
 
+
+# ---------- what the tester's run of the two kits showed (R24, 0.82.38) ----------
+
+def test_a_gain_larger_than_all_of_them_are_worth_is_said_and_written_once_more():
+    """The plant's answer on the usual model: "₹73 crore at stake" from a formula of seven factors, which no check
+    could work out, and no note at all. Its 356,000 parts here are worth ₹49.84 lakh."""
+    made = "\n".join(f"W{w:02d} | P-0{1 + w % 3} | {40000 + 1000 * w} | {900 + 10 * w}" for w in range(1, 9))
+    plant = PLANT + f"\n\n--- Sheet Production (9 rows) ---\nWeek | Machine | Parts made | Parts scrapped\n{made}"
+    _, _, totals = sums_of(plant)
+    valued = figures.unit_values(plant)
+    assert why(figures.beyond("# Reach 70% OEE: ₹7.3 crore at stake", valued, totals)) == [
+        "₹7.3 crore is more than three times what all the good parts in the client's data are worth (Parts made "
+        "356,000 × ₹14 = ₹49.84 lakh in sheet Production)"]
+    for right in ("# Reach 70% OEE: worth ₹9.8 lakh a year", "Revenue of ₹22 crore is at stake.",
+                  "The press line costs ₹3 crore to replace.", "The owner asked about ₹5 crore."):
+        assert figures.beyond(right, valued, totals) == [], right
+    assert figures.beyond("# ₹7.3 crore at stake", {}, totals) == []
+    wrong = "# Reach 70% OEE: ₹7.3 crore at stake\n\n## Recommendation\n- SMED on the presses [P1]\n- Norms [1]\n"
+    calls, told = [], []
+    text = research.on_hub({**CFG, "second": "careful/model"}, "How do we reach 70% OEE?", SCOPE,
+                           two_writers(wrong, wrong.replace("₹7.3 crore", "₹7.3 lakh"), calls), told=told,
+                           project=[("Kaveri data (doc)", plant)])
+    assert "₹7.3 lakh at stake" in text and told[0].startswith("It was written a second time")
+    # with no second writer it is said
+    text = research.on_hub(CFG, "How do we reach 70% OEE?", SCOPE, model(wrong, None),
+                           project=[("Kaveri data (doc)", plant)])
+    assert "is more than three times what all the good parts in the client's data are worth" in text
+
+
+def test_points_that_are_counted_shares_multiplied_and_a_share_of_two_amounts():
+    # so many points, each worth so many parts: right as written, and said a hundred times out (the plant, Accurate)
+    assert figures.working("Speed: 8 points × 551,600 × ₹14 = ₹6.2 crore a year") == []
+    assert why(figures.working("Speed: 8 points × 551,600 × ₹14 = ₹62 crore a year")) == [
+        "8 points × 551,600 × ₹14 comes to ₹6.18 crore, and the line says ₹62 crore: ten times apart, so one of the "
+        "two is wrong"]
+    assert figures.working("1.8 points × 318.46 MMSCM = 5.73 MMSCM") == []              # points of a share, as before
+    assert len(figures.working("1.8 points × 318.46 MMSCM = 57.3 MMSCM")) == 1
+    # the plant on the usual model: its target's three parts do not multiply to the target
+    assert why(figures.working("Target: 92% × 85% × 99.2% = 70%")) == [
+        "92% × 85% × 99.2% comes to 77.6%; the line says 70%"]
+    assert figures.working("84.3% × 84.3% × 98.5% = 70.0%") == []
+    # the bank on Accurate: the two amounts are right and the share said of them is not
+    assert why(figures.working("The 31-90 day buckets are 39% of the gap (₹143.6 crore of ₹196.8 crore)")) == [
+        "₹143.6 crore of ₹196.8 crore is 73.0%; the line says 39%"]
+    for right in ("The 31-90 day buckets are 73% of the gap (₹143.6 crore of ₹196.8 crore)",
+                  "65% of repair hours (505 of 776)", "41 of 156 (26%) meters", "Between 30% and 40% (see 3 of 9)"):
+        assert figures.working(right) == [], right
+

@@ -563,6 +563,43 @@ _A_SUM_CELL = re.compile(r"(?:about\s+|around\s+|roughly\s+|~|≈)?(?:₹|Rs\.?|
                          r"|annuali[sz]ed|(?:over|in)\s+\d+\s+(?:weeks|months)))?", re.I)
 
 
+_POINTS_WORD = re.compile(r"\d\s*(?:percentage\s+)?(?:points?|pts?|pp)\b", re.I)
+_SHARES_TIMES = re.compile(r"((?:\d+(?:\.\d+)?\s*%\s*[×x*]\s*)+\d+(?:\.\d+)?\s*%)\s*(?:=|≈)\s*(?:about\s+|~)?"
+                           r"(\d+(?:\.\d+)?)\s*%")
+_SHARE_OF_TWO = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)\s*%(?!\s*(?:to|-|–)\s*\d)[^()%=;.]{0,70}\(\s*([^()]{1,30}?)\s+"
+                           r"(?:out\s+)?of\s+([^()]{1,30}?)\s*\)")
+# what is gained, as against what is sold or spent
+_A_GAIN = re.compile(r"\b(?:at stake|worth|contribution|recover\w*|gain\w*|benefit\w*|saving\w*|value|unlock\w*|upside"
+                     r"|loss(?:es)?|lost)\b", re.I)
+_NOT_A_GAIN = re.compile(r"\b(?:revenue|turnover|sales|capex|invest\w*|cost\w*|spend\w*|budget|price)\b", re.I)
+
+
+def beyond(text: str, valued: dict[str, tuple[float, str]] | None, totals: list[dict]) -> list[dict]:
+    """A gain said in rupees that is more than three times what all of them in the client's data are worth: the
+    plant's "₹73 crore at stake" and "total loss ₹164.6 crore", where its 15.8 million good parts at ₹14 come to
+    ₹22.15 crore (0.82.38: no line of it showed a product the checks could work out). Only of a line that speaks
+    of a gain or a loss and not of sales or spending. Said, not changed."""
+    out: list[dict] = []
+    for noun, (one, named) in (valued or {}).items():
+        mine = [t for t in totals if re.search(rf"\b{re.escape(noun)}", t["name"], re.I)
+                and rupees_in(t["unit"]) is None and t["total"] > 0]
+        if not mine:
+            continue
+        most = max(mine, key=lambda t: t["total"])
+        whole = most["total"] * one
+        for i, line in enumerate(text.splitlines()):
+            if not _A_GAIN.search(line) or _NOT_A_GAIN.search(line):
+                continue
+            for m in _RS.finditer(line):
+                v = _n(m.group(1)) * SCALE[m.group(2).lower().rstrip(".")]
+                if v > 3 * whole and not any(o["line"] == i for o in out):
+                    out.append({"line": i, "at": None, "new": None, "say": True, "msg": (
+                        f"{' '.join(m.group(0).split())} is more than three times what all the {named}s in the "
+                        f"client's data are worth ({most['name']} {_amount(most['total'])} × ₹{_amount(one)} = "
+                        f"{_rupees(whole)} in sheet {most['sheet']}): \"{line.strip()[:160]}\"")})
+    return out
+
+
 def _so_many(noun: str) -> re.Pattern:
     """So many of a thing, as a line counts them: "5.2 million good parts", "394k parts", "3,483,600 more parts"."""
     return re.compile(r"(?<![A-Za-z.\d₹/])(?<![A-Za-z]-)(?P<n>\d[\d,]*(?:\.\d+)?)\s*(?P<scale>k|thousand|lakh|lac"
@@ -676,8 +713,42 @@ def working(text: str, valued: dict[str, tuple[float, str]] | None = None) -> li
             shown, comes, kind = got
             said = _value(result)[0]
             k = _apart_by(said, comes)
+            # "8 points × 551,600 × ₹14 = ₹6.2 crore": so many points, each worth so many parts, is no share of
+            # anything. Where the product holds with the points counted, the line is right (0.82.38: a right line
+            # of the plant's answer was said to be a hundred times out); where it is out either way, it is said
+            # by the reading it is nearer to
+            counted = comes * 100 ** len(_POINTS_WORD.findall(shown))
+            if counted != comes:
+                if 0.75 <= said / counted <= 1.33:
+                    continue
+                if not k and not 0.75 <= said / comes <= 1.33 and _apart_by(said, counted):
+                    comes, k = counted, _apart_by(said, counted)
             if k or (k is None and 0.1 < said / comes < 10 and not 0.75 <= said / comes <= 1.33):
                 add(i, shown, comes, kind, " ".join(result.group(0).split()), k, result.start())
+        # shares multiplied into a share: "92% × 85% × 99.2% = 70%" comes to 77.6%
+        for m in _SHARES_TIMES.finditer(line):
+            terms = [float(x) for x in re.findall(r"(\d+(?:\.\d+)?)\s*%", m.group(1))]
+            comes = 100.0
+            for t in terms:
+                comes *= t / 100
+            said = float(m.group(2))
+            if len(terms) > 1 and abs(comes - said) > max(1.0, 0.02 * comes):
+                note(i, f"{' × '.join(f'{t:g}%' for t in terms)} comes to {comes:.1f}%; the line says {said:g}%",
+                     f"{said:g}%", m.start())
+        # a share with the two amounts it is a share of beside it: "39% of the gap (₹143.6 crore of ₹196.8 crore)"
+        for m in _SHARE_OF_TWO.finditer(line):
+            a, b = _TOKEN.fullmatch(m.group(2).strip()), _TOKEN.fullmatch(m.group(3).strip())
+            if not a or not b:
+                continue
+            (x, kx), (y, ky) = _value(a), _value(b)
+            if kx == "plain" and ky != "plain":         # "(143.6 of ₹196.8 crore)": the first in the second's unit
+                x *= y / _n(b["num"])
+            elif kx != ky:
+                continue
+            said = float(m.group(1))
+            if y > 0 and x <= y and abs(100 * x / y - said) > max(1.5, 0.03 * said):
+                note(i, f"{' '.join(m.group(2).split())} of {' '.join(m.group(3).split())} is {100 * x / y:.1f}%; the "
+                        f"line says {said:g}%", f"{said:g}%", m.start())
         for br in re.finditer(r"\(([^()=]*(?:×|\*)[^()=]*)\)", line):   # "₹1.2 crore capex (₹7.5 lakh/station × 156)"
             before = list(_TOKEN.finditer(line, max(0, br.start() - 45), br.start()))
             if not before or re.search(r"[\d,.;:()]", line[before[-1].end():br.start()]) \

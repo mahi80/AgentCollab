@@ -834,7 +834,8 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
 
     def wrong_in(text: str) -> tuple[list[dict], list[dict]]:
         return (figures.money(text, prices or figures.prices_in(text), anchors, aim),
-                figures.group_checks(text, groups) + figures.scale_checks(text, scale, known))
+                figures.group_checks(text, groups) + figures.scale_checks(text, scale, known)
+                + figures.beyond(text, valued, totals))
 
     def left(text: str) -> int:
         return sum(map(len, wrong_in(text)))
@@ -847,7 +848,9 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
         shown = [p for p in figures.working(text, valued)
                  if "times apart" in p["msg"] and ("stands in the title" in p["msg"] or p["line"] == title)]
         scaled = figures.scale_checks(text, scale, known)
-        return len(shown) + (len(scaled) if len(scaled) >= 3 or any(p["line"] == title for p in scaled) else 0)
+        over = [p for p in figures.beyond(text, valued, totals) if p["line"] == title]
+        return len(shown) + len(over) + (len(scaled) if len(scaled) >= 3
+                                         or any(p["line"] == title for p in scaled) else 0)
 
     def by_arithmetic(text: str) -> tuple[str, list[str]]:
         """What arithmetic and the client's data can put right, put right: a rupee figure, then the lines that
