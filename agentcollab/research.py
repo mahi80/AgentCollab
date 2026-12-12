@@ -839,6 +839,16 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
     def left(text: str) -> int:
         return sum(map(len, wrong_in(text)))
 
+    def tenfold(text: str) -> int:
+        """In how many places a document is ten or a hundred times out where it matters most: a sum its own
+        working does not come to that also stands in the title, a total of the client's data at ten times its
+        size in the title, or three such totals anywhere. 0 where there is none of that."""
+        title = next((i for i, ln in enumerate(text.splitlines()) if ln.strip()), 0)
+        shown = [p for p in figures.working(text, valued)
+                 if "times apart" in p["msg"] and ("stands in the title" in p["msg"] or p["line"] == title)]
+        scaled = figures.scale_checks(text, scale, known)
+        return len(shown) + (len(scaled) if len(scaled) >= 3 or any(p["line"] == title for p in scaled) else 0)
+
     def by_arithmetic(text: str) -> tuple[str, list[str]]:
         """What arithmetic and the client's data can put right, put right: a rupee figure, then the lines that
         repeat it; then the share the largest of a grouping hold, each on its own and only if the document is left
@@ -999,6 +1009,27 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                 text = _body(again.get("content"))
             if not text:
                 raise RuntimeError("the model wrote nothing")
+        if cfg.get("second") and cfg["second"] != cfg["model"] and (out := tenfold(text)):
+            # The headline sum is ten times what the document's own working, or the client's data, comes to. The
+            # checks can say so and cannot put it right: every sum derived from it is out as well. The same
+            # prompt is given once to the more careful model, and its document is kept if it has none of this
+            if alive:
+                alive(f"the document's sums are ten times out ({out} place(s), the title among them or three "
+                      "totals): writing it once more on the Accurate model")
+            try:
+                again = _ask(client, {**cfg, "model": cfg["second"]}, write, max_tokens=room_for)
+                second = _body(again.get("content"))
+            except Exception as e:  # noqa: BLE001  the first document stands, with its note
+                second = ""
+                if alive:
+                    alive(f"the second writing failed ({' '.join(str(e).split())[:120]}): the first is kept")
+            if second and not again["cut"] and not tenfold(second):
+                text = second
+                if told is not None:
+                    told.append("It was written a second time, on the Accurate model: the first had its headline "
+                                "sum ten times out.")
+            elif second and alive:
+                alive("the second writing was no better: the first is kept")
         bad, off = wrong_in(text)
         away = [] if keep_abroad else _foreign_lines(text, home)
         put: list[str] = []

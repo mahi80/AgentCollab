@@ -15,6 +15,10 @@ is given every sum; the rows of a small kind are named; a sheet of month ends is
 measure (a member under another group, a list longer than its count) is checked for any client."""
 from __future__ import annotations
 
+import json
+
+import httpx
+
 from agentcollab import extract, figures, research
 from tests.test_retest_08218_fixes import CFG, SCOPE, model, workbook
 
@@ -450,3 +454,79 @@ def test_the_top_ten_by_something_else_are_not_the_top_ten_by_the_loss():
         assert checks(by_loss) == ["The 10 largest in DRS by difference sit in West (6), Industrial Belt (3), North "
                                    "(1); none of them is in South"], by_loss
     assert checks("The 10 worst DRS are in West, Industrial Belt and North.") == []
+
+
+# ---------- the headline sum ten times out: written once more, on the more careful model ----------
+
+def two_writers(first: str, second: str, calls: list) -> httpx.MockTransport:
+    """The hub's model writes `first`; the project's second writer, asked for by name, writes `second`."""
+    def answer(r: httpx.Request) -> httpx.Response:
+        body = json.loads(r.content)
+        calls.append(body)
+        if body.get("plugins"):
+            return httpx.Response(200, json={"choices": [{"message": {"content": "- Norms [x]", "annotations": [
+                {"type": "url_citation", "url_citation": {"url": "https://x.example/oee", "title": "OEE norms",
+                                                          "content": "India"}}]}}]})
+        return httpx.Response(200, json={"choices": [{"message": {
+            "content": second if body["model"] == "careful/model" else first}}]})
+    return httpx.MockTransport(answer)
+
+
+RIGHT_PLAN = PLAN.replace("₹73 crore", "₹7.3 crore").replace("₹73.1 crore", "₹7.31 crore").replace(
+    "₹1.07 cr", "₹10.7 lakh")
+
+
+def test_a_headline_sum_ten_times_out_is_written_once_more_on_the_second_model():
+    calls, told, notes = [], [], []
+    text = research.on_hub({**CFG, "second": "careful/model"}, "How do we reach 70% OEE?", SCOPE,
+                           two_writers(PLAN, RIGHT_PLAN, calls), alive=notes.append, told=told,
+                           project=[("Kaveri data (doc)", PLANT)])
+    assert "worth ₹7.3 crore over 9 months" in text and "₹73" not in text and "Figures to check" not in text
+    assert told == ["It was written a second time, on the Accurate model: the first had its headline sum ten times "
+                    "out."]
+    writers = [b["model"] for b in calls if not b.get("plugins")]
+    assert writers == [CFG["model"], "careful/model"]
+    assert calls[-1]["messages"] == [b for b in calls if not b.get("plugins")][0]["messages"]   # the same prompt
+    assert any(n.startswith("the document's sums are ten times out (2 place(s)") for n in notes)
+
+
+def test_the_first_document_stands_where_the_second_is_no_better_or_there_is_none():
+    # a second writing with the same slip: the first is kept, with its note
+    calls, told = [], []
+    text = research.on_hub({**CFG, "second": "careful/model"}, "How do we reach 70% OEE?", SCOPE,
+                           two_writers(PLAN, PLAN, calls), told=told, project=[("Kaveri data (doc)", PLANT)])
+    assert "worth ₹73 crore" in text and "The same sum also stands in the title" in text
+    assert told == ["3 figures could not be settled: see “Figures to check” at the end of the document."]
+    # no second model (a hub of one's own, or a project already on Accurate): asked once, as before
+    calls = []
+    research.on_hub(CFG, "How do we reach 70% OEE?", SCOPE, two_writers(PLAN, RIGHT_PLAN, calls),
+                    project=[("Kaveri data (doc)", PLANT)])
+    assert len([b for b in calls if not b.get("plugins")]) == 1
+    # a slip that does not reach the title is said, and costs no second writing
+    calls, side = [], RIGHT_PLAN.replace("₹10.7 lakh", "₹1.07 cr")
+    text = research.on_hub({**CFG, "second": "careful/model"}, "How do we reach 70% OEE?", SCOPE,
+                           two_writers(side, RIGHT_PLAN, calls), project=[("Kaveri data (doc)", PLANT)])
+    assert len([b for b in calls if not b.get("plugins")]) == 1 and "76,336 parts at ₹14" in text
+
+
+def test_three_totals_ten_times_out_are_written_once_more():
+    wrong = ("# NPA\n\n## Where it stands today\n| Measure | Value |\n|---|---|\n| Loans outstanding | ₹6,716 crore |\n"
+             "| Gross NPA | ₹448.0 crore |\n| Fresh slippages | ₹125.1 crore |\n\n## Recommendation\n- Fill the six "
+             "vacant posts first [P1]\n- Norms [1]\n")
+    right = wrong.replace("₹6,716", "₹671.6").replace("₹448.0", "₹44.80").replace("₹125.1", "₹12.51")
+    calls, told = [], []
+    text = research.on_hub({**CFG, "second": "careful/model"}, "Where do the bad loans come from?", SCOPE,
+                           two_writers(wrong, right, calls), told=told, project=[("Meridian data (doc)", bank())])
+    assert "₹671.6 crore" in text and "Figures to check" not in text and told[0].startswith("It was written a second")
+
+
+def test_the_two_kits_are_the_same_data_every_time():
+    """The answer keys and every dry run rest on these rows: a word changed in the generator changes them."""
+    import hashlib
+
+    from agentcollab import kits
+    sums = {k: hashlib.md5(kits.text(getattr(kits, k)()["sheets"]).encode(), usedforsecurity=False).hexdigest()
+            for k in ("meridian", "kaveri")}
+    assert sums == {"meridian": "8ff899493e6513ef7af72527bd442162", "kaveri": "f704c7a160bc845a48d01bfae728dede"}
+    assert kits.meridian()["area"] and "70%" in kits.kaveri()["question"]
+

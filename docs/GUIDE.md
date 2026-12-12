@@ -503,7 +503,16 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   said when a power of ten apart. A capital M at a number is a million (`5.22M × ₹14 = ₹73.1 crore`). A sum that
   a line's working shows to be ten or a hundred times out is looked for in the rest of the document, and the
   note says where else it stands, the title first (`The same sum also stands in the title and 1 other line`):
-  the title has no count beside it, and is what the client reads first. **Names** (`figures.group_checks`): a member under a group
+  the title has no count beside it, and is what the client reads first. **Written once more** (`research.on_hub`,
+  `hub.on_mode`): on the platform, a project that is not on Accurate has it as a second writer. Where the first
+  document has such a sum in its title, or a client's total at ten times its size there, or three such totals
+  anywhere, the same prompt goes once to the second model and its document is kept if it has none of that; the
+  task's result says so, and the run is charged at that model's rate. A slip in a side line is said and costs no
+  second writing. The checks can say a headline is ten times out and cannot put it right: every sum derived from
+  it is out as well. **The two test clients** are in the package: `agentcollab/kits.py` makes their data the same
+  way every time (the tests hold the checksums), `python -m agentcollab.kits_build <folder>` writes each kit with
+  its answer key (needs openpyxl), and `python -m agentcollab.kits_dry meridian balanced` on a running platform
+  asks the hub a kit's question with nothing saved and prints what the answer has. **Names** (`figures.group_checks`): a member under a group
   that is not its own and a list longer than its count are said for any grouping whose names are three
   characters or more (branches in regions, machines on lines; not shifts A, B and C). Amounts, shares and
   rankings are checked for gas alone: in a loan book the check cannot know whether a sentence ranks by the loans

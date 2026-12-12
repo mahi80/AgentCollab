@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentcollab"
-version = "0.82.38"
+version = "0.82.39"
 description = "Your own AI consulting and delivery team on your own server: agents of any vendor plan, build and review; you approve what matters"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -79,6 +79,11 @@ ignore = ["B008"]
 "tests/*" = ["S101", "S603", "S607", "S105", "S106", "PLW1510", "RUF015"]
 "examples/**/test_*.py" = ["S101", "S310", "S603", "S607"]
 "examples/**/conftest.py" = ["S101"]
+# the two test clients' data: long rows of made-up figures, drawn with a seeded generator; a word changed there
+# changes the kits (tests/test_other_clients.py holds their checksums)
+"agentcollab/kits.py" = ["E501", "S311", "B007", "UP031", "UP032"]
+"agentcollab/kits_build.py" = ["E501", "UP031", "B905", "F841", "F541", "I001"]
+"agentcollab/kits_dry.py" = ["T201"]
 
 [tool.pylint.format]
 max-line-length = 120

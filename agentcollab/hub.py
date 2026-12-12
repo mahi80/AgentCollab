@@ -4356,8 +4356,7 @@ jobs:
         if not cfg:
             return False
         mode = store.require_workspace(t["workspace"]).get("model") or credits.DEFAULT_MODE
-        if mode != credits.DEFAULT_MODE and "openrouter" in cfg["url"]:
-            cfg = {**cfg, "model": credits.MODES[mode]["open"], "search_model": cfg["model"]}     # as when asked
+        cfg = on_mode(cfg, mode)        # as when asked
         u = store.update_task(t["id"], status="claimed", claimed_by=HUB, lease_expires=time.time() + 3600,
                               result=HUB_JOB.sub("", ALLOWANCE_UNTIL.sub("[allowance freed up]", t["result"])))
         await task_changed(u)
@@ -4519,11 +4518,7 @@ jobs:
                 hub_does = "deck" in kinds or hub_answers(name)
                 cfg, job = (await asyncio.to_thread(research_here) if hub_does else None), research_on_hub
             mode = store.require_workspace(name).get("model") or credits.DEFAULT_MODE
-            if cfg and mode != credits.DEFAULT_MODE and "openrouter" in cfg["url"]:
-                # the project's chosen model writes; the searches stay on the hub's own. On Accurate the web
-                # searches cost ten times the writing (a dry run: $1.21 of $1.33, Claude Sonnet reading every page
-                # it found), and what they bring back is the same pages
-                cfg = {**cfg, "model": credits.MODES[mode]["open"], "search_model": cfg["model"]}
+            cfg = on_mode(cfg, mode) if cfg else cfg
             if cfg:                                   # the hub does it itself, on its own model
                 t = store.update_task(t["id"], status="claimed", claimed_by=HUB, lease_expires=time.time() + 3600)
                 run = asyncio.create_task(job(t["id"], cfg))
@@ -4543,6 +4538,20 @@ jobs:
                             + ("." if campaign else "; the answer will be in Documents."), sender=HUB)
             made.append(t)
         return {**made[0], "also": [t["id"] for t in made[1:]]}
+
+    def on_mode(cfg: dict, mode: str) -> dict:
+        """The hub's model set up for a project's chosen models. The chosen model writes; the searches stay on the
+        hub's own: on Accurate the web searches cost ten times the writing (a dry run: $1.21 of $1.33, Claude
+        Sonnet reading every page it found), and what they bring back is the same pages. A project that is not on
+        Accurate gets it as a second writer, for the one case research.on_hub asks it: a document whose headline
+        sum its own working shows to be ten times out (the plant's "₹48.7 crore" for ₹4.87 crore, 0.82.38)."""
+        if "openrouter" not in cfg["url"]:
+            return cfg
+        if mode != credits.DEFAULT_MODE and mode in credits.MODES:
+            cfg = {**cfg, "model": credits.MODES[mode]["open"], "search_model": cfg["model"]}
+        if mode != "accurate":
+            cfg = {**cfg, "second": credits.MODES["accurate"]["open"]}
+        return cfg
 
     swarm_seen: dict = {"at": 0.0, "cfg": None}
 

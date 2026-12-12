@@ -166,7 +166,9 @@ sheet's totals at ten times its size ("Loans outstanding ₹18,446 crore", where
 something is worth ("Contribution: 14 rupees per good part"), the model is given what a lakh and a million of them
 come to, and a line that ties so many of them to a sum ten times off ("5.2 million good parts (₹73 crore)") is
 listed too, with where else that sum stands in the document ("also in the title and 1 other line"): look there
-first, the title is what a client reads. A branch said under a region that is not its own, or "the 9 machines" followed by ten names, is said as
+first, the title is what a client reads. On Fast or Balanced, an answer whose headline sum is ten times out
+is written once more on the Accurate model before you see it, and the task's result says so; that one answer
+costs what an Accurate answer costs. A branch said under a region that is not its own, or "the 9 machines" followed by ten names, is said as
 for stations and zones. Two things are not checked for such data: which branches, products or machines are the
 largest, and what share of a total they hold. For gas Vajra knows the loss is what a sentence ranks; in a loan book
 it cannot tell whether "the largest branches" means by loans or by bad loans. Read those lines against the sheet.
