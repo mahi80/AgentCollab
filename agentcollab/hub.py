@@ -4325,6 +4325,11 @@ jobs:
             cost = spent(0)
             if cost and hosted:
                 told.append(f"It used about {cost:,} credits.")
+                # which model wrote it, since the project's own model no longer says (0.82.41: the tester could
+                # not tell from a task which model an answer was written on)
+                mode = next((k for k, v in credits.MODES.items() if v["open"] == cfg.get("model")), "")
+                if mode and not any(x.startswith("It was written a second time") for x in told):
+                    told.append(f"It was written on the {mode.capitalize()} model.")
             said, more = research.summary(text), " ".join(told)
             if more:        # how it was done is said whole; what the answer says gives way, at a word
                 said = (coach.cut(said, max(40, 598 - len(more))) + " " + more).strip()

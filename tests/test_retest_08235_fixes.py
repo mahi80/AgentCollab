@@ -485,3 +485,5 @@ def test_what_an_answer_of_the_hubs_used_is_kept_with_its_task(database, tmp_pat
             # run on the hub's own model (an unknown model's rate is 1); the answer is written on Accurate (0.82.41)
             wrote = credits.of(11500, credits.MODES[credits.CONSULT_MODE]["open"])
             assert (f"It used about {1500 * calls + wrote:,} credits." in done["result"]) is hosted
+            # and which model wrote it, where the project's own model no longer says (0.82.42)
+            assert ("It was written on the Accurate model." in done["result"]) is hosted

@@ -423,7 +423,7 @@ def put_right(text: str, problems: list[dict]) -> tuple[str, list[str]]:
 # Which side is wrong is no matter of arithmetic either: in #263 it was the 120 SCM a month, not the 1.99 MMSCM it
 # was said to give. So nothing here is put right. It is said, for the person whose answer it is to settle.
 _SCALES = {"lakh": 1e5, "lac": 1e5, "crore": 1e7, "cr": 1e7, "million": 1e6, "mn": 1e6, "billion": 1e9, "bn": 1e9}
-# a number as a line of working writes it: "₹7.5 lakh", "69k", "5.22M" (a million, as a capital M at the number:
+# a number as a line of working writes it: "₹7.5 lakh", "69k", "5.22M" or "22.7 MM" (a million, as a capital M:
 # read as a bare 5.22, "5.22M × ₹14 = ₹73.1 crore" passed for right), "30%", "466 SCM", "318.46 MMSCM", "156". Not
 # the number in a name ("DRS-063", "T4S", "FY26", "4 M-02 stops")
 # A share is written "30%", and as often in words: "1.8 points × 318.46 MMSCM = 5.73 MMSCM" is 1.8% of it (read as
@@ -431,7 +431,8 @@ _SCALES = {"lakh": 1e5, "lac": 1e5, "crore": 1e7, "cr": 1e7, "million": 1e6, "mn
 _TOKEN = re.compile(r"(?P<cur>₹|\bRs\.?|\bINR)?\s*(?<![A-Za-z.\d])(?<![A-Za-z]-)(?P<num>\d[\d,]*(?:\.\d+)?)"
                     r"(?:\s*(?P<bps>bps\b|basis\s+points?\b)"
                     r"|\s*(?P<pct>%(?:\s*points?\b)?|percentage\s+points?\b|points?\b|pts?\b|pp\b|per\s?cent\b)"
-                    r"|(?P<k>k)\b|\s?(?P<m>(?-i:M))\b(?![-/]?\d)|\s*(?P<scale>lakh|lac|crore|cr|million|mn|billion|bn)\b)?"
+                    r"|(?P<k>k)\b|\s?(?P<m>(?-i:MM?))\b(?![-/]?\d)"
+                    r"|\s*(?P<scale>lakh|lac|crore|cr|million|mn|billion|bn)\b)?"
                     r"(?:\s*(?P<vol>MMSCMD?|SCM)\b)?", re.I)
 _TIMES_SIGN = re.compile(r"\s*(?:×|\*)\s*|(?<=[\d%k)])\s+x\s+(?=[₹\d(])", re.I)
 _CHAIN_START = re.compile(r"[.;!?]\s|\||→|=|:\s|\(|—|–\s")
@@ -464,7 +465,8 @@ _IS_THEN = re.compile(r"\s*(?:/\s*(?:yr|year|annum)|a year|per year)?(?:\s+(?!is
 # "the gap falls from 24.48% to 16.20% on ₹254.4 crore of demand (₹6,228 lakh ÷ 24.48%)": a rate that moves, on what
 # it is a rate of, and where that came from. Read as "16.20% of ₹254.4 crore is ₹6,228 lakh", a line that was right
 # was said not to come to what it says (the bank's answer on the Accurate model, 0.82.37)
-_TO_A_RATE = re.compile(r"\bfrom\s+(?:about\s+|~)?\d+(?:\.\d+)?\s*%\s+(?:down\s+|up\s+)?to\s+(?:about\s+|~|under\s+)?$",
+_TO_A_RATE = re.compile(r"\bfrom\s+(?:about\s+|~)?\d+(?:\.\d+)?\s*%\s+(?:down\s+|up\s+)?to(?:wards?)?"
+                        r"\s+(?:about\s+|~|under\s+)?$",
                         re.I)
 _DIVIDED = re.compile(r"\s*(?:÷|/(?=\s*[\d₹(]))")
 # "= 5.8 MMSCM/yr; 50% recoverable → 0.5 MMSCM": an amount, the share of it that can be had, and what that is said
@@ -557,7 +559,7 @@ _OF_ONE = re.compile(r"\s*(?:/|per\s+|a\s+|each\b)\s*(?!\d|years?\b|yr\b|annum\b
 
 # a cell of a table that is a count and no more ("5.22 million", "~394k", "3,483,600"), and one that is a sum
 _A_COUNT = re.compile(r"(?:about\s+|around\s+|roughly\s+|~|≈|\+)?(?P<n>\d[\d,]*(?:\.\d+)?)\s*"
-                      r"(?:(?P<m>(?-i:M))\b|(?P<scale>k|thousand|lakh|lac|million|mn|crore|cr)\b)?", re.I)
+                      r"(?:(?P<m>(?-i:MM?))\b|(?P<scale>k|thousand|lakh|lac|million|mn|crore|cr)\b)?", re.I)
 _A_SUM_CELL = re.compile(r"(?:about\s+|around\s+|roughly\s+|~|≈)?(?:₹|Rs\.?|INR)\s*(?P<t>\d[\d,]*(?:\.\d+)?)\s*"
                          r"(?P<scale>lakh|lac|crore|cr|million|mn)?(?:\s*(?:a year|per year|/\s*(?:yr|year)|p\.?a\.?"
                          r"|annuali[sz]ed|(?:over|in)\s+\d+\s+(?:weeks|months)))?", re.I)
@@ -603,7 +605,7 @@ def beyond(text: str, valued: dict[str, tuple[float, str]] | None, totals: list[
 def _so_many(noun: str) -> re.Pattern:
     """So many of a thing, as a line counts them: "5.2 million good parts", "394k parts", "3,483,600 more parts"."""
     return re.compile(r"(?<![A-Za-z.\d₹/])(?<![A-Za-z]-)(?P<n>\d[\d,]*(?:\.\d+)?)\s*(?P<scale>k|thousand|lakh|lac"
-                      r"|million|mn|m|crore|cr)?\s+(?:(?:more|additional|extra|good|saleable|finished|net|of)\s+){0,2}"
+                      r"|million|mn|mm|m|crore|cr)?\s+(?:(?:more|additional|extra|good|saleable|finished|net|of)\s+){0,2}"
                       + re.escape(noun) + r"(?:s|es)?\b", re.I)
 
 
@@ -842,7 +844,8 @@ def working(text: str, valued: dict[str, tuple[float, str]] | None = None) -> li
                 said = _THE_SUM.match(line, tie.end()) if tie else None
                 if not said or _OF_ONE.match(line, said.end()):
                     continue
-                n = _n(many["n"]) * {"k": 1e3, "thousand": 1e3, "m": 1e6, "mn": 1e6, "million": 1e6, **_SCALES}.get(
+                n = _n(many["n"]) * {"k": 1e3, "thousand": 1e3, "m": 1e6, "mm": 1e6, "mn": 1e6, "million": 1e6,
+                                     **_SCALES}.get(
                     (many["scale"] or "").lower(), 1.0)
                 rupees = _n(said["t"]) * _SCALES.get((said["scale"] or "").lower(), 1.0)
                 if k := _apart_by(rupees, n * one):

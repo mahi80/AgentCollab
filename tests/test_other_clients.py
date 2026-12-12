@@ -586,3 +586,18 @@ def test_what_the_hub_writes_for_a_client_is_written_on_accurate():
         "accurate", "accurate", "accurate", "accurate", "fast"]
     assert credits.DEFAULT_MODE == "balanced"       # agents' own work is as it was
 
+
+# ---------- what the tester's run on 0.82.41 showed (R25) ----------
+
+def test_a_rate_moving_towards_another_and_millions_written_mm():
+    """The bank (Accurate): "the gap from 24.5% towards 16.2% on ₹254 crore: about ₹22 crore" is 8.3 points of it,
+    and was read as 16.2% of it. The plant (Fast): "₹15.8 crore in contribution (22.7 MM parts × ₹14)" is ₹31.78
+    crore, and with "MM" read as nothing the product came to ₹318 and nothing was said."""
+    assert figures.working("The 11 branches' gap from 24.5% towards 16.2% on ₹254 crore demand: about ₹22 crore") == []
+    valued = figures.unit_values(PLANT)
+    assert why(figures.working("This path reaches 70% OEE, recovering ₹15.8 crore in contribution (22.7 MM parts × "
+                               "₹14) without capital.", valued)) == [
+        "22.7 MM × ₹14 comes to ₹31.78 crore; the line says ₹15.8 crore"]
+    assert figures.working("recovering ₹31.8 crore in contribution (22.7 MM parts × ₹14)", valued) == []
+    assert figures.working("Volume lost: 22.7 MMSCM, worth ₹63.6 crore at ₹28 a SCM") == []     # MMSCM is a volume
+
