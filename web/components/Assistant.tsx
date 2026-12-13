@@ -65,12 +65,18 @@ export default function Assistant({ room, tick, onPick, onNeeds }: {
   }
   const bubble = useRef<HTMLButtonElement>(null);
   const [where, setWhere] = useState<React.CSSProperties>({});
+  const [big, setBig] = useState(false);              // the panel made large: a long answer, a plan, a table
 
   useEffect(() => {                                    // the panel opens beside the bubble, wherever that is, inside the window
     if (!open) return;
     const place = () => {
       const r = bubble.current?.getBoundingClientRect();
       if (!r) return;
+      if (big) {                                       // large: the middle of the window, most of it
+        const w = Math.min(820, window.innerWidth - 24), h = Math.min(window.innerHeight - 48, 900);
+        setWhere({ left: (window.innerWidth - w) / 2, width: w, top: (window.innerHeight - h) / 2, height: h, maxHeight: h });
+        return;
+      }
       const w = Math.min(400, window.innerWidth - 24);
       const x = r.left + r.width / 2 < window.innerWidth / 2 ? r.left : r.right - w;
       const side = { left: Math.max(12, Math.min(x, window.innerWidth - 12 - w)), width: w };
@@ -81,7 +87,7 @@ export default function Assistant({ room, tick, onPick, onNeeds }: {
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [open, at]);
+  }, [open, at, big]);
   const box = useRef<HTMLInputElement>(null);
   useEffect(() => {                                    // the coach opens the conversation once, when first opened
     if (!open || last) return;
@@ -173,11 +179,14 @@ export default function Assistant({ room, tick, onPick, onNeeds }: {
   return (
     <>
       {open && (
-        <section className="talk coach" role="dialog" aria-label={`Your coach ${who}`} style={where}>
+        <section className={`talk coach ${big ? "big" : ""}`} role="dialog" aria-label={`Your coach ${who}`} style={where}>
           <header>
             <span className="who"><Face mood={mood} who={coachKey} /><span><b>{who}</b><small>your coach</small></span></span>
             <button className="plain" disabled={busy} onClick={() => void ask(`switch to ${coachKey === "arjun" ? "maya" : "arjun"}`, `Switch to ${coachKey === "arjun" ? "Maya" : "Arjun"}`)}>Switch to {coachKey === "arjun" ? "Maya" : "Arjun"}</button>
-            <button className="close" onClick={() => setOpen(false)}>Close</button>
+            <button className="plain size" onClick={() => setBig(!big)} aria-pressed={big}
+              aria-label={big ? "Make it smaller" : "Make it larger"} title={big ? "Make it smaller" : "Make it larger"}>
+              <span aria-hidden="true">{big ? "⤡" : "⤢"}</span></button>
+            <button className="close" onClick={() => setOpen(false)} aria-label="Close">×</button>
           </header>
           <ol className="qa" aria-live="polite">
             {chat.length === 0 && <li className="from-coach"><p className="a">{m ? linked(clean(m.line)) : "One moment…"}</p></li>}

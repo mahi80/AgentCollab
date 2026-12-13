@@ -155,6 +155,9 @@ body:has(.home) { background-image: radial-gradient(rgba(19, 32, 28, .09) 1.2px,
 /* what waits for you */
 .sheet { position: absolute; right: 16px; top: 58px; width: min(460px, calc(100vw - 32px)); max-height: calc(100dvh - 80px); overflow-y: auto; z-index: 5;
   background: var(--plate); border: 1.5px solid var(--ink); border-radius: 12px; padding: 14px; box-shadow: 0 10px 30px rgba(19, 32, 28, .18); }
+.sheet .sheetx { position: sticky; top: 0; float: right; margin: -6px -6px 0 8px; z-index: 1; width: 32px; height: 32px;
+  border-radius: 50%; border: 1.5px solid var(--ink); background: var(--plate); font-size: 18px; line-height: 1; cursor: pointer; }
+.sheet .sheetx:hover, .sheet .sheetx:focus-visible { background: var(--ink); color: #fff; }
 .needs .ask { padding: 10px 0 14px; border-bottom: 1px solid var(--edge); }
 .needs .ask:last-child { border-bottom: none; }
 .needs .what { font-weight: 600; margin: 4px 0; overflow-wrap: anywhere; }
@@ -678,6 +681,11 @@ body:has(.home) { background-image: radial-gradient(rgba(19, 32, 28, .09) 1.2px,
 
 /* the coach: a person to talk to */
 .talk.coach header { display: flex; align-items: center; gap: 8px; }
+.talk.coach header .close, .talk.coach header .size { width: 32px; height: 32px; border-radius: 50%; font-size: 18px; line-height: 1;
+  padding: 0; flex: none; }
+.talk.coach header button, .talk.coach header .who small { white-space: nowrap; }
+.talk.coach.big { z-index: 40; box-shadow: 0 20px 60px rgba(19, 32, 28, .35); }
+.talk.coach.big .qa > li.from-coach .a { max-width: 100%; }
 .talk.coach header .who { display: flex; align-items: center; gap: 10px; margin-right: auto; }
 .talk.coach header .who .face { width: 48px; height: 48px; }
 .talk.coach header .who b { display: block; font-size: 16px; } .talk.coach header .who small { color: var(--muted, #667); }

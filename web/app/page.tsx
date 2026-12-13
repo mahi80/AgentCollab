@@ -267,7 +267,8 @@ export default function Page() {
         </footer>
       )}
       <Assistant room={where.room} tick={tick} onPick={(id) => go({ task: id, tab: where.tab === "board" ? "board" : "map" })} onNeeds={() => setPanel(true)} />
-      {panel && proj && <div className="sheet"><Needs asks={proj.needs} room={where.room} onDone={() => void load()} onPick={(id) => { setPanel(false); go({ task: id, tab: "map" }); }} onDoc={(id) => { setPanel(false); go({ tab: "docs", doc: id, task: null }); }} /></div>}
+      {panel && proj && <div className="sheet" role="dialog" aria-label="What waits for you">
+        <button className="sheetx" onClick={() => setPanel(false)} aria-label="Close">×</button><Needs asks={proj.needs} room={where.room} onDone={() => void load()} onPick={(id) => { setPanel(false); go({ task: id, tab: "map" }); }} onDoc={(id) => { setPanel(false); go({ tab: "docs", doc: id, task: null }); }} /></div>}
       {where.task && <Drawer view={view} room={where.room} onPick={(id) => go({ task: id })} onClose={() => go({ task: null })} onChanged={() => { setTick((n) => n + 1); void load(); }} />}
     </main></ActorsProvider>
   );
