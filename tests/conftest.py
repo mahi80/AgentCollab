@@ -61,6 +61,8 @@ class FakeGitHub:
         self.down: dict[str, int] = {}  # a path fragment -> the status GitHub answers it with (an outage)
         self.merge_bodies: list[dict] = []
         self.before_merge = None    # called just before a merge is done (a push at the last moment)
+        self.workflows = False      # whether the repository has a workflow under .github/workflows
+        self.update_moves = False   # "Update branch" makes a new head commit, as GitHub's does
 
     def push(self, n: int) -> str:
         """Somebody pushes a new commit to PR n's branch; returns its sha."""
@@ -91,6 +93,9 @@ class FakeGitHub:
             if req.headers.get("accept") == "application/vnd.github.diff":
                 return httpx.Response(200, text=self.compare_text)
             return httpx.Response(200, json={"files": self.compare_files})
+        if m == "GET" and path.endswith("/contents/.github/workflows"):
+            return (httpx.Response(200, json=[{"name": "ci.yml", "type": "file"}]) if self.workflows
+                    else httpx.Response(404, json={"message": "Not Found"}))
         if ("/git/ref" in path or "/contents/" in path) and m != "DELETE":   # files written straight to a branch
             files = self.__dict__.setdefault("files", {})
             if m == "GET" and "/git/ref/heads/" in path:
@@ -141,6 +146,8 @@ class FakeGitHub:
         if m == "GET" and path.endswith("/check-runs"):
             ref = "/".join(parts[parts.index("commits") + 1:-1])
             st = self.ci.get(ref, "pending")
+            if st == "none":                    # no run at all: no workflow ran on it
+                return httpx.Response(200, json={"check_runs": []})
             run = {"status": "completed" if st != "pending" else "in_progress",
                    "conclusion": {"success": "success", "failure": "failure"}.get(st)}
             return httpx.Response(200, json={"check_runs": [run]})
@@ -168,6 +175,8 @@ class FakeGitHub:
             if self.prs[n].get("update_denied"):
                 return httpx.Response(403, json={"message": "Resource not accessible by integration"})
             self.updated.append(n)
+            if self.update_moves:
+                self.push(n)
             return httpx.Response(202, json={"message": "Updating pull request branch."})
         if m == "POST" and path.endswith("/dispatches"):
             self.dispatches.append((parts[-2], json.loads(req.content)))

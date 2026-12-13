@@ -1018,7 +1018,8 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                     continue
                 head = (pr.get("head") or {}).get("sha")
                 if t["review_verdict"] == "approve" and t["reviewed_sha"] and head and head != t["reviewed_sha"]:
-                    await review_outdated(t, head)     # pushed after the review, and no webhook told the hub
+                    if not keeps_review(t, head):
+                        await review_outdated(t, head)     # pushed after the review, and no webhook told the hub
                     n += 1
                     continue
                 if pr.get("mergeable_state") == "dirty" and conflict_seen.get(t["id"]) != head:
@@ -1031,6 +1032,10 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                                        f"git rebase origin/{t['base']}, resolve, test, git push --force-with-lease."):
                         n += 1
                 state = gh.ci_status(ws["repo"], t["branch"], ws["required_checks"])
+                if state != "none" and (note := ci_kick(t)) and note.get("stuck"):
+                    # a run has started (a person pushed, or updated the branch): the next step said is done
+                    note.pop("stuck")
+                    store.remember(HUB, f"ci-kick:{t['id']}", json.dumps(note))
                 sha = head or t["branch"]
                 newer = sha != t["ci_sha"] if state == "failure" else bool(head) and head != t["ci_sha"]
                 if state in ("success", "failure") and (state != t["ci_status"] or newer):
@@ -1044,6 +1049,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                 elif state in ("pending", "none") and newer and t["ci_status"] in ("success", "failure"):
                     # the verdict on record is an older commit's: the board says so until this one's is in
                     await task_changed(store.update_task(t["id"], ci_status="pending"))
+                    n += 1
+                elif state == "none" and ws["ci_required"] and t["status"] == "approved" and await ci_never_ran(
+                        t, ws, pr, head):
                     n += 1
                 elif (state == "success" or not ws["ci_required"]) and await merge_again(
                         store.require_task(t["id"]), pr):
@@ -1147,6 +1155,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
     app.state.permission_keeps = 3600.0  # a permission request nobody answered is withdrawn after this long
     app.state.agent_answer_wait = 300.0  # a request an agent should answer goes to people after this long
     app.state.stall_after = 1200.0      # an approved pull request still open after this long is said to be stuck
+    app.state.ci_kick_wait = 1800.0     # how long a run may take to start after the hub updated a branch for CI
     app.state.merge_retry = reconcile_interval      # a merge that was refused is tried again after this, doubling
     app.state.staffing = staffing
     app.state.operator = human_name
@@ -1570,8 +1579,10 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                     ci = gh.ci_status(ws["repo"], t["branch"], ws["required_checks"])
                 except GitHubError:
                     pass
+            stuck = (ci_kick(t) or {}).get("stuck")
             if ci not in ("success",):
-                out.append(f"CI is {ci or 'unknown'}" + (ci_missing(ws) if ci == "none" and live else ""))
+                out.append(stuck if stuck and ci in ("none", "pending", None) else
+                           f"CI is {ci or 'unknown'}" + (ci_missing(ws) if ci == "none" and live else ""))
         missing = sandbox_blocker(t) or verify_blocker(t)
         if missing:
             out.append(missing)
@@ -1589,6 +1600,82 @@ jobs:
       - uses: actions/checkout@v4
       # set up the project's language and run its tests here: the plan and the README say how
 """
+
+    def ci_kick(t: dict) -> dict | None:
+        kept = store.recall(HUB, f"ci-kick:{t['id']}")
+        return json.loads(kept[0]["value"]) if kept else None
+
+    async def ci_never_ran(t: dict, ws: dict, pr: dict, head: str | None) -> bool:
+        """An approved pull request on which no CI has run, in a project that merges only on green, while its base
+        now has a workflow: it was opened before the workflow was there, and GitHub starts a run on a pull request
+        only when it changes (adding the workflow to the base replays nothing). It waited for good: PR #3 and #4,
+        approved, "CI is pending" for days after #224 added the workflow (R26). Once for it: the base is merged
+        into its branch (GitHub's "Update branch"), which starts a run. Where that cannot be done, or no run starts
+        within `ci_kick_wait`, the merge gate says what a person does next, and the usual "approved and still open"
+        tells the room and the owner. Nothing merges without CI, and nothing of the pull request's own changes is
+        touched."""
+        note = ci_kick(t)
+        if note and note.get("stuck"):
+            return False
+        base = t["base"] or ws["default_branch"]
+        try:
+            if not gh.has_workflows(ws["repo"], base):
+                return False                    # no workflow at all: `ci_missing` opens the task that adds one
+        except GitHubError:
+            return False
+        if pr.get("mergeable_state") == "dirty":
+            return False                        # a conflict has its own fix
+        if note:
+            waited = time.time() - note["at"]
+            if waited < app.state.ci_kick_wait:
+                return False
+            return await ci_stuck(t, base, f"the hub merged `{base}` into it {round(waited / 60)} minutes ago and "
+                                           "GitHub has still started no run on it")
+        try:
+            files = gh.compare_files(ws["repo"], base, t["branch"])
+            gh.update_branch(ws["repo"], t["pr_number"])
+        except GitHubError as e:
+            said = str(e).lower()
+            return await ci_stuck(t, base, f"its branch already has everything on `{base}`, so there is nothing to "
+                                           "merge into it" if "no new commits" in said else
+                                  f"merging `{base}` into it conflicts" if "conflict" in said else
+                                  f"GitHub would not update it ({' '.join(str(e).split())[:160]})")
+        store.remember(HUB, f"ci-kick:{t['id']}", json.dumps({"head": head, "files": files, "at": time.time()}))
+        await log(HUB, "ci.started", f"task:{t['id']}", {"pr": t["pr_number"], "head": head})
+        await say(t["room"], f"🔄 No CI has run on PR #{t['pr_number']}: it was opened before the CI workflow was "
+                             f"on `{base}`. The hub merged `{base}` into its branch so that GitHub runs it. The "
+                             "review still counts if the pull request's own changes are what was reviewed.")
+        return True
+
+    async def ci_stuck(t: dict, base: str, why: str) -> bool:
+        """What a person does to start CI on a pull request the hub could not start it on: kept as the merge
+        gate's reason, which is what the room and the owner's alert say."""
+        step = (f"no CI has run on PR #{t['pr_number']}: it was opened before the CI workflow was on `{base}`, and "
+                f"GitHub starts a run only when a pull request changes; {why}. To start one, push a commit to "
+                f"`{t['branch']}` or press \"Update branch\" on the pull request on GitHub (its review is looked "
+                "at again where its own changes differ)")
+        store.remember(HUB, f"ci-kick:{t['id']}", json.dumps({**(ci_kick(t) or {}), "stuck": step}))
+        await log(HUB, "ci.stuck", f"task:{t['id']}", {"pr": t["pr_number"], "why": why})
+        open_said.pop(t["id"], None)
+        await task_changed(store.update_task(t["id"], ci_status="none"))
+        return True
+
+    def keeps_review(t: dict, head: str | None) -> bool:
+        """A new head that is the hub's own merge of the base into the branch (`ci_never_ran`), with the pull
+        request's own changes, file by file, what was reviewed: the review stands for it. Any other change, or
+        one that cannot be told, is reviewed again."""
+        note = ci_kick(t)
+        if not note or not note.get("files") or not head or head == note.get("head"):
+            return False
+        ws = store.require_workspace(t["workspace"])
+        try:
+            same = gh.compare_files(ws["repo"], t["base"] or ws["default_branch"], t["branch"]) == note["files"]
+        except GitHubError:
+            return False
+        if same:
+            store.update_task(t["id"], reviewed_sha=head)
+            store.remember(HUB, f"ci-kick:{t['id']}", json.dumps({**note, "head": head}))
+        return same
 
     def ci_missing(ws: dict) -> str:
         """When a project needs CI to merge and its repository has no workflow at all, nothing can ever merge: open
@@ -6558,6 +6645,8 @@ jobs:
             head = (pr.get("head") or {}).get("sha")
             if not t or t["status"] == "merged" or t["review_verdict"] != "approve" or head == t["reviewed_sha"]:
                 return {"ignored": True}
+            if keeps_review(t, head):
+                return {"task": t["id"], "status": t["status"], "review": "kept: only its base was merged in"}
             t = await review_outdated(t, head)
             return {"task": t["id"], "status": t["status"]}
 
