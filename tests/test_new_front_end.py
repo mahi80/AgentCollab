@@ -575,3 +575,20 @@ def test_a_new_project_is_started_in_stages_when_asked(hub, admin):
     assert c.get("/app/data/settings", params={"room": "plain"}).json()["stage"]["name"] is None
     built = "".join(p.read_text(encoding="utf-8") for p in (APP / "_next").rglob("*.js"))
     assert "Run it in stages" in built
+
+
+def test_on_the_platform_start_hands_an_agent_to_the_runners(hub, hub_app, admin, agent, monkeypatch):
+    """Vajra has no laptops: Start said "none of your laptops runs the daemon" for a Hermes agent a person added,
+    and nothing could run it. On the platform it goes to the hub, which places it on a runner."""
+    _seeded(admin, agent)
+    monkeypatch.setattr(hub_app.state, "no_laptops", lambda: True)
+    c, app = signed_in(hub), {"X-AgentCollab": "app"}
+    made = c.post("/app/data/agent", json={"room": "shop", "preset": "hermes", "role": "backend",
+                                           "name": "shop-hermes"}, headers=app)
+    assert made.status_code == 200
+    r = c.post("/app/data/agent/shop-hermes/start", json={}, headers=app)
+    assert r.status_code == 200 and r.json()["machine"] == "runner", r.text
+    row = hub_app.state.store.get_fleet("shop-hermes")
+    assert row["managed"] and row["desired"] == "run" and row["preset"] == "hermes" and row["machine"] == ""
+    r = c.post("/app/data/agent/shop-hermes/stop", json={}, headers=app)
+    assert r.status_code == 200 and hub_app.state.store.get_fleet("shop-hermes")["desired"] == "stop"

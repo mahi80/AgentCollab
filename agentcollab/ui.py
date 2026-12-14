@@ -1010,6 +1010,17 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             machine = on
         if not preset:
             raise HTTPException(409, f"{name} runs on {who.get('runtime', 'a tool')} that a worker cannot start")
+        no_laptops = getattr(app.state, "no_laptops", None)
+        if no_laptops and no_laptops() and not on:
+            # the hosted platform runs agents on its own runners, never on a laptop: Start hands the agent to the
+            # hub, which places it on a runner (and starts one) as it does the agents it staffs itself
+            status, got = await api(request, "PUT", f"/api/fleet/{quote(name, safe='')}", json={
+                "machine": "", "preset": preset, "desired": "run" if action == "start" else "stop",
+                "parallel": (row or {}).get("parallel", 1),
+                "ask_permission": row["ask_permission"] if row else preset == "claude", "managed": True})
+            if status >= 400:
+                raise HTTPException(status, err(status, got) or "that did not happen")
+            return {"ok": True, "machine": "runner"}
         if not machine:
             raise HTTPException(409, "none of your laptops runs the daemon: on the laptop with the code, "
                                      "agentcollab daemon --repo .")
