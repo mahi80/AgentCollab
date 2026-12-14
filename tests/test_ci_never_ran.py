@@ -119,3 +119,35 @@ def test_githubs_webhook_for_the_hubs_update_keeps_the_review_too(admin, agent, 
     fake_github.compare_files = FILES + [{"filename": "x.py", "status": "added", "sha": "1" * 40}]
     r = synchronize(hub, 1, fake_github.push(1))   # a later push of the agent's own: reviewed again
     assert r.json()["status"] == "review", r.text
+
+
+# ---------- a pull request closed without a merge ends the work on it ----------
+
+def _with_a_fix(admin, agent, fake_github):
+    author, reviewer, t, branch = _pr(admin, agent)
+    _review(admin, reviewer, "changes", "x.py:1 prints the secret")
+    fix = [x for x in admin.tasks() if x["kind"] == "fix"][-1]
+    return t, fix
+
+
+def test_a_pull_request_closed_on_github_drops_its_fix(admin, agent, fake_github):
+    t, fix = _with_a_fix(admin, agent, fake_github)
+    fake_github.prs[1]["state"] = "closed"
+    admin.run_recovery()
+    assert admin.task(t["id"])["status"] == "blocked"
+    gone = admin.task(fix["id"])
+    assert gone["status"] == "dropped" and "PR #1 was closed without a merge" in gone["result"]
+
+
+def test_a_fix_waiting_for_the_allowance_is_not_run_for_a_closed_pull_request(admin, agent, fake_github, hub_app):
+    """#237, the fix for PR #31, waited for the model allowance; PR #31 was closed meanwhile (before 0.82.47 the
+    close did not end it), and the allowance freeing up would have run it."""
+    import asyncio
+    import time
+    t, fix = _with_a_fix(admin, agent, fake_github)
+    st = hub_app.state.store
+    st.update_task(fix["id"], status="blocked", result="⏳ allowance [waits for the model allowance until 1]")
+    st.update_task(t["id"], status="blocked", result="PR closed without merge")
+    asyncio.run(hub_app.state.retry_env_blocked(time.time()))
+    gone = admin.task(fix["id"])
+    assert gone["status"] == "dropped" and f"task #{t['id']} is blocked" in gone["result"]

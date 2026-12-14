@@ -885,6 +885,14 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
             if waits and t["id"] not in paused:     # the model allowance frees up at a known time: go again then
                 if now < int(waits.group(1)):
                     continue
+                parent = store.get_task(t["parent_id"]) if t["kind"] in ("fix", "review") and t["parent_id"] else None
+                if parent and parent["status"] not in ("review", "changes_requested", "approved"):
+                    # its pull request was merged or closed while it waited: nothing is left to run it for
+                    note = f"task #{parent['id']} is {parent['status']}: nothing is left to do here"
+                    await task_changed(store.update_task(t["id"], status="dropped", claimed_by=None,
+                                                         result=f"{t['result'] or ''}\n({note})".strip()))
+                    await close_pauses(t["id"], note)
+                    continue
                 if await rerun_on_hub(t):
                     store.note(t["id"], "hub: the model allowance has freed up, so the hub runs it again")
                     await say(t["room"], f"🔁 Task #{t['id']} {t['title']}: the model allowance has freed up, so "
@@ -1014,6 +1022,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
                     continue
                 if pr.get("state") == "closed":
                     await task_changed(store.update_task(t["id"], status="blocked", result="PR closed (synced)"))
+                    await settle_children(t, closed=True)
                     n += 1
                     continue
                 head = (pr.get("head") or {}).get("sha")
@@ -1914,16 +1923,18 @@ jobs:
         await subtask_finished(t)
         return t
 
-    async def settle_children(t: dict) -> None:
+    async def settle_children(t: dict, closed: bool = False) -> None:
         """A merged pull request has nothing left to fix or review: its fix and review tasks that have not
         ended end with it, and what they waited on a person for is withdrawn. Left as they were, they stayed
-        under Stuck and To do for good, and an agent could still be handed one."""
+        under Stuck and To do for good, and an agent could still be handed one. A pull request closed without a
+        merge drops them: #237, the fix for closed PR #31, was still due to run again when its allowance freed."""
         for k in store.list_tasks(parent_id=t["id"]):
             if k["kind"] in ("fix", "review") and k["status"] not in ("done", "merged", "failed", "dropped"):
-                note = f"PR #{t['pr_number']} was merged: nothing is left to do here"
+                note = (f"PR #{t['pr_number']} was closed without a merge" if closed else
+                        f"PR #{t['pr_number']} was merged") + ": nothing is left to do here"
                 await task_changed(store.update_task(
-                    k["id"], status="done", result=f"{k['result'] or ''}\n({note})".strip(),
-                    claimed_instance=None, lease_expires=None))
+                    k["id"], status="dropped" if closed else "done", result=f"{k['result'] or ''}\n({note})".strip(),
+                    claimed_by=None if closed else k["claimed_by"], claimed_instance=None, lease_expires=None))
                 await close_pauses(k["id"], note)
 
     async def subtask_finished(t: dict) -> None:
@@ -6640,6 +6651,7 @@ jobs:
                 await settle_children(t)
             elif not pr.get("merged"):
                 t = await task_changed(store.update_task(t["id"], status="blocked", result="PR closed without merge"))
+                await settle_children(t, closed=True)
                 await say(t["room"], f"⛔ PR #{pr['number']} was closed without merging @{t['claimed_by']}")
             return {"task": t["id"], "status": t["status"]}
 
