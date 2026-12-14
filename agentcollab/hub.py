@@ -1641,7 +1641,9 @@ jobs:
                                   f"merging `{base}` into it conflicts" if "conflict" in said else
                                   f"GitHub would not update it ({' '.join(str(e).split())[:160]})")
         store.remember(HUB, f"ci-kick:{t['id']}", json.dumps({"head": head, "files": files, "at": time.time()}))
-        await log(HUB, "ci.started", f"task:{t['id']}", {"pr": t["pr_number"], "head": head})
+        # `from`: the head the base was merged into. The new head exists once GitHub has made that merge: it is
+        # recorded as `to` in "ci.updated" when the hub sees it (`keeps_review`), and `ci.success` names it too
+        await log(HUB, "ci.started", f"task:{t['id']}", {"pr": t["pr_number"], "from": head})
         await say(t["room"], f"🔄 No CI has run on PR #{t['pr_number']}: it was opened before the CI workflow was "
                              f"on `{base}`. The hub merged `{base}` into its branch so that GitHub runs it. The "
                              "review still counts if the pull request's own changes are what was reviewed.")
@@ -1674,6 +1676,8 @@ jobs:
             return False
         if same:
             store.update_task(t["id"], reviewed_sha=head)
+            store.audit(HUB, "ci.updated", f"task:{t['id']}", {"pr": t["pr_number"], "from": note.get("head"),
+                                                            "to": head, "review": "kept"})
             store.remember(HUB, f"ci-kick:{t['id']}", json.dumps({**note, "head": head}))
         return same
 

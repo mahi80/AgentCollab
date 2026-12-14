@@ -42,6 +42,9 @@ def test_the_base_is_merged_in_once_and_the_review_stands_for_it(admin, agent, f
     assert done["status"] == "approved" and done["review_verdict"] == "approve"
     assert done["reviewed_sha"] == fake_github.prs[1]["head"]["sha"] != reviewed
     assert not [x for x in admin.tasks() if x["kind"] == "review" and x["status"] == "open"]   # no second review
+    assert _kick(admin, t["id"])[0]["detail"]["from"] == reviewed
+    moved = [e for e in admin.audit(300) if e["action"] == "ci.updated"]
+    assert [(e["detail"]["from"], e["detail"]["to"]) for e in moved] == [(reviewed, done["reviewed_sha"])]
     assert fake_github.merged == []                # still no CI: nothing merges
     admin.run_recovery()
     assert fake_github.updated == [1]              # once, not every pass
