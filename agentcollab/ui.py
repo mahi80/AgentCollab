@@ -798,9 +798,21 @@ def mount_ui(app: FastAPI, store, events) -> None:  # noqa: C901 - one router, m
             out.append("reopen")
         if status not in ("done", "merged", "dropped") and t["kind"] != "review":
             out.append("assign")
-        if status in ("open", "blocked", "failed") and t["kind"] == "work" and not t.get("pr_number"):
+        if status in ("open", "blocked", "failed") and closable(t):
             out.append("close")             # asked for by mistake, or no longer needed: nobody works on it
         return out
+
+    def closable(t: dict) -> bool:
+        """A task nobody works on that a person may end with no work done. Any kind of task, not only a piece of
+        work: a stuck document, Consult question, plan or review could not be closed, and test rounds left a
+        dozen of them under Stuck for good. Not while a pull request of its own is open (its merge or its close
+        ends it), and not a review or fix whose pull request still waits for one."""
+        if t.get("pr_number") and not str(t.get("result") or "").startswith("PR closed"):
+            return False
+        if t["kind"] in ("review", "fix") and t.get("parent_id"):
+            parent = store.get_task(t["parent_id"])
+            return not parent or parent["status"] not in ("review", "changes_requested", "approved", "mr_review")
+        return True
 
     @app.get("/app/data/board", include_in_schema=False)
     async def app_board(request: Request, room: str, whole: str = ""):

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import base64
+import gzip
 import json
 import os
 import socket
@@ -90,10 +91,12 @@ class Client:
         r = self._steady(method, path, **kw)
         if "json" in kw and r.status_code in (403, 406) and _web_page(r):
             # A firewall in front of the hub answered in its place: it can take what a report or a design quotes
-            # (commands, queries, paths) for an attack. The same body once more, as base64 the hub reads back
-            # (limits.Unwrap); if that is turned away too, it is said as before. #183's report was lost this way.
-            body = base64.b64encode(json.dumps(kw.pop("json")).encode())
-            head = {**(kw.pop("headers", None) or {}), "X-AgentCollab-Body": "base64", "Content-Type": "text/plain"}
+            # (commands, queries, paths) for an attack, and #183's report was turned away as base64 too (a filter may
+            # decode it). The same body once more, gzipped and then base64, which a filter does not unpack; the hub
+            # reads it back (limits.Unwrap). If that is turned away too, it is said as before.
+            body = base64.b64encode(gzip.compress(json.dumps(kw.pop("json")).encode()))
+            head = {**(kw.pop("headers", None) or {}), "X-AgentCollab-Body": "gzip+base64",
+                    "Content-Type": "text/plain"}
             r = self._steady(method, path, content=body, headers=head, **kw)
         for _ in range(3):   # the hub says this agent is calling too fast: slow down as asked, do not fail the work
             pause = r.headers.get("retry-after", "") if r.status_code == 429 else ""

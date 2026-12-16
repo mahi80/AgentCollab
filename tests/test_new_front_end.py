@@ -592,3 +592,26 @@ def test_on_the_platform_start_hands_an_agent_to_the_runners(hub, hub_app, admin
     assert row["managed"] and row["desired"] == "run" and row["preset"] == "hermes" and row["machine"] == ""
     r = c.post("/app/data/agent/shop-hermes/stop", json={}, headers=app)
     assert r.status_code == 200 and hub_app.state.store.get_fleet("shop-hermes")["desired"] == "stop"
+
+
+def test_a_stuck_task_of_any_kind_can_be_closed_but_not_one_a_pull_request_waits_on(hub, hub_app, admin, agent):
+    """Test rounds left documents, Consult questions, plans and reviews under Stuck that nobody could close: only
+    a piece of work had Close."""
+    _seeded(admin, agent)
+    st = hub_app.state.store
+    c, app = signed_in(hub), {"X-AgentCollab": "app"}
+    doc = admin.create_task("shop", "Threat model")
+    st.update_task(doc["id"], kind="doc", status="blocked", result="too long for this machine")
+    gone_pr = admin.create_task("shop", "List the names")
+    st.update_task(gone_pr["id"], status="blocked", pr_number=31, result="PR closed without merge")
+    live_pr = admin.create_task("shop", "Orders API")
+    st.update_task(live_pr["id"], status="review", pr_number=32)
+    review = admin.create_task("shop", "Review PR #32")
+    st.update_task(review["id"], kind="review", status="blocked", parent_id=live_pr["id"])
+    for t in (doc, gone_pr):
+        assert "close" in c.get(f"/app/data/task/{t['id']}").json()["can"]
+        r = c.post(f"/app/data/task/{t['id']}/act", json={"action": "close", "reason": "test leftover"}, headers=app)
+        assert r.status_code == 200 and admin.task(t["id"])["status"] == "done", r.text
+    assert "close" not in c.get(f"/app/data/task/{review['id']}").json()["can"]     # PR #32 still waits for it
+    st.update_task(live_pr["id"], status="blocked", result="PR closed without merge")
+    assert "close" in c.get(f"/app/data/task/{review['id']}").json()["can"]

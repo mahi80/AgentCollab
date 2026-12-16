@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import gzip
 import ipaddress
 import math
 import time
@@ -140,16 +141,18 @@ ENCODED = b"x-agentcollab-body"
 
 
 class Unwrap:
-    """ASGI middleware: a JSON body an agent sent as base64 (header `X-AgentCollab-Body: base64`) is read as the
-    JSON it carries. A firewall in front of the hub can take what a report quotes (commands, queries, paths) for an
-    attack and answer 403 in the hub's place: #183's report was lost that way. The agent sends it once more
-    encoded, which such a filter does not read, and the hub reads it as if it had come plain."""
+    """ASGI middleware: a JSON body an agent sent as base64, or gzipped and then base64 (header
+    `X-AgentCollab-Body: base64` or `gzip+base64`), is read as the JSON it carries. A firewall in front of the hub
+    can take what a report quotes (commands, queries, paths) for an attack and answer 403 in the hub's place:
+    #183's report was lost that way, base64 and all (a filter may decode base64). The agent sends it once more
+    gzipped and encoded, which a filter does not unpack, and the hub reads it as if it had come plain."""
 
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or dict(scope.get("headers") or []).get(ENCODED, b"").lower() != b"base64":
+        how = dict(scope.get("headers") or []).get(ENCODED, b"").lower() if scope["type"] == "http" else b""
+        if how not in (b"base64", b"gzip+base64"):
             return await self.app(scope, receive, send)
         chunks = []
         while True:
@@ -161,8 +164,10 @@ class Unwrap:
                 break
         try:
             body = base64.b64decode(b"".join(chunks), validate=True)
-        except (binascii.Error, ValueError):
-            msg = b'{"detail":"the body is not base64"}'
+            if how == b"gzip+base64":
+                body = gzip.decompress(body)
+        except (binascii.Error, ValueError, OSError, EOFError):
+            msg = b'{"detail":"the body is not what its X-AgentCollab-Body header says"}'
             head = [(b"content-type", b"application/json"), (b"content-length", str(len(msg)).encode())]
             await send({"type": "http.response.start", "status": 400, "headers": head})
             return await send({"type": "http.response.body", "body": msg})

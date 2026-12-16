@@ -3,6 +3,7 @@ redirect), that is said as what it is. CardFlow's agents were told "denied" for 
 host's firewall had turned them away, and the people on the hub knew nothing of it."""
 
 import asyncio
+import base64
 import json
 import sys
 
@@ -263,6 +264,8 @@ def _through_a_firewall(hub, token):
     def handler(req):
         body = req.content or b""
         seen.append(req.headers.get("x-agentcollab-body", "plain"))
+        if req.headers.get("x-agentcollab-body") == "base64":
+            body = base64.b64decode(body)                    # this filter decodes base64, as #183's did
         if b"&&" in body or b"rm -rf" in body:
             return httpx.Response(403, content=PAGE.encode(), headers={"content-type": "text/html",
                                                                        "cf-ray": "a67396d6ebf8a785-DEL"})
@@ -280,13 +283,16 @@ def test_a_report_a_firewall_turns_away_goes_again_encoded_and_arrives_whole(adm
     behind, seen = _through_a_firewall(hub, claude.token)
     text = "Ran `make clean && make test`; removed build/ with rm -rf build. 42 passed. ✅ ünïcode"
     behind.complete(t["id"], text, "done")
-    assert seen == ["plain", "base64"]                       # turned away once, then sent encoded
+    assert seen == ["plain", "gzip+base64"]                  # turned away once, then sent gzipped and encoded
     assert admin.task(t["id"])["result"] == text             # the hub got every character
 
 
 def test_a_body_that_is_not_base64_is_refused_and_plain_requests_are_untouched(hub):
     c = httpx.Client(base_url=hub)
     r = c.post("/api/tasks/1/complete", content=b"not base64!!", headers={"X-AgentCollab-Body": "base64"})
-    assert r.status_code == 400 and r.json()["detail"] == "the body is not base64"
+    assert r.status_code == 400 and "is not what its X-AgentCollab-Body header says" in r.json()["detail"]
+    r = c.post("/api/tasks/1/complete", content=base64.b64encode(b"not gzip"),
+               headers={"X-AgentCollab-Body": "gzip+base64"})
+    assert r.status_code == 400
     r = c.post("/api/tasks/1/complete", json={"result": "x"})
     assert r.status_code == 401                              # no token: the hub answers as it always did

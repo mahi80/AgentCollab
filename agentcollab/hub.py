@@ -3205,7 +3205,8 @@ jobs:
                                      + (f" ({room.group(1)})" if room else "") + f": given to @{other}, whose "
                                      "CLI may have room for it. If none has, it comes to a person.")
                 return t
-        if before["workspace"] and before["kind"] == "work" and body.status == "done" and before["pr_number"]:
+        if (before["workspace"] and before["kind"] == "work" and body.status == "done" and before["pr_number"]
+                and not (before["status"] == "blocked" and (before["result"] or "").startswith("PR closed"))):
             # its pull request is open: the work goes back to review (the push is reviewed again) and finishes when
             # the PR is merged. Refusing it left the task held by an agent that had moved on, until its lease ran
             # out and the hub said the agent "stopped responding"
