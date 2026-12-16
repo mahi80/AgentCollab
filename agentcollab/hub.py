@@ -6428,8 +6428,17 @@ jobs:
     @app.post("/api/tasks/{tid}/runs")
     async def record_run(tid: int, body: RunIn, me: dict = Depends(principal)):
         store.require_task(tid)
-        store.record_run(tid, me["name"], body.purpose, body.tokens_in, body.tokens_out, body.seconds,
-                         body.exit_code, body.cost_usd, body.estimated)
+        tin, tout, cost, estimated = body.tokens_in, body.tokens_out, body.cost_usd, body.estimated
+        real = getattr(app.state, "real_usage", None)
+        if estimated and real:
+            # On the platform every model call goes through its gateway, which knows what it used: a CLI that
+            # does not say (Hermes, Qwen Code) had its run guessed from the length of its prompt and answer.
+            # Two runs of one agent at once share their calls between them; the sum stays right.
+            now = time.time()
+            got = await asyncio.to_thread(real, me["name"], now - max(body.seconds, 1.0) - 5, now)
+            if got:
+                tin, tout, cost, estimated = got["in"], got["out"], got["cost"] or cost, False
+        store.record_run(tid, me["name"], body.purpose, tin, tout, body.seconds, body.exit_code, cost, estimated)
         await check_budget(store.require_task(tid))
         return {"ok": True}
 

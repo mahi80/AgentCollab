@@ -415,3 +415,28 @@ def test_the_hubs_own_deep_research_goes_through_the_gateway_and_counts_at_its_c
                 conn.execute(f'drop schema if exists "t_{slug.replace("-", "_")}" cascade')
                 conn.execute("delete from platform.tenants where slug=%s", (slug,))
                 conn.execute("delete from platform.usage where slug=%s", (slug,))
+
+
+def test_a_run_a_cli_did_not_count_is_counted_from_its_calls_through_the_gateway(gw):
+    """#278: Hermes wrote 195 lines and ran tests, and its run showed 3.6k tokens: Hermes does not say what a run
+    used, and the worker guessed it from the length of its prompt and answer. The gateway saw every call."""
+    p, c, token, seen, slug = gw
+    agent, h = {"Authorization": f"Bearer {token}"}, {"X-Agent-Token": token}
+    st = p.hubs[slug][0].state.store
+    st.create_workspace("shop", "acme/shop")
+    tid = st.create_task("shop", "Trend", "", "mahi", workspace="shop")["id"]
+    for _ in range(3):              # three model calls during the run: 3 × (10 in, 5 out) through OpenRouter
+        c.post(f"{at(slug)}/llm/openrouter/v1/chat/completions", headers=agent,
+               json={"model": "qwen", "stream": True, "messages": []})
+    r = c.post(f"{at(slug)}/api/tasks/{tid}/runs", headers=h,
+               json={"tokens_in": 900, "tokens_out": 40, "seconds": 30, "estimated": True})
+    assert r.status_code == 200, r.text
+    run = st.last_runs(tid, 1)[0]
+    assert (run["tokens_in"], run["tokens_out"], run["estimated"]) == (30, 15, 0)
+    assert p.gateway.used_by(slug, "claude-1", 0) == {"calls": 3, "in": 30, "out": 15, "cost": 0.0}
+    assert p.gateway.used_by(slug, "nobody", 0) is None
+    # a run the CLI counted itself (Claude Code) is kept as it said
+    c.post(f"{at(slug)}/api/tasks/{tid}/runs", headers=h,
+           json={"tokens_in": 500, "tokens_out": 70, "seconds": 30, "estimated": False})
+    run = st.last_runs(tid, 1)[0]
+    assert (run["tokens_in"], run["tokens_out"], run["estimated"]) == (500, 70, 0)

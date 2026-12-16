@@ -401,6 +401,9 @@ class Platform:
         # Nothing else told anyone: #224's request to write its CI workflow waited for days with nobody looking (R14)
         if not app.state.alerter.on and self.mailer.smtp.get("host") and t.get("owner_email"):
             app.state.alerter = dataclasses.replace(self.mailer, slack="", teams="", emails=[t["owner_email"]])
+        # what an agent's run used, as the gateway counted its calls: a CLI that does not say (Hermes, Qwen Code)
+        # no longer has its runs guessed from the length of its prompt and answer
+        app.state.real_usage = lambda agent, since, until, s=slug: self.gateway.used_by(s, agent, since, until)
         store = app.state.store
         if not store.identity("platform", t["owner_email"]):    # its owner signs in as its admin
             store.link_identity("platform", t["owner_email"], t["owner_email"], t["owner_name"])

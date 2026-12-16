@@ -92,7 +92,10 @@ create table if not exists spend (
     tokens integer not null,
     extra integer not null default 0,
     model text not null default '',
-    agent text not null default ''
+    agent text not null default '',
+    tokens_in integer not null default 0,
+    tokens_out integer not null default 0,
+    cost_usd real not null default 0
 );
 create index if not exists spend_slug_at on spend(slug, at);
 """
@@ -142,6 +145,9 @@ class Gateway:
         for col in ("model", "agent"):               # a spend table from before 0.69 has neither
             if col not in have:
                 self.db.add_column("spend", col, "text not null default ''")
+        for col, kind in (("tokens_in", "integer"), ("tokens_out", "integer"), ("cost_usd", "real")):
+            if col not in have:                       # before 0.82.51 a call's own tokens were not kept
+                self.db.add_column("spend", col, f"{kind} not null default 0")
         self.bases = {p: c["base"] for p, c in PROVIDERS.items()}
         self.bases.update({p: u.rstrip("/") for p, u in (bases or {}).items() if p in PROVIDERS and u})
         given = {p: k for p, k in keys.items() if p in PROVIDERS and k}
@@ -245,6 +251,18 @@ class Gateway:
                 per[d] += int(r["tokens"])
         return [{"day": time.strftime("%Y-%m-%d", time.gmtime(d * 86400)), "credits": n} for d, n in per.items()]
 
+    def used_by(self, slug: str, agent: str, since: float, until: float | None = None) -> dict | None:
+        """The model calls one agent made through the gateway between two times: its tokens in and out, what they
+        cost and how many calls. None when it made none. A CLI that does not say what a run used (Hermes, Qwen
+        Code) had its tokens guessed from the length of its prompt and answer: #278's Hermes run showed 3.6k."""
+        rows = self.db.query("select count(*) as n, coalesce(sum(tokens_in), 0) as i, coalesce(sum(tokens_out), 0) "
+                             "as o, coalesce(sum(cost_usd), 0) as c from spend where slug=? and agent=? and at>=? "
+                             "and at<=?", (slug, agent[:120], since, until or time.time()))
+        r = rows[0] if rows else None
+        if not r or not int(r["n"]):
+            return None
+        return {"calls": int(r["n"]), "in": int(r["i"]), "out": int(r["o"]), "cost": round(float(r["c"]), 6)}
+
     def prune(self, now: float | None = None) -> None:
         """Spend older than five weeks is in `usage` already; the windows need only the last week, bills a month."""
         self.db.execute("delete from spend where at<?", ((now or time.time()) - 35 * 86400,))
@@ -255,8 +273,10 @@ class Gateway:
         if seen.get("cost") and credits.by_cost(model):
             # a deep-research call: the searches and the reasoning it is billed for are not in its tokens
             used = max(used, credits.of_cost(seen["cost"], self.credit_usd))
-        self.db.execute("insert into spend(slug, at, tokens, extra, model, agent) values(?,?,?,?,?,?)",
-                        (slug, time.time(), used, 1 if extra else 0, (model or "?")[:120], agent[:120]))
+        self.db.execute("insert into spend(slug, at, tokens, extra, model, agent, tokens_in, tokens_out, cost_usd) "
+                        "values(?,?,?,?,?,?,?,?,?)",
+                        (slug, time.time(), used, 1 if extra else 0, (model or "?")[:120], agent[:120],
+                         int(seen["in"]), int(seen["out"]), float(seen.get("cost") or 0)))
         self.db.execute(
             "insert into usage(slug, month, provider, model, agent, requests, input_tokens, output_tokens) "
             "values(?,?,?,?,?,1,?,?) on conflict(slug, month, provider, model, agent) do update set "
