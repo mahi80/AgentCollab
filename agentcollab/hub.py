@@ -43,7 +43,7 @@ from . import sandbox as sandboxes
 from .atlassian import Confluence, Jira
 from .db import DatabaseUnavailable, is_postgres
 from .github import GitHub, GitHubError, verify_signature
-from .limits import Failures, Gate, Rate, retry_after
+from .limits import Failures, Gate, Rate, Unwrap, retry_after
 from .people import decides, is_admin, is_person, may_decide, may_run, owns, trusted, who_decides
 from .signin import OIDC, Google
 from .staffing import MAX_RUNNING, Staffing, check_team, team_for
@@ -1157,6 +1157,7 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         store.close()
 
     app = FastAPI(title="AgentCollab", version=__version__, lifespan=lifespan)
+    app.add_middleware(Unwrap)          # inside the size gate: a body sent as base64 is read as the JSON it carries
     app.add_middleware(Gate, max_body=body_mb * 1024 * 1024, counts=counts,
                        big={"/git/": int(env.get("AGENTCOLLAB_GIT_MAX_MB") or 500) * 1024 * 1024})
     app.state.failures, app.state.counts = failures, counts

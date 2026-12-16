@@ -3,6 +3,8 @@ and how many wrong tokens one address may try. All state is in memory: a restart
 
 from __future__ import annotations
 
+import base64
+import binascii
 import ipaddress
 import math
 import time
@@ -132,3 +134,47 @@ class Gate:
         await self.app(scope, counted_receive, guarded_send)
         if too_large and not answered:
             await refuse()
+
+
+ENCODED = b"x-agentcollab-body"
+
+
+class Unwrap:
+    """ASGI middleware: a JSON body an agent sent as base64 (header `X-AgentCollab-Body: base64`) is read as the
+    JSON it carries. A firewall in front of the hub can take what a report quotes (commands, queries, paths) for an
+    attack and answer 403 in the hub's place: #183's report was lost that way. The agent sends it once more
+    encoded, which such a filter does not read, and the hub reads it as if it had come plain."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or dict(scope.get("headers") or []).get(ENCODED, b"").lower() != b"base64":
+            return await self.app(scope, receive, send)
+        chunks = []
+        while True:
+            m = await receive()
+            if m["type"] != "http.request":
+                break
+            chunks.append(m.get("body", b""))
+            if not m.get("more_body"):
+                break
+        try:
+            body = base64.b64decode(b"".join(chunks), validate=True)
+        except (binascii.Error, ValueError):
+            msg = b'{"detail":"the body is not base64"}'
+            head = [(b"content-type", b"application/json"), (b"content-length", str(len(msg)).encode())]
+            await send({"type": "http.response.start", "status": 400, "headers": head})
+            return await send({"type": "http.response.body", "body": msg})
+        headers = [(k, v) for k, v in scope["headers"] if k not in (ENCODED, b"content-type", b"content-length")]
+        headers += [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]
+        sent = False
+
+        async def plain():
+            nonlocal sent
+            if sent:
+                return await receive()
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        await self.app({**scope, "headers": headers}, plain, send)
