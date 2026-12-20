@@ -95,6 +95,8 @@ def test_the_model_allowance_makes_a_task_wait_not_fail(tmp_path):
 def test_a_commit_without_a_git_identity_still_goes(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "no-gitconfig"))   # nor one the machine points at
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "0")                                # nor one given in the environment
     monkeypatch.setenv("AGENTCOLLAB_AGENT", "ufg-ci-backend")
     for k in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"):
         monkeypatch.delenv(k, raising=False)
