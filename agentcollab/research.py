@@ -175,7 +175,8 @@ def hub_config(swarm_cfg: dict | None, env) -> dict | None:
     """The hub researches when it has a model and a way to search the web: its own SearXNG
     (AGENTCOLLAB_SEARXNG_URL), else a model behind OpenRouter with its web plugin. Its model is
     AGENTCOLLAB_RESEARCH_MODEL, else the swarm's. `deep`: the deep-research model a "Deep" research goes to, when
-    the hub's model is behind OpenRouter (AGENTCOLLAB_DEEP_MODEL; "off" for none)."""
+    the hub's model is behind OpenRouter (AGENTCOLLAB_DEEP_MODEL; "off" for none). `reader`: a second reader
+    checks each document's claims against its sources (AGENTCOLLAB_SECOND_READER=on; the platform sets it)."""
     if not swarm_cfg:
         return None
     searxng = (env.get("AGENTCOLLAB_SEARXNG_URL") or "").strip()
@@ -185,7 +186,7 @@ def hub_config(swarm_cfg: dict | None, env) -> dict | None:
     if deep.lower() == "off" or "openrouter" not in swarm_cfg["url"]:
         deep = ""
     return {**swarm_cfg, "model": env.get("AGENTCOLLAB_RESEARCH_MODEL") or swarm_cfg["model"], "searxng": searxng,
-            "deep": deep}
+            "deep": deep, "reader": (env.get("AGENTCOLLAB_SECOND_READER") or "").strip().lower() in ("1", "on", "yes")}
 
 
 # The models whose reasoning cannot be turned off: OpenRouter refuses the request ("Reasoning is mandatory for this
@@ -406,6 +407,19 @@ CORRECT = ("You correct lines of a consulting document. Each item gives a line b
            "10^6 SCM; 1 crore = 10^7 rupees, so MMSCM × ₹ per SCM ÷ 10 = ₹ crore) and change nothing else in the "
            "line: keep every name in it, its heading or bullet mark and its citations. Leave out a line that is "
            "right as it stands. No explanations.")
+# A second reader, after the arithmetic: what the checks cannot see. A figure with no source and not in the
+# client's data, a claim its citation does not bear out, two sections that say opposite things. It names each by
+# its line and gives the line put right, and nothing else: a line it changes is taken only if it leaves the
+# document's arithmetic no worse.
+READER = ("You are the second reader of a consulting document before the client sees it. You are given the "
+          "client's own data, the numbered sources and the document, its lines numbered. Find at most 8 lines "
+          "that are wrong in one of these ways: (1) a figure that is neither in the client's data, nor in the "
+          "source the line cites, nor worked out in the document from figures that are; (2) a claim the cited "
+          "source does not say; (3) a line that contradicts another line of the document. Judgement, "
+          "recommendations and plainly labelled assumptions or estimates are not wrong. For each, reply on one "
+          "line as L<number>: <the whole line, corrected>, then on the next line  WHY: <a few words>. To correct "
+          "a figure with no basis, say it is an estimate or take it out; never invent a source. Keep the line's "
+          "heading or bullet mark, its names and its citations. If nothing is wrong, reply NONE.")
 _GIVEN = re.compile(r"^\s*L(\d+):[ \t]?(.*)$")
 _MARK = re.compile(r"\s*(?:#{1,6} |[-*] |\d+\. |\||Notes: ?|> ?)?")
 
@@ -1073,6 +1087,8 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                                                          else "empty: asking once more" if not again else "empty"))
                 if reply:
                     break       # it answered, and that is its answer: asking again would get the same
+        if cfg.get("reader"):           # on the platform (AGENTCOLLAB_SECOND_READER); a hub of one's own says
+            text = _second_reader(client, cfg, text, mine, numbered, left, alive, told)
     if not keep_abroad:
         text = "\n".join(ln for ln in text.splitlines() if not _foreign_lines(ln, home))
     text, more = by_arithmetic(text)        # once more, for what a corrected line may have brought
@@ -1148,6 +1164,42 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
             kept["research"] = _research_doc(found, listed, used, searched_of + carried, by_model=False,
                                              given=max(scope["sources"], 10), instead=bool(cfg.get("deep")))
     return text + "\n"
+
+
+def _second_reader(client: httpx.Client, cfg: dict, text: str, mine: str, numbered: str, left, alive=None,
+                   told: list | None = None) -> str:
+    """The document read once more by a second reader (READER), and the lines it puts right taken one by one,
+    each only if it leaves the arithmetic no worse. A reader that fails, or finds nothing, leaves it as it was."""
+    lines = text.splitlines()
+    shown = "\n".join(f"L{i}: {ln}" for i, ln in enumerate(lines, 1) if ln.strip())
+    ask = [{"role": "system", "content": READER},
+           {"role": "user", "content": (mine[:20000] or "The client gave no data of its own.\n\n")
+            + "The sources:\n" + numbered[:24000] + "\n\nThe document:\n" + shown[:40000]}]
+    if alive:
+        alive("a second reader checks the claims and the figures' sources")
+    try:
+        reply = (_ask(client, cfg, ask, max_tokens=4000, think=False).get("content") or "").strip()
+    except Exception as e:  # noqa: BLE001  a second reading that fails does not fail the document
+        if alive:
+            alive(f"the second reading could not be asked ({' '.join(str(e).split())[:120]}): the document stands")
+        return text
+    given = _given(text, reply, set(range(1, len(lines) + 1)))
+    whys = dict(re.findall(r"^\s*L(\d+):.*\n\s*WHY:\s*(.+)$", reply, flags=re.M))
+    took = []
+    for n, new in sorted(given.items())[:8]:
+        if not new.strip() or new.strip() == lines[n - 1].strip():
+            continue
+        trial = list(lines)
+        trial[n - 1] = new
+        if left("\n".join(trial)) <= left("\n".join(lines)):
+            lines, took = trial, took + [f"L{n}" + (f" ({whys[str(n)].strip()[:80]})" if str(n) in whys else "")]
+    if alive:
+        alive("the second reader " + (f"put {len(took)} line(s) right: " + "; ".join(took) if took
+                                      else "found nothing to change"))
+    if took and told is not None:
+        told.append(f"A second reader checked the claims against the sources and put {len(took)} line"
+                    f"{'' if len(took) == 1 else 's'} right.")
+    return "\n".join(lines)
 
 
 def _research_doc(found: str, listed: list[dict], used: list[int], named: int, by_model: bool = True,

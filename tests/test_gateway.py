@@ -398,15 +398,16 @@ def test_the_hubs_own_deep_research_goes_through_the_gateway_and_counts_at_its_c
                     break
                 time.sleep(0.05)
             assert done["status"] == "done" and "Researched in depth" in done["result"], done["progress"]
-            deep, wrote = seen[0], seen[-1]
+            deep, wrote, read = seen[0], seen[1], seen[2]
             writer = credits.MODES[credits.CONSULT_MODE]["open"]     # what goes to a client is written on Accurate
-            assert [b.get("model") for _, b in seen] == [research.DEEP_MODEL, writer]
+            assert [b.get("model") for _, b in seen] == [research.DEEP_MODEL, writer, writer]   # then its reader
             assert str(deep[0].url) == "https://openrouter.ai/api/v1/chat/completions" and deep[1]["stream"] is True
             assert deep[0].headers["authorization"] == "Bearer sk-or-PLATFORM"
             assert p.admin_token(slug) not in str(deep[0].headers) + str(wrote[0].headers)
             assert "grew 30% in 2026 [1]" in wrote[1]["messages"][-1]["content"]         # the findings came through
+            assert read[1]["messages"][0]["content"] == research.READER       # the platform has its answers read
             by = {m["name"]: m["credits"] for m in p.gateway.spend_by(slug, "model", 0)}
-            assert by == {research.DEEP_MODEL: round(0.42 / credits.CREDIT_USD), writer: credits.of(1200, writer)}
+            assert by == {research.DEEP_MODEL: round(0.42 / credits.CREDIT_USD), writer: 2 * credits.of(1200, writer)}
             assert [a["name"] for a in p.gateway.spend_by(slug, "agent", 0)] == ["Coach and hub"]
     finally:
         if PG_URL:

@@ -60,6 +60,11 @@ Fix the measurement first: 8.2 MMSCM is lost, ₹22.96 crore a year [P1].
 """
 ADVICE = {**SCOPE, "advice": True}
 GAS = {**ADVICE, "guide": playbooks.guide("gas")}
+def _writer(calls):
+    """The call that wrote the document: the second reader (research.READER) reads it after."""
+    return [c for c in calls if c["messages"][0]["content"] != research.READER][-1]
+
+
 PROJECT = [("Northgate data (doc)", workbook()), ("Kickoff meeting notes (notes)", "The CEO wants UFG under 2%.")]
 
 
@@ -67,7 +72,7 @@ def test_a_consulting_answer_on_the_hub_is_written_to_the_consultants_brief():
     calls, notes, told = [], [], []
     text = research.on_hub(CFG, "Where is the gas lost?", ADVICE, model(ANSWER, None, calls), alive=notes.append,
                            told=told, project=PROJECT)
-    write = calls[-1]
+    write = _writer(calls)
     system = write["messages"][0]["content"]
     assert system.startswith(consult.RULES) and "## Three scenarios         (short, mid, long term)" in system
     assert "On this hub the research is done" in system and "name no source that is not in the list" in system
@@ -85,7 +90,7 @@ def test_a_consulting_answer_on_the_hub_is_written_to_the_consultants_brief():
 def test_where_a_playbook_applies_its_parts_sit_inside_the_consultants_document():
     calls, told = [], []
     research.on_hub(CFG, "Where is the gas lost?", GAS, model(ANSWER, None, calls), told=told, project=PROJECT)
-    system = calls[-1]["messages"][0]["content"]
+    system = _writer(calls)["messages"][0]["content"]
     assert system.startswith(consult.RULES) and "The issue tree to start from:" in system       # the playbook
     for part in ("## Where it stands today", "## Where it should be", "## The levers on a 2x2",
                  "## Three scenarios", "## How it is measured", "## Data still needed, and questions for the client"):
@@ -99,10 +104,10 @@ def test_a_deck_is_still_written_to_the_rules_of_a_deck():
     calls, notes = [], []
     research.on_hub(CFG, "UFG in Indian city gas", {**SCOPE, "guide": playbooks.guide("gas")},
                     model("# UFG\n\n## Norms\n- Norms are 2% [1]\n", None, calls), alive=notes.append)
-    system = calls[-1]["messages"][0]["content"]
+    system = _writer(calls)["messages"][0]["content"]
     assert system.startswith("You research a subject and present it as a deck for board.")
     assert "follow the method and the pages above as slides" in system and "senior independent consultant" not in system
-    assert calls[-1]["max_tokens"] == 8000 and "writing the deck from 1 sources" in notes
+    assert _writer(calls)["max_tokens"] == 8000 and "writing the deck from 1 sources" in notes
 
 
 def test_what_an_answer_leaves_out_is_said():
@@ -142,7 +147,7 @@ def test_the_hub_gives_the_brief_to_its_own_writer_when_no_deck_is_asked_for(dat
         t = c.post("/api/workspaces/northgate/consult", headers=H, json={"question": ask}).json()
         done = wait_done(c, t["id"])
         assert done["status"] == "done", done
-        system = calls[-1]["messages"][0]["content"]
+        system = _writer(calls)["messages"][0]["content"]
         assert system.startswith(consult.RULES) and "## The levers on a 2x2" in system       # gas: its playbook too
         assert "writing the answer from" in done["progress"] and "It has no section" not in done["result"]
         assert done["result"].startswith("Recommendation: Fix the measurement first: 8.2 MMSCM is lost")
@@ -153,6 +158,6 @@ def test_the_hub_gives_the_brief_to_its_own_writer_when_no_deck_is_asked_for(dat
             "question": f"Turn the answer to #{t['id']} into a board deck"}).json()
         deck = wait_done(c, d["id"])
         assert deck["status"] == "done", deck
-        system = calls[-1]["messages"][0]["content"]
+        system = _writer(calls)["messages"][0]["content"]
         assert system.startswith("You research a subject and present it as a deck") and research.NAMED_RULE in system
         assert "writing the deck from" in deck["progress"] and deck["plan"]["doc"]["name"].startswith("Deck #")

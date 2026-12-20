@@ -349,6 +349,7 @@ class Platform:
             "AGENTCOLLAB_PUBLIC_URL": f"https://{t['slug']}.{self.domain}",
             "AGENTCOLLAB_PLATFORM_SIGNIN": f"https://app.{self.domain}/go/{t['slug']}",
             "AGENTCOLLAB_SWARM_URL": "off",          # no model on the server's own machine for a workspace
+            "AGENTCOLLAB_SECOND_READER": "on",       # a second reader checks every answer before the client sees it
         }
         # the hub's own model calls (the coach, researched decks, campaigns, the simulation) go through the gateway
         # too, counted like the agents': to the platform's own open-model server when there is one, else OpenRouter

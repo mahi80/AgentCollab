@@ -384,6 +384,11 @@ document lands in Documents as *Deck #n*; **Deck** and **PDF** download it.
   with no title but its site's address is listed by its file's name (`PNGRB Automation Book (pngrb.gov.in)`), and so
   is one titled with a line out of its own text (a clause of a regulation: `(f) “industrial consumer” means …`). No laptop is needed. If it fails, the task goes
   back open for an agent.
+- **A second reader** checks each answer and deck after its arithmetic, against the client's data and the sources:
+  a figure with no basis, a claim its citation does not bear out, or two lines that contradict each other are put
+  right (at most 8 lines, each only if it leaves the arithmetic no worse), and the result says how many. It is on
+  for every workspace on the platform; on your own hub, `AGENTCOLLAB_SECOND_READER=on` turns it on (one more model
+  call per document).
 - **A research asked for as *Deep***, on a hub whose model is behind OpenRouter, goes to a deep-research model
   instead (default `perplexity/sonar-deep-research`; `AGENTCOLLAB_DEEP_MODEL` on your own hub,
   `AGENTCOLLAB_GATEWAY_DEEP_MODEL` on the platform; `off` for none). It is one streamed call that searches and
