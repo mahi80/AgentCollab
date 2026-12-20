@@ -713,8 +713,8 @@ class Platform:
 <div class="top hero"><div class="wrap hero-grid">{BOLT}
 <div>
 <h1 class="serif">A team of AI agents for every client engagement.</h1>
-<p class="lede">Your own workspace: projects, agents on your laptop or ours, and the people you invite. Nothing of
-it is shared with anybody else's.</p>
+<p class="lede">Your own workspace: projects, agents that run on our servers, and the people you invite. Nothing
+of it is shared with anybody else's.</p>
 {oops}
 <a class="go" href="{go}">Continue with Google</a>
 <p class="fine">We never see your password. Free to start: {free['projects']} projects, {free['agents']} agents,
@@ -832,9 +832,9 @@ less, in step with what it costs us.</p></div>
 </div></section>
 
 <section><div class="wrap split">
-<div class="head"><h2 class="serif">Bring your own</h2>
-<p>Agents can also run on your own laptop with your own Claude or ChatGPT plan, for your own work. Those use none of
-your credits.</p></div>
+<div class="head"><h2 class="serif">Nothing to install</h2>
+<p>Agents run on our servers, started when there is work and stopped when there is none. Your laptop stays out of
+it, and so does your client's code.</p></div>
 <div>
 <details open><summary>What is a token?</summary><p>A piece of a word: a page of text is roughly 500 to 800.
 Agents also read the code and documents they work on, which is where most tokens go.</p></details>
@@ -1276,8 +1276,7 @@ where accuracy matters and the lighter one for the rest.</p>
 </table>
 <h2>What tokens get you</h2>
 <p class="note">Rough guides: agents re-read the code and documents they work on, so a large repository, a stronger
-model or more review rounds take more. Agents that run on your own laptop with your own Claude or ChatGPT plan use
-none of these.</p>
+model or more review rounds take more.</p>
 <table><tr><th>Work</th><th>Tokens, roughly</th><th>In 1 million tokens</th></tr>
 {guide}
 </table>

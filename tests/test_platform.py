@@ -430,3 +430,16 @@ def test_what_waits_for_a_person_is_emailed_to_the_workspaces_owner(made):
     assert "AGENTCOLLAB_SMTP_PASSWORD" not in p.settings(p.tenant(slug))
     hub.alerter.email(hub.alerter.emails, "test", "something waits")
     assert sent and sent[-1]["To"] == "mahi@example.com"
+
+
+
+def test_the_public_pages_no_longer_offer_agents_on_your_laptop(tmp_path):
+    """Vajra runs agents only on its own runners: the laptop option was removed, and the home page still said
+    "agents on your laptop or ours"."""
+    from fastapi.testclient import TestClient
+    p = plat.Platform(DOMAIN, PG_URL or str(tmp_path / "platform"), KEY, google=FakeGoogle(),
+                      files_root=tmp_path / "files")
+    with TestClient(p) as c:
+        for page in ("/", "/pricing"):
+            text = c.get(page, headers={"host": f"app.{DOMAIN}"}).text
+            assert "your laptop or ours" not in text and "own laptop with your own" not in text, page
