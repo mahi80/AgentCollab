@@ -39,7 +39,9 @@ def test_a_figure_no_source_gives_is_put_right_by_the_second_reader():
     assert "PNGRB sets the UFG norm at 2%" in text                     # the line it did not name is as written
     read = [c for c in calls if c["messages"][0]["content"] == research.READER]
     assert len(read) == 1 and "L4: - The city gas market grows 40% a year [1]" in read[0]["messages"][1]["content"]
-    assert "UFG norms" in read[0]["messages"][1]["content"]           # it reads the sources the document cites
+    said = read[0]["messages"][1]["content"]
+    assert "UFG norms" in said and "The sources the document cites:" in said     # the sources the document cites
+    assert "What the searches found" in said and "PNGRB sets norms" in said      # and the findings they back
     assert any("put 1 line(s) right: L4 (no source gives 40%)" in n for n in notes)
     assert any("A second reader checked the claims against the sources and put 1 line right." in t for t in told)
 

@@ -412,14 +412,15 @@ CORRECT = ("You correct lines of a consulting document. Each item gives a line b
 # its line and gives the line put right, and nothing else: a line it changes is taken only if it leaves the
 # document's arithmetic no worse.
 READER = ("You are the second reader of a consulting document before the client sees it. You are given the "
-          "client's own data, the numbered sources and the document, its lines numbered. Find at most 8 lines "
-          "that are wrong in one of these ways: (1) a figure that is neither in the client's data, nor in the "
-          "source the line cites, nor worked out in the document from figures that are; (2) a claim the cited "
-          "source does not say; (3) a line that contradicts another line of the document. Judgement, "
-          "recommendations and plainly labelled assumptions or estimates are not wrong. For each, reply on one "
-          "line as L<number>: <the whole line, corrected>, then on the next line  WHY: <a few words>. To correct "
-          "a figure with no basis, say it is an estimate or take it out; never invent a source. Keep the line's "
-          "heading or bullet mark, its names and its citations. If nothing is wrong, reply NONE.")
+          "client's own data, what the searches found, the sources the document cites and the document, its lines "
+          "numbered. Find at most 8 lines that are wrong in one of these ways: (1) a figure that is neither in the "
+          "client's data, nor in what the searches found under the source the line cites, nor in that source, nor "
+          "worked out in the document from figures that are; (2) a claim neither the findings nor the cited source "
+          "bear out; (3) a line that contradicts another line of the document. Judgement, recommendations and "
+          "plainly labelled assumptions or estimates are not wrong. For each, reply on one line as L<number>: <the "
+          "whole line, corrected>, then on the next line  WHY: <a few words>. To correct a figure with no basis, "
+          "say it is an estimate or take it out; never invent a source. Keep the line's heading or bullet mark, its "
+          "names and its citations. If nothing is wrong, reply NONE.")
 _GIVEN = re.compile(r"^\s*L(\d+):[ \t]?(.*)$")
 _MARK = re.compile(r"\s*(?:#{1,6} |[-*] |\d+\. |\||Notes: ?|> ?)?")
 
@@ -1088,7 +1089,10 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
                 if reply:
                     break       # it answered, and that is its answer: asking again would get the same
         if cfg.get("reader"):           # on the platform (AGENTCOLLAB_SECOND_READER); a hub of one's own says
-            text = _second_reader(client, cfg, text, mine, numbered, left, alive, told)
+            cites = {int(n) for n in re.findall(r"\[(\d+)\]", text)}
+            only = "\n".join(f"[{i}] {s_['title']} — {s_['url']}\n    {s_['content'][:1500]}"
+                             for i, s_ in enumerate(listed, 1) if i in cites)
+            text = _second_reader(client, cfg, text, mine, only, left, alive, told, found)
     if not keep_abroad:
         text = "\n".join(ln for ln in text.splitlines() if not _foreign_lines(ln, home))
     text, more = by_arithmetic(text)        # once more, for what a corrected line may have brought
@@ -1167,14 +1171,17 @@ def on_hub(cfg: dict, question: str, scope: dict, transport=None, alive=None,
 
 
 def _second_reader(client: httpx.Client, cfg: dict, text: str, mine: str, numbered: str, left, alive=None,
-                   told: list | None = None) -> str:
+                   told: list | None = None, found: str = "") -> str:
     """The document read once more by a second reader (READER), and the lines it puts right taken one by one,
     each only if it leaves the arithmetic no worse. A reader that fails, or finds nothing, leaves it as it was."""
     lines = text.splitlines()
     shown = "\n".join(f"L{i}: {ln}" for i, ln in enumerate(lines, 1) if ln.strip())
     ask = [{"role": "system", "content": READER},
            {"role": "user", "content": (mine[:20000] or "The client gave no data of its own.\n\n")
-            + "The sources:\n" + numbered[:24000] + "\n\nThe document:\n" + shown[:40000]}]
+            + ("What the searches found, each fact with the number of its source (a figure here is backed by "
+               "that source, though its page's excerpt below is short):\n" + found[:24000] + "\n\n" if found else "")
+            + "The sources the document cites:\n" + (numbered[:16000] or "none") + "\n\nThe document:\n"
+            + shown[:40000]}]
     if alive:
         alive("a second reader checks the claims and the figures' sources")
     try:
