@@ -179,3 +179,16 @@ def test_the_scaler_sees_demand_and_retires_a_runner_that_is_gone(tmp_path):
         assert store.get_machine("hosted-i-0abc") is None
         assert store.get_fleet("app-backend-1")["machine"] == ""
         assert browser.get("/runner/demand", headers=h).json()["runners"] == {}
+
+
+def test_a_runner_set_up_by_its_environment_puts_its_containers_on_the_network_it_is_given():
+    """Audit, 0.82.55: one runner serves several workspaces, and on Docker's default bridge their containers can
+    reach each other. The AWS runners name a network with inter-container traffic off; it reaches docker run."""
+    from pathlib import Path
+    base = {"AGENTCOLLAB_RUNNER_PLATFORM": "https://app.x", "AGENTCOLLAB_RUNNER_KEY": "k",
+            "AGENTCOLLAB_RUNNER_MODE": "docker"}
+    assert runner.config_from_env(base).limits.network == ""
+    cfg = runner.config_from_env({**base, "AGENTCOLLAB_RUNNER_NETWORK": "acrun"})
+    assert cfg.limits.network == "acrun"
+    tf = (Path(__file__).parent.parent / "deploy" / "aws-runners" / "vm.sh.tftpl").read_text()
+    assert "enable_icc=false" in tf and "AGENTCOLLAB_RUNNER_NETWORK=acrun" in tf

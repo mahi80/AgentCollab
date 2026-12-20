@@ -296,3 +296,42 @@ def test_a_body_that_is_not_base64_is_refused_and_plain_requests_are_untouched(h
     assert r.status_code == 400
     r = c.post("/api/tasks/1/complete", json={"result": "x"})
     assert r.status_code == 401                              # no token: the hub answers as it always did
+
+
+def test_a_gzipped_body_is_never_unpacked_past_what_the_hub_takes():
+    """Audit, 0.82.55: the size gate saw only the packed body, and the unpacking had no bound. It runs before any
+    token is looked at: 25 MB of gzipped zeros unpack to some 25 GB, enough to take the whole platform down."""
+    import gzip as gz
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from agentcollab.limits import Unwrap
+    app = FastAPI()
+
+    @app.post("/echo")
+    async def echo(body: dict):
+        return {"n": len(body.get("x", ""))}
+    app.add_middleware(Unwrap, max_body=1_000_000)
+    c, head = TestClient(app), {"X-AgentCollab-Body": "gzip+base64"}
+    bomb = base64.b64encode(gz.compress(b'{"x":"' + b"0" * 50_000_000 + b'"}'))
+    assert len(bomb) < 200_000                                   # small when packed
+    r = c.post("/echo", content=bomb, headers=head)
+    assert r.status_code == 413 and "unpacks to more" in r.json()["detail"]
+    fine = base64.b64encode(gz.compress(json.dumps({"x": "a && b"}).encode()))
+    assert c.post("/echo", content=fine, headers=head).json() == {"n": 6}
+    cut = base64.b64encode(gz.compress(b'{"x":"abc"}')[:-8])     # its end missing
+    assert c.post("/echo", content=cut, headers=head).status_code == 400
+
+
+def test_no_other_site_may_frame_the_hubs_pages(hub):
+    """Audit, 0.82.55: the app's pages could be laid inside another site's page, under a decoy, so that a person
+    clicks Approve without seeing it (clickjacking). Only a page of the hub's own address may frame them."""
+    for path in ("/", "/healthz", "/app/"):
+        r = httpx.get(hub + path)
+        assert r.headers["x-frame-options"] == "SAMEORIGIN", path
+        assert "frame-ancestors 'self'" in r.headers.get_list("content-security-policy"), path
+        assert r.headers["x-content-type-options"] == "nosniff"
+    framed = httpx.get(hub + "/ui/diagram-frame")      # the diagram frame keeps its own policy beside it
+    policies = framed.headers.get_list("content-security-policy")
+    assert any("sandbox allow-scripts" in p for p in policies) and "frame-ancestors 'self'" in policies

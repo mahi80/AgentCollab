@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import base64
 import binascii
-import gzip
 import ipaddress
 import math
 import time
+import zlib
 from collections import Counter, deque
 from collections.abc import Callable
 
@@ -147,8 +147,8 @@ class Unwrap:
     #183's report was lost that way, base64 and all (a filter may decode base64). The agent sends it once more
     gzipped and encoded, which a filter does not unpack, and the hub reads it as if it had come plain."""
 
-    def __init__(self, app):
-        self.app = app
+    def __init__(self, app, max_body: int = 64 * 1024 * 1024):
+        self.app, self.max_body = app, max_body     # what it may unpack to: the size gate saw only the packed body
 
     async def __call__(self, scope, receive, send):
         how = dict(scope.get("headers") or []).get(ENCODED, b"").lower() if scope["type"] == "http" else b""
@@ -165,8 +165,18 @@ class Unwrap:
         try:
             body = base64.b64decode(b"".join(chunks), validate=True)
             if how == b"gzip+base64":
-                body = gzip.decompress(body)
-        except (binascii.Error, ValueError, OSError, EOFError):
+                # Unpacked a piece at a time and never past the size the hub takes a body at: 25 MB of gzipped
+                # zeros unpack to some 25 GB, and this runs before any token is looked at (audit, 0.82.55)
+                unzip = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                body = unzip.decompress(body, self.max_body + 1)
+                if len(body) > self.max_body or unzip.unconsumed_tail:
+                    msg = b'{"detail":"the body unpacks to more than the hub takes"}'
+                    head = [(b"content-type", b"application/json"), (b"content-length", str(len(msg)).encode())]
+                    await send({"type": "http.response.start", "status": 413, "headers": head})
+                    return await send({"type": "http.response.body", "body": msg})
+                if not unzip.eof:
+                    raise ValueError("cut short")
+        except (binascii.Error, ValueError, OSError, EOFError, zlib.error):
             msg = b'{"detail":"the body is not what its X-AgentCollab-Body header says"}'
             head = [(b"content-type", b"application/json"), (b"content-length", str(len(msg)).encode())]
             await send({"type": "http.response.start", "status": 400, "headers": head})
@@ -183,3 +193,30 @@ class Unwrap:
             return {"type": "http.request", "body": body, "more_body": False}
 
         await self.app({**scope, "headers": headers}, plain, send)
+
+
+class Framed:
+    """ASGI middleware: every page may be shown in a frame only by a page of its own address (the diagram frame
+    is one), never by another site, which could lay it under a page of its own and have a person click Approve
+    unseen (clickjacking; audit, 0.82.55). Also: a file is never read as another type than it says, and other
+    sites are told no more than the address a link came from."""
+
+    HEADERS = ((b"x-frame-options", b"SAMEORIGIN"), (b"x-content-type-options", b"nosniff"),
+               (b"referrer-policy", b"strict-origin-when-cross-origin"))
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        async def sending(message):
+            if message["type"] == "http.response.start":
+                head = list(message.get("headers") or [])
+                have = {k.lower() for k, _ in head}
+                head += [(k, v) for k, v in self.HEADERS if k not in have]
+                head.append((b"content-security-policy", b"frame-ancestors 'self'"))   # beside a page's own
+                message = {**message, "headers": head}
+            await send(message)
+        await self.app(scope, receive, sending)

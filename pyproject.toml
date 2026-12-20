@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentcollab"
-version = "0.82.54"
+version = "0.82.55"
 description = "Your own AI consulting and delivery team on your own server: agents of any vendor plan, build and review; you approve what matters"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -29,7 +29,7 @@ dependencies = [
     "python-multipart>=0.0.9",
     "uvicorn[standard]>=0.29",
     "httpx>=0.27",
-    "mcp>=1.2",
+    "mcp>=2.0",          # the hub's tool server reads results the 2.x way (1.x fails tests)
     "pypdf>=6.0",
     "cryptography>=43",                 # connections set in the app are kept sealed (connections.py)
     # decks and PDFs of documents; Pillow, which both pull in, has its fixes only from 13, on Python 3.11 and newer

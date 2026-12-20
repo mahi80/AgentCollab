@@ -556,7 +556,7 @@ def check_docker(docker: str | None = None) -> str:
 def config_from_env(env: dict | None = None) -> Config:
     """A runner set up by its environment alone, as on Render: it learns its workspaces from the platform.
     AGENTCOLLAB_RUNNER_PLATFORM (https://app.<domain>) and AGENTCOLLAB_RUNNER_KEY are needed; the rest has
-    defaults: AGENTCOLLAB_RUNNER_NAME, _MODE (process), _ACCEPT (2), _CLIS, _WORK, _LOGS."""
+    defaults: AGENTCOLLAB_RUNNER_NAME, _MODE (process), _ACCEPT (2), _CLIS, _WORK, _LOGS, _NETWORK, _PROXY."""
     env = os.environ if env is None else env
     platform, key = env.get("AGENTCOLLAB_RUNNER_PLATFORM", ""), env.get("AGENTCOLLAB_RUNNER_KEY", "")
     if not platform or not key:
@@ -578,6 +578,13 @@ def config_from_env(env: dict | None = None) -> Config:
         cfg.work_dir = Path(env["AGENTCOLLAB_RUNNER_WORK"])
     if env.get("AGENTCOLLAB_RUNNER_LOGS"):
         cfg.log_dir = Path(env["AGENTCOLLAB_RUNNER_LOGS"])
+    # A Docker network for the containers. One runner serves several workspaces, and on Docker's default bridge
+    # their containers can reach each other: the AWS runners create one with inter-container traffic off and name it
+    # here (audit, 0.82.55)
+    if env.get("AGENTCOLLAB_RUNNER_NETWORK"):
+        cfg.limits.network = env["AGENTCOLLAB_RUNNER_NETWORK"]
+    if env.get("AGENTCOLLAB_RUNNER_PROXY"):
+        cfg.limits.proxy = env["AGENTCOLLAB_RUNNER_PROXY"]
     return cfg
 
 

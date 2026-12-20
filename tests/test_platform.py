@@ -443,3 +443,5 @@ def test_the_public_pages_no_longer_offer_agents_on_your_laptop(tmp_path):
         for page in ("/", "/pricing"):
             text = c.get(page, headers={"host": f"app.{DOMAIN}"}).text
             assert "your laptop or ours" not in text and "own laptop with your own" not in text, page
+            # and no other site may frame the platform's pages (audit, 0.82.55)
+            assert c.get(page, headers={"host": f"app.{DOMAIN}"}).headers["x-frame-options"] == "SAMEORIGIN"

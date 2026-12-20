@@ -20,6 +20,10 @@ python3.11 -m venv /opt/agentcollab-runner
 /opt/agentcollab-runner/bin/pip install -q "git+https://github.com/mahi80/AgentCollab@${agentcollab_ref}"
 
 docker pull -q "${agent_image}"
+# Containers of different workspaces share this VM: on a network with inter-container traffic off they reach the
+# internet but never each other (Docker's default bridge lets them)
+docker network inspect acrun >/dev/null 2>&1 || \
+  docker network create --driver bridge -o com.docker.network.bridge.enable_icc=false -o com.docker.network.bridge.name=br-acrun acrun
 
 # The key: read here from SSM, kept in a root-only file the unit reads; never printed or logged.
 KEY=$(aws ssm get-parameter --region "${region}" --name "${runner_key_parameter}" --with-decryption \
@@ -34,6 +38,7 @@ AGENTCOLLAB_RUNNER_IMAGE=${agent_image}
 AGENTCOLLAB_RUNNER_ACCEPT=${agents_per_vm}
 AGENTCOLLAB_RUNNER_WORK=/var/lib/agentcollab-runner/work
 AGENTCOLLAB_RUNNER_LOGS=/var/lib/agentcollab-runner/logs
+AGENTCOLLAB_RUNNER_NETWORK=acrun
 PYTHONUNBUFFERED=1
 ENV
 unset KEY

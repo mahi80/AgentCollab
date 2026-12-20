@@ -56,6 +56,7 @@ from .billing import MAX_DEBIT, TERMS, Billing, PaymentError, PhonePe, buys, day
 from .gateway import HUB_CALLER, Gateway
 from .github import GitHubError, verify_signature
 from .github_app import GitHubApp
+from .limits import Framed
 from .showcase import BOLT, SHOWCASE_CSS, SHOWCASE_HEAD
 from .signin import Google, SignInError
 
@@ -649,6 +650,7 @@ class Platform:
     # ---------- the platform's own pages ----------
     def _home(self) -> FastAPI:  # noqa: C901  one place for the platform's few pages
         app = FastAPI(title="AgentCollab platform", docs_url=None, redoc_url=None, openapi_url=None)
+        app.add_middleware(Framed)      # its sign-in, billing and console pages: framed by no other site
         me = self
 
         def secure(request: Request) -> bool:

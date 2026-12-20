@@ -128,7 +128,7 @@ from .hub_models import (  # noqa: F401  re-exported: tests and clients import t
     WorkspaceIn,
     WorkspaceSettingsIn,
 )
-from .limits import Failures, Gate, Rate, Unwrap, retry_after
+from .limits import Failures, Framed, Gate, Rate, Unwrap, retry_after
 from .people import decides, is_admin, is_person, may_decide, may_run, owns, trusted, who_decides
 from .signin import OIDC, Google
 from .staffing import MAX_RUNNING, Staffing, check_team, team_for
@@ -722,7 +722,9 @@ def create_app(db_path: str | None = None, admin_token: str | None = None, human
         store.close()
 
     app = FastAPI(title="AgentCollab", version=__version__, lifespan=lifespan)
-    app.add_middleware(Unwrap)          # inside the size gate: a body sent as base64 is read as the JSON it carries
+    app.add_middleware(Framed)          # no other site may show its pages in a frame (clickjacking)
+    app.add_middleware(Unwrap, max_body=body_mb * 1024 * 1024)      # inside the size gate: a base64 body is read
+                                                                    # as the JSON it carries, never past the cap
     app.add_middleware(Gate, max_body=body_mb * 1024 * 1024, counts=counts,
                        big={"/git/": int(env.get("AGENTCOLLAB_GIT_MAX_MB") or 500) * 1024 * 1024})
     app.state.failures, app.state.counts = failures, counts
