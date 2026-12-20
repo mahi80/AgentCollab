@@ -19,7 +19,7 @@ https://github.com/user-attachments/assets/e8b68815-26ca-4e86-89a1-c1bb7539259d
 |---|---|---|
 | **A consultant** (strategy, operations, IT) | Answer a client's question with numbers, turn it into a board deck, and get the software built | A Google account. Nothing to install |
 | **A consulting firm serving companies** | Take on more client work with the same team: the analysis, the board deck and the software the recommendation needs | A Google account; GitHub only for the software part |
-| **A developer** (any stack: frontend, backend, full stack, mobile, data, DevOps) | Run Claude Code, Codex, Qwen and Gemini side by side on one board, on your repositories in any language, with review and CI before anything merges | Nothing on Vajra. To run agents on your own machines: your own hub (Linux, macOS or WSL), Python 3.10+ and the agent CLIs you use |
+| **A developer** (any stack: frontend, backend, full stack, mobile, data, DevOps) | Run Claude Code, Codex, Qwen, Gemini and Hermes side by side on one board, on your repositories in any language, with review and CI before anything merges | Nothing on Vajra. To run agents on your own machines: your own hub (Linux, macOS or WSL), Python 3.10+ and the agent CLIs you use |
 | **A company or IT team** | Run the same thing on your own cloud, with your keys, data and code staying inside | Docker or a cloud account and PostgreSQL ([how](docs/DEPLOY.md)) |
 
 ## Two ways to use it, end to end
@@ -52,7 +52,7 @@ An example from start to finish. Your client, a city gas company, loses 4.8% of 
 |---|---|---|
 | 1. Sign up | Go to **[app.vajra.ink](https://app.vajra.ink)**, continue with Google, name your workspace | Gives you `yourname.vajra.ink`. Maya, the coach, asks what you do and suggests the first step |
 | 2. Start the engagement | **New project → A consulting answer**. Type the client, the question, and attach what they sent (meeting notes, Excel, PDFs). Pick **Quick** or **Deep** research: Deep has a research model read the web for several minutes, for more of your credits | Reads every sheet of the Excel and works out the totals from every row, so the numbers come from the client's data, not guesses |
-| 3. Get the answer | Wait a few minutes | Writes the answer the way a top strategy firm would: the answer first, the baseline (4.8%), the target (2%), the value in rupees (₹24.9 crore a year), the causes in order, the worst zones, a 30/60/90-day plan, how to measure it, and sources. Every rupee figure is checked by arithmetic before you see it |
+| 3. Get the answer | Wait a few minutes | Writes the answer the way a top strategy firm would: the answer first, the baseline (4.8%), the target (2%), the value in rupees (₹24.9 crore a year), the causes in order, the worst zones, a 30/60/90-day plan, how to measure it, and sources. Every rupee figure is checked by arithmetic, and a second reader checks each claim against its source, before you see it |
 | 4. Make the board deck | In the project, ask: *"Make a board deck on this"* | Builds the deck from your project's documents first and the web only for outside facts from the client's country, every claim cited. Download it as PowerPoint or PDF |
 | 5. Next steps | Click Maya's suggestions | Drafts the data request to the client and the workshop agenda |
 | 6. Tell the market (optional) | Ask for *"three LinkedIn posts on what we learned"* | Writes drafts. **Nothing is posted until you approve each one** |
@@ -72,7 +72,7 @@ Nine improvement areas have their own playbook (finance, gas distribution, power
 | Today | With Vajra |
 |---|---|
 | A small team can run only a few engagements at once | Agents do the first draft of the analysis, the deck and the code; your consultants review and decide, so the same team carries more clients |
-| Numbers are worked by hand from the client's Excel, and mistakes slip through | Every sheet is read and totalled from all its rows; each rupee figure and ranking is checked by arithmetic before the client sees it |
+| Numbers are worked by hand from the client's Excel, and mistakes slip through | Every sheet is read and totalled from all its rows; each rupee figure and ranking is checked by arithmetic, and a second reader checks every claim against its source, before the client sees it |
 | The recommendation ends in a deck, and the software it needs is a separate project with a separate vendor | The same engagement goes on to build it: design, plan, code, review and tests, in the client's or your GitHub |
 | Scope changes arrive as emails and get lost | Drop the client's email into the project: it becomes a change request with what to add, change or drop |
 | Hard to show the client what was done and who approved it | Every step, review and approval is on the record, and the plan, risky steps and merges wait for your yes |
