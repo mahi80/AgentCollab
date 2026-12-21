@@ -1,0 +1,43 @@
+#!/bin/bash
+# The platform's server (Amazon Linux 2023). It installs Docker and the stack (deploy/platform) and a `vajra`
+# command, and waits: migrate.sh puts the data in and starts it. Its settings are read from SSM when it starts.
+set -euo pipefail
+exec > >(tee -a /var/log/vajra-boot.log) 2>&1
+
+dnf install -y -q docker git
+systemctl enable --now docker
+mkdir -p /usr/local/lib/docker/cli-plugins
+curl -fsSL "https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64" \
+  -o /usr/local/lib/docker/cli-plugins/docker-compose
+chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+
+git clone --depth 1 --branch "${ref}" https://github.com/mahi80/AgentCollab.git /opt/AgentCollab
+cat > /etc/vajra.conf <<CONF
+REGION=${region}
+DOMAIN=${domain}
+SSM_PREFIX=${ssm_prefix}
+BUCKET=${bucket}
+CONF
+install -m 0755 /opt/AgentCollab/deploy/aws-platform/vajra.sh /usr/local/bin/vajra
+install -m 0644 /opt/AgentCollab/deploy/aws-platform/vajra_env.py /usr/local/lib/vajra_env.py
+
+# Every night after the stack's own backup (02:30): a copy of ./backups in the bucket.
+cat > /etc/systemd/system/vajra-offsite.service <<'UNIT'
+[Unit]
+Description=Copy the platform's backups to S3
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/vajra offsite
+UNIT
+cat > /etc/systemd/system/vajra-offsite.timer <<'UNIT'
+[Unit]
+Description=Copy the platform's backups to S3 every night
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now vajra-offsite.timer
+echo "vajra server ready: run migrate.sh, or 'vajra up' for an empty platform"

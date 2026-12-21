@@ -1,5 +1,8 @@
 # The platform on a server of your own
 
+**Moving from Render to AWS?** [`deploy/aws-platform`](../aws-platform) does all of this for you: Terraform
+makes the server, and `migrate.sh` moves the settings, files and database across, step by step.
+
 This runs the hosted platform (Vajra) on one Linux server with Docker: AWS Lightsail or EC2, an Azure VM, or any
 other. It has four parts:
 
